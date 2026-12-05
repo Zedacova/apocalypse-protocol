@@ -1,0 +1,466 @@
+import { CELL, PLAYER_RADIUS } from '../constants';
+import { ENEMY_DEFS, EnemyType } from '../enemies';
+import {
+  ES_ATTACK, ES_CHARGE, ES_CHASE, ES_IDLE, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER, ES_THROW, ES_VENT,
+  PROJ_KINDS, PS_ALIVE,
+} from '../protocol';
+import { destroyProp, explode } from './combat';
+import type { Simulation } from './Simulation';
+import type { SimEnemy, SimPlayer } from './types';
+
+const G = 22;
+
+function setState(e: SimEnemy, s: number) {
+  e.state = s;
+  e.stateT = 0;
+}
+
+function angleTo(a: number, b: number, maxStep: number) {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + Math.max(-maxStep, Math.min(maxStep, d));
+}
+
+/** Nearest alive player by flow-field distance (falls back to euclidean). */
+function chooseTarget(sim: Simulation, e: SimEnemy): SimPlayer | null {
+  let best: SimPlayer | null = null, bd = Infinity;
+  // hunters prefer the player that the fewest enemies are chasing (to split the team)
+  const load = new Map<number, number>();
+  if (e.type === EnemyType.Hunter) for (const o of sim.enemies) load.set(o.target, (load.get(o.target) ?? 0) + 1);
+  for (const p of sim.players.values()) {
+    if (p.state !== PS_ALIVE) continue;
+    const f = sim.fields.get(p.id);
+    let d = f ? f.at(e.x, e.z) * CELL : Infinity;
+    if (!isFinite(d)) d = Math.hypot(p.x - e.x, p.z - e.z) + 200;
+    if (e.type === EnemyType.Hunter) d += (load.get(p.id) ?? 0) * 3;
+    if (p.id === e.target) d *= 0.85; // stickiness
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+
+export function updateEnemies(sim: Simulation, dt: number) {
+  const round = sim.round;
+  const aggro = Math.max(0.55, 1 - round * 0.015);
+  const windMult = Math.max(0.7, 1 - round * 0.01);
+  // spatial buckets for separation
+  const buckets = new Map<number, SimEnemy[]>();
+  for (const e of sim.enemies) {
+    const c = sim.world.cellAt(e.x, e.z);
+    let b = buckets.get(c);
+    if (!b) buckets.set(c, (b = []));
+    b.push(e);
+  }
+  const W = sim.world.W;
+
+  for (const e of [...sim.enemies]) {
+    if (e.dead) continue;
+    const def = ENEMY_DEFS[e.type];
+    e.stateT += dt;
+    e.attackCd -= dt;
+    e.specialCd -= dt;
+    if (e.invuln > 0) e.invuln -= dt;
+
+    // retarget periodically
+    if (e.target < 0 || ((sim.tick + e.id) % 20 === 0)) {
+      const t = chooseTarget(sim, e);
+      e.target = t ? t.id : -1;
+    }
+    const tgt = sim.players.get(e.target);
+    const tAlive = tgt && tgt.state === PS_ALIVE ? tgt : null;
+    let desiredX = 0, desiredZ = 0, speed = 0, faceTarget = false;
+
+    if (e.stagger > 0 && e.state !== ES_SPAWN && e.state !== ES_LEAP && e.state !== ES_VENT) {
+      e.stagger -= dt;
+      if (e.state !== ES_STAGGER) setState(e, ES_STAGGER);
+      if (e.stagger <= 0) setState(e, ES_CHASE);
+    }
+
+    switch (e.state) {
+      case ES_SPAWN: {
+        const dur = e.type === EnemyType.Boss ? 3 : 1.5;
+        const t = Math.min(1, e.stateT / dur);
+        const s = t * t * (3 - 2 * t);
+        if (e.type !== EnemyType.Boss) {
+          e.x = e.ox + (e.spawnX - e.ox) * s;
+          e.z = e.oz + (e.spawnZ - e.oz) * s;
+        }
+        if (e.stateT === dt && e.type === EnemyType.Boss) sim.events.push({ e: 'roar', id: e.id });
+        if (t >= 1) setState(e, ES_CHASE);
+        e.y = sim.world.floorAt(e.x, e.z);
+        continue;
+      }
+      case ES_VENT: {
+        if (e.stateT > 2.2) {
+          const sp = tAlive ? sim.pickSpawner({ x: tAlive.x, z: tAlive.z }, 'vent') : null;
+          if (sp) {
+            e.ox = sp.x; e.oz = sp.z;
+            e.spawnX = (sp.cell % W + 0.5) * CELL; e.spawnZ = (Math.floor(sp.cell / W) + 0.5) * CELL;
+            e.x = e.ox; e.z = e.oz;
+            sim.events.push({ e: 'vent', id: e.id, x: sp.x, z: sp.z, out: true });
+          }
+          e.lastProgress = sim.time; e.bestDist = Infinity;
+          setState(e, ES_SPAWN);
+          e.stateT = 0.6; // emerge faster
+        }
+        continue;
+      }
+      case ES_STAGGER:
+        speed = 0;
+        break;
+      case ES_ROAR: {
+        speed = 0;
+        faceTarget = true;
+        if (e.type === EnemyType.Boss && e.stateT >= 1.5) {
+          setState(e, ES_CHASE);
+        } else if (e.type !== EnemyType.Boss && e.stateT > 1) setState(e, ES_CHASE);
+        break;
+      }
+      case ES_ATTACK: {
+        faceTarget = true;
+        const wind = def.windup * windMult;
+        if (e.stateT >= wind && e.anim >= 0) {
+          // resolve hit once
+          e.anim = -1 - e.anim;
+          if (tAlive) {
+            const d = Math.hypot(tAlive.x - e.x, tAlive.z - e.z);
+            if (d <= def.reach + PLAYER_RADIUS + 0.35 && Math.abs(tAlive.y - e.y) < 2.2) {
+              sim.damagePlayer(tAlive, def.damage, e.x, e.z);
+            }
+          }
+          if (e.type === EnemyType.Brute) {
+            sim.events.push({ e: 'slam', x: e.x + Math.sin(e.yaw) * 1.2, z: e.z + Math.cos(e.yaw) * 1.2, r: 2.6 });
+            for (const p of sim.players.values()) {
+              if (p === tAlive || p.state !== PS_ALIVE) continue;
+              if (Math.hypot(p.x - e.x, p.z - e.z) < 2.8) sim.damagePlayer(p, def.damage * 0.6, e.x, e.z);
+            }
+          }
+        }
+        if (e.stateT >= wind + 0.45) {
+          if (e.anim < 0) e.anim = -1 - e.anim;
+          e.attackCd = def.attackCooldown * aggro;
+          setState(e, e.type === EnemyType.Hunter ? ES_RETREAT : ES_CHASE);
+        }
+        speed = e.type === EnemyType.Hunter ? e.speed * 0.3 : 0;
+        if (tAlive && speed > 0) { desiredX = tAlive.x - e.x; desiredZ = tAlive.z - e.z; }
+        break;
+      }
+      case ES_RETREAT: {
+        if (tAlive) { desiredX = e.x - tAlive.x; desiredZ = e.z - tAlive.z; }
+        speed = e.speed * 0.75;
+        if (e.stateT > 0.9) setState(e, ES_CHASE);
+        break;
+      }
+      case ES_LEAP: {
+        if (e.stateT < 0.35) { faceTarget = true; speed = 0; break; }
+        if (e.grounded) {
+          // launch
+          const tx = e.leapTx, tz = e.leapTz;
+          const d = Math.hypot(tx - e.x, tz - e.z);
+          const T = Math.max(0.45, Math.min(0.85, d / 11));
+          const ty = sim.world.floorAt(tx, tz);
+          e.vx = (tx - e.x) / T; e.vz = (tz - e.z) / T;
+          e.vy = (ty - e.y + 0.5 * G * T * T) / T;
+          e.grounded = false;
+          sim.events.push({ e: 'leap', id: e.id });
+        }
+        e.vy -= G * dt;
+        e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt;
+        if (sim.world.collide(e, def.radius, def.height * 0.6)) { e.vx *= 0.3; e.vz *= 0.3; }
+        const ceil = sim.world.ceilAt(e.x, e.z);
+        if (ceil > 0 && e.y + def.height > ceil) { e.y = ceil - def.height; e.vy = Math.min(0, e.vy); }
+        const fl = sim.world.floorAt(e.x, e.z);
+        if (e.y <= fl && e.vy <= 0) {
+          e.y = fl; e.vy = 0; e.grounded = true;
+          // pounce
+          for (const p of sim.players.values()) {
+            if (p.state === PS_ALIVE && Math.hypot(p.x - e.x, p.z - e.z) < def.reach + 0.6) { sim.damagePlayer(p, def.damage * 1.3, e.x, e.z); break; }
+          }
+          e.specialCd = 3.5 + sim.rng.next() * 3;
+          e.attackCd = 0.6;
+          setState(e, ES_CHASE);
+        }
+        if (e.stateT > 3) { e.grounded = true; setState(e, ES_CHASE); }
+        continue;
+      }
+      case ES_CHARGE: {
+        const wind = e.type === EnemyType.Boss ? 0.9 : 0.7;
+        if (e.stateT < wind) { faceTarget = true; speed = 0; break; }
+        const fx = Math.sin(e.yaw), fz = Math.cos(e.yaw);
+        const sp = e.type === EnemyType.Boss ? 10.5 : 9;
+        e.x += fx * sp * dt; e.z += fz * sp * dt;
+        const bumped = sim.world.collide(e, Math.min(def.radius, 0.8), def.height);
+        // trample players
+        for (const p of sim.players.values()) {
+          if (p.state !== PS_ALIVE || e.anim < 0) continue;
+          if (Math.hypot(p.x - e.x, p.z - e.z) < def.radius + 0.7) {
+            sim.damagePlayer(p, e.type === EnemyType.Boss ? 60 : 55, e.x, e.z);
+            e.anim = -1 - e.anim;
+          }
+        }
+        // smash props
+        for (const pr of sim.map.props) {
+          if (!pr.solid || !sim.world.propAlive[pr.id] || pr.kind === 'deadtree') continue;
+          if (Math.hypot(pr.x - e.x, pr.z - e.z) < def.radius + 1.1) destroyProp(sim, pr.id);
+        }
+        e.y = sim.world.floorAt(e.x, e.z);
+        if (bumped || e.stateT > wind + (e.type === EnemyType.Boss ? 1.8 : 1.3)) {
+          if (e.anim < 0) e.anim = -1 - e.anim;
+          e.specialCd = 5 + sim.rng.next() * 3;
+          if (bumped) { e.stagger = e.type === EnemyType.Boss ? 1.2 : 0.9; setState(e, ES_STAGGER); sim.events.push({ e: 'slam', x: e.x, z: e.z, r: 1.5 }); }
+          else setState(e, ES_CHASE);
+        }
+        continue;
+      }
+      case ES_SLAM: {
+        faceTarget = true;
+        const wind = 1.1 * Math.max(0.75, windMult);
+        if (e.stateT >= wind && e.anim >= 0) {
+          e.anim = -1 - e.anim;
+          const cx = e.x + Math.sin(e.yaw) * 1.6, cz = e.z + Math.cos(e.yaw) * 1.6;
+          sim.events.push({ e: 'slam', x: cx, z: cz, r: 4.5 });
+          for (const p of sim.players.values()) {
+            if (p.state !== PS_ALIVE) continue;
+            const d = Math.hypot(p.x - cx, p.z - cz);
+            if (d < 4.5) sim.damagePlayer(p, def.damage * (1 - d / 9), cx, cz);
+          }
+          for (const pr of sim.map.props) {
+            if (pr.solid && sim.world.propAlive[pr.id] && pr.kind !== 'deadtree' && Math.hypot(pr.x - cx, pr.z - cz) < 4) destroyProp(sim, pr.id);
+          }
+        }
+        if (e.stateT >= wind + 0.8) {
+          if (e.anim < 0) e.anim = -1 - e.anim;
+          e.attackCd = def.attackCooldown * (e.phase === 3 ? 0.7 : 1);
+          setState(e, ES_CHASE);
+        }
+        break;
+      }
+      case ES_THROW: {
+        faceTarget = true;
+        if (e.stateT >= 0.9 && e.anim >= 0) {
+          e.anim = -1 - e.anim;
+          if (tAlive) {
+            const sx = e.x + Math.sin(e.yaw) * 0.6, sy = e.y + 3.3, sz = e.z + Math.cos(e.yaw) * 0.6;
+            const tx = tAlive.x, ty = tAlive.y + 0.6, tz = tAlive.z;
+            const d = Math.hypot(tx - sx, tz - sz);
+            const T = Math.max(0.5, d / 17);
+            const g = 14;
+            sim.projectiles.push({
+              id: sim.nextId++, kind: PROJ_KINDS.indexOf('rock'), owner: -1, x: sx, y: sy, z: sz,
+              vx: (tx - sx) / T, vy: (ty - sy + 0.5 * g * T * T) / T, vz: (tz - sz) / T,
+              fuse: 6, damage: 0, splash: 48, radius: 2.8, gravity: g, age: 0, weapon: 'rock',
+            });
+          }
+        }
+        if (e.stateT >= 1.5) {
+          if (e.anim < 0) e.anim = -1 - e.anim;
+          setState(e, ES_CHASE);
+        }
+        break;
+      }
+      case ES_IDLE:
+      case ES_CHASE:
+      default: {
+        if (!tAlive) {
+          if (e.state !== ES_IDLE) setState(e, ES_IDLE);
+          // wander slowly
+          desiredX = Math.sin(sim.time * 0.3 + e.id) ; desiredZ = Math.cos(sim.time * 0.27 + e.id * 1.7);
+          speed = 0.6;
+          break;
+        }
+        if (e.state === ES_IDLE) setState(e, ES_CHASE);
+        const dx = tAlive.x - e.x, dz = tAlive.z - e.z;
+        const dist = Math.hypot(dx, dz);
+        const dy = tAlive.y - e.y;
+        speed = e.speed;
+        if (e.crawling) speed = Math.min(speed, 1.4);
+        // attack
+        const reach = def.reach + PLAYER_RADIUS;
+        if (dist < reach && Math.abs(dy) < 2.0 && e.attackCd <= 0) {
+          if (e.type === EnemyType.Boss) { setState(e, ES_SLAM); }
+          else { setState(e, ES_ATTACK); sim.events.push({ e: 'attack', id: e.id }); }
+          speed = 0;
+          break;
+        }
+        // specials
+        const losCheck = (sim.tick + e.id) % 6 === 0;
+        if (e.type === EnemyType.Leaper && e.specialCd <= 0 && dist > 3.5 && dist < 11 && Math.abs(dy) < 2 && losCheck
+          && sim.world.lineOfSight(e.x, e.y + 1.2, e.z, tAlive.x, tAlive.y + 1.2, tAlive.z)) {
+          e.leapTx = tAlive.x - (dx / dist) * 0.8; e.leapTz = tAlive.z - (dz / dist) * 0.8;
+          setState(e, ES_LEAP);
+          break;
+        }
+        if (e.type === EnemyType.Brute && e.specialCd <= 0 && dist > 5 && dist < 15 && losCheck
+          && sim.world.lineOfSight(e.x, e.y + 1.5, e.z, tAlive.x, tAlive.y + 1.2, tAlive.z)) {
+          setState(e, ES_CHARGE);
+          sim.events.push({ e: 'roar', id: e.id });
+          break;
+        }
+        if (e.type === EnemyType.Crawler && e.specialCd <= 0) {
+          const f = sim.fields.get(tAlive.id);
+          const fd = f ? f.at(e.x, e.z) : Infinity;
+          if (fd > 14 && sim.map.spawners.some((s) => s.kind === 'vent' && sim.zoneOpen.has(sim.map.zoneOfRoom[s.room]))) {
+            sim.events.push({ e: 'vent', id: e.id, x: e.x, z: e.z, out: false });
+            setState(e, ES_VENT);
+            e.specialCd = 12;
+            continue;
+          }
+          e.specialCd = 3;
+        }
+        if (e.type === EnemyType.Boss && e.specialCd <= 0) {
+          bossSpecial(sim, e, tAlive, dist);
+          if (e.state !== ES_CHASE) break;
+        }
+        // movement
+        let wx = tAlive.x, wz = tAlive.z;
+        const direct = dist < 3.2 && Math.abs(dy) < 1.0;
+        if (!direct) {
+          const f = sim.fields.get(tAlive.id);
+          const nxt = f ? f.next(e.x, e.z) : null;
+          if (nxt) { wx = nxt[0]; wz = nxt[1]; }
+          // progress tracking (stuck detection)
+          const fd = f ? f.at(e.x, e.z) : Infinity;
+          if (fd < e.bestDist - 0.5) { e.bestDist = fd; e.lastProgress = sim.time; }
+        } else { e.lastProgress = sim.time; }
+        if (e.type === EnemyType.Hunter && dist > 3.5 && dist < 16) {
+          const px = -dz / dist, pz = dx / dist;
+          const fx = tAlive.x + px * e.side * 3.5, fz = tAlive.z + pz * e.side * 3.5;
+          const c = sim.world.cellAt(fx, fz);
+          if (c >= 0 && !sim.world.blocked[c] && !sim.map.navBlock[c] && losCheck !== undefined
+            && sim.world.lineOfSight(e.x, e.y + 1, e.z, fx, e.y + 1, fz)) {
+            wx = fx * 0.7 + wx * 0.3; wz = fz * 0.7 + wz * 0.3;
+          }
+          if (dist < 6) speed *= 1.2;
+        }
+        desiredX = wx - e.x; desiredZ = wz - e.z;
+        // stuck: teleport to a spawner near the target
+        if (sim.time - e.lastProgress > 9 && dist > 14 && e.type !== EnemyType.Boss) {
+          const sp = sim.pickSpawner({ x: tAlive.x, z: tAlive.z });
+          if (sp) {
+            e.ox = sp.x; e.oz = sp.z; e.x = sp.x; e.z = sp.z;
+            e.spawnX = (sp.cell % W + 0.5) * CELL; e.spawnZ = (Math.floor(sp.cell / W) + 0.5) * CELL;
+            e.lastProgress = sim.time; e.bestDist = Infinity;
+            setState(e, ES_SPAWN);
+            continue;
+          }
+        }
+        break;
+      }
+    }
+
+    // ---- locomotion
+    const dl = Math.hypot(desiredX, desiredZ);
+    let tvx = 0, tvz = 0;
+    if (dl > 1e-3 && speed > 0) { tvx = (desiredX / dl) * speed; tvz = (desiredZ / dl) * speed; }
+    // separation
+    const c = sim.world.cellAt(e.x, e.z);
+    const cx = c % W, cz = (c / W) | 0;
+    let sx = 0, sz = 0;
+    for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
+      const b = buckets.get((cz + oz) * W + cx + ox);
+      if (!b) continue;
+      for (const o of b) {
+        if (o === e || o.dead || o.state === ES_VENT) continue;
+        const ddx = e.x - o.x, ddz = e.z - o.z;
+        const rr = def.radius + ENEMY_DEFS[o.type].radius;
+        const d2 = ddx * ddx + ddz * ddz;
+        if (d2 < rr * rr && d2 > 1e-6) {
+          const d = Math.sqrt(d2);
+          const push = (rr - d) / rr;
+          const wgt = o.type === EnemyType.Boss || o.type === EnemyType.Brute ? 2 : 1;
+          sx += (ddx / d) * push * wgt; sz += (ddz / d) * push * wgt;
+        }
+      }
+    }
+    const sepK = e.type === EnemyType.Boss ? 0.5 : 3.5;
+    tvx += sx * sepK; tvz += sz * sepK;
+    const accel = e.type === EnemyType.Boss ? 3 : 9;
+    const k = Math.min(1, accel * dt);
+    e.vx += (tvx - e.vx) * k;
+    e.vz += (tvz - e.vz) * k;
+    e.x += e.vx * dt;
+    e.z += e.vz * dt;
+    sim.world.collide(e, e.type === EnemyType.Boss ? 0.85 : Math.min(def.radius, 0.6), def.height);
+    // don't overlap players
+    for (const p of sim.players.values()) {
+      if (p.state === 2) continue;
+      const ddx = e.x - p.x, ddz = e.z - p.z;
+      const rr = def.radius * 0.8 + PLAYER_RADIUS;
+      const d2 = ddx * ddx + ddz * ddz;
+      if (d2 < rr * rr && d2 > 1e-6 && Math.abs(p.y - e.y) < 1.5) {
+        const d = Math.sqrt(d2);
+        e.x += (ddx / d) * (rr - d); e.z += (ddz / d) * (rr - d);
+      }
+    }
+    sim.world.collide(e, e.type === EnemyType.Boss ? 0.85 : Math.min(def.radius, 0.6), def.height);
+    // vertical
+    const fl = sim.world.floorAt(e.x, e.z);
+    if (e.y > fl + 0.05) { e.vy -= G * dt; e.y = Math.max(fl, e.y + e.vy * dt); }
+    else { e.y = fl; e.vy = 0; }
+    // facing
+    const turn = (e.type === EnemyType.Boss ? 2.2 : 7) * dt;
+    if (faceTarget && tAlive) e.yaw = angleTo(e.yaw, Math.atan2(tAlive.x - e.x, tAlive.z - e.z), turn);
+    else if (Math.hypot(e.vx, e.vz) > 0.3) e.yaw = angleTo(e.yaw, Math.atan2(e.vx, e.vz), turn);
+  }
+
+  // boss hazards (falling debris)
+  for (let i = sim.hazards.length - 1; i >= 0; i--) {
+    const h = sim.hazards[i];
+    h.t -= dt;
+    if (h.t <= 0) {
+      explode(sim, h.x, sim.world.floorAt(h.x, h.z) + 0.3, h.z, h.r, h.dmg, null, 'boss', false);
+      sim.hazards.splice(i, 1);
+    }
+  }
+}
+
+function bossSpecial(sim: Simulation, e: SimEnemy, t: SimPlayer, dist: number) {
+  const phase = e.phase;
+  const options: string[] = [];
+  const los = sim.world.lineOfSight(e.x, e.y + 2.5, e.z, t.x, t.y + 1.2, t.z);
+  if (dist > 5 && los) options.push('throw', 'throw');
+  if (phase >= 2 && dist > 6 && dist < 20 && los) options.push('charge', 'charge');
+  if (phase >= 2 && sim.enemies.length < 24) options.push('summon');
+  if (phase >= 3) options.push('debris', 'debris');
+  if (!options.length) { e.specialCd = 1.5; return; }
+  const pick = sim.rng.pick(options);
+  e.specialCd = (phase === 3 ? 3.5 : phase === 2 ? 4.5 : 5.5) + sim.rng.next() * 2;
+  switch (pick) {
+    case 'throw':
+      setState(e, ES_THROW);
+      sim.events.push({ e: 'throw', p: -e.id });
+      break;
+    case 'charge':
+      setState(e, ES_CHARGE);
+      sim.events.push({ e: 'roar', id: e.id });
+      break;
+    case 'summon': {
+      setState(e, ES_ROAR);
+      sim.events.push({ e: 'roar', id: e.id });
+      const n = 3 + sim.players.size;
+      for (let i = 0; i < n; i++) {
+        const m = sim.spawnEnemy(EnemyType.Common, { x: e.x, z: e.z });
+        if (m) { m.runner = true; m.speed = ENEMY_DEFS[EnemyType.Common].runSpeed; }
+      }
+      break;
+    }
+    case 'debris': {
+      setState(e, ES_ROAR);
+      sim.events.push({ e: 'roar', id: e.id });
+      for (const p of sim.players.values()) {
+        if (p.state !== PS_ALIVE) continue;
+        for (let i = 0; i < 4; i++) {
+          const a = sim.rng.next() * Math.PI * 2, r = i === 0 ? 0.3 : sim.rng.range(1.5, 6);
+          const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+          const c = sim.world.cellAt(x, z);
+          if (c < 0 || sim.world.blocked[c]) continue;
+          const tt = 1.6 + i * 0.25;
+          sim.hazards.push({ x, z, r: 2, t: tt, dmg: 45 });
+          sim.events.push({ e: 'warn', x: +x.toFixed(2), z: +z.toFixed(2), r: 2, t: tt });
+        }
+      }
+      break;
+    }
+  }
+}

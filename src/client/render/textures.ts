@@ -1,0 +1,629 @@
+import * as THREE from 'three';
+
+/**
+ * Procedural texture factory. Every surface in the game is generated at load time from tileable
+ * noise (no external image assets): albedo, normal and roughness maps.
+ */
+
+function hash(x: number, y: number, s: number) {
+  let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Tileable value noise at integer period `p`. */
+function vnoise(x: number, y: number, p: number, s: number) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const x0 = ((xi % p) + p) % p, y0 = ((yi % p) + p) % p;
+  const x1 = (x0 + 1) % p, y1 = (y0 + 1) % p;
+  const a = hash(x0, y0, s), b = hash(x1, y0, s), c = hash(x0, y1, s), d = hash(x1, y1, s);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+/** Tileable fbm in [0,1] for uv in [0,1). */
+export function fbm(u: number, v: number, freq: number, oct: number, s: number, gain = 0.5) {
+  let amp = 1, f = freq, sum = 0, norm = 0;
+  for (let o = 0; o < oct; o++) {
+    sum += vnoise(u * f, v * f, f, s + o * 17) * amp;
+    norm += amp;
+    amp *= gain;
+    f *= 2;
+  }
+  return sum / norm;
+}
+
+export interface TexSet {
+  map: THREE.Texture;
+  normalMap?: THREE.Texture;
+  roughnessMap?: THREE.Texture;
+}
+
+class Builder {
+  readonly size: number;
+  readonly color: Float32Array; // rgb 0..1
+  readonly height: Float32Array;
+  readonly rough: Float32Array;
+  constructor(size: number) {
+    this.size = size;
+    this.color = new Float32Array(size * size * 3);
+    this.height = new Float32Array(size * size);
+    this.rough = new Float32Array(size * size).fill(0.85);
+  }
+  each(fn: (u: number, v: number, i: number, x: number, y: number) => void) {
+    const n = this.size;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) fn(x / n, y / n, y * n + x, x, y);
+  }
+  set(i: number, r: number, g: number, b: number) {
+    this.color[i * 3] = r; this.color[i * 3 + 1] = g; this.color[i * 3 + 2] = b;
+  }
+  mul(i: number, k: number) {
+    this.color[i * 3] *= k; this.color[i * 3 + 1] *= k; this.color[i * 3 + 2] *= k;
+  }
+  mix(i: number, r: number, g: number, b: number, t: number) {
+    const c = this.color;
+    c[i * 3] += (r - c[i * 3]) * t; c[i * 3 + 1] += (g - c[i * 3 + 1]) * t; c[i * 3 + 2] += (b - c[i * 3 + 2]) * t;
+  }
+  build(repeat = true, normalStrength = 2.5, srgb = true): TexSet {
+    const n = this.size;
+    const img = new Uint8ClampedArray(n * n * 4);
+    const nrm = new Uint8ClampedArray(n * n * 4);
+    const rgh = new Uint8ClampedArray(n * n * 4);
+    for (let i = 0; i < n * n; i++) {
+      img[i * 4] = Math.min(255, Math.max(0, this.color[i * 3] * 255));
+      img[i * 4 + 1] = Math.min(255, Math.max(0, this.color[i * 3 + 1] * 255));
+      img[i * 4 + 2] = Math.min(255, Math.max(0, this.color[i * 3 + 2] * 255));
+      img[i * 4 + 3] = 255;
+      const x = i % n, y = (i / n) | 0;
+      const hl = this.height[y * n + ((x - 1 + n) % n)], hr = this.height[y * n + ((x + 1) % n)];
+      const hu = this.height[((y - 1 + n) % n) * n + x], hd = this.height[((y + 1) % n) * n + x];
+      let dx = (hl - hr) * normalStrength, dy = (hu - hd) * normalStrength;
+      const l = Math.hypot(dx, dy, 1);
+      dx /= l; dy /= l;
+      nrm[i * 4] = (dx * 0.5 + 0.5) * 255;
+      nrm[i * 4 + 1] = (-dy * 0.5 + 0.5) * 255;
+      nrm[i * 4 + 2] = (1 / l * 0.5 + 0.5) * 255;
+      nrm[i * 4 + 3] = 255;
+      const r = Math.min(1, Math.max(0, this.rough[i])) * 255;
+      rgh[i * 4] = r; rgh[i * 4 + 1] = r; rgh[i * 4 + 2] = r; rgh[i * 4 + 3] = 255;
+    }
+    const mk = (data: Uint8ClampedArray, color: boolean) => {
+      const t = new THREE.DataTexture(new Uint8Array(data.buffer), n, n, THREE.RGBAFormat);
+      t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+      t.magFilter = THREE.LinearFilter;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.generateMipmaps = true;
+      t.anisotropy = 8;
+      if (color && srgb) t.colorSpace = THREE.SRGBColorSpace;
+      t.needsUpdate = true;
+      return t;
+    };
+    return { map: mk(img, true), normalMap: mk(nrm, false), roughnessMap: mk(rgh, false) };
+  }
+}
+
+const S = 512;
+
+/** Board-formed concrete (horizontal formwork panels with tie holes), like a brutalist bunker. */
+export function concreteTex(seed = 1, tint: [number, number, number] = [0.46, 0.49, 0.52]): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i, x, y) => {
+    const n = fbm(u, v, 4, 5, seed);
+    const fine = fbm(u, v, 64, 2, seed + 3);
+    const stains = fbm(u, v, 3, 4, seed + 9);
+    const streak = fbm(u * 1, v * 0.08 + u * 0.02, 24, 3, seed + 21);
+    let k = 0.78 + n * 0.32 + (fine - 0.5) * 0.12;
+    k -= Math.max(0, stains - 0.55) * 0.9;
+    k -= Math.max(0, streak - 0.62) * 0.6;
+    b.set(i, tint[0] * k, tint[1] * k, tint[2] * k * 1.02);
+    let h = n * 0.5 + fine * 0.25;
+    // horizontal formwork seams every 1/3, vertical every 1/2
+    const pv = (v * 3) % 1, pu = (u * 2) % 1;
+    const seamV = Math.min(pv, 1 - pv) * S / 3, seamU = Math.min(pu, 1 - pu) * S / 2;
+    if (seamV < 1.6) { h -= 0.6; b.mul(i, 0.72); }
+    else if (seamV < 3.2) { b.mul(i, 0.9); }
+    if (seamU < 1.2) { h -= 0.4; b.mul(i, 0.82); }
+    // tie holes
+    const hx = ((u * 2 + 0.25) % 0.5) - 0.25, hy = ((v * 3 + 0.5) % 1) - 0.5;
+    const hd = Math.hypot(hx * S / 2, hy * S / 3);
+    if (hd < 5) { h -= (5 - hd) * 0.25; b.mul(i, 0.45 + hd * 0.09); }
+    // pits
+    if (hash(x, y, seed) > 0.9965) { h -= 0.8; b.mul(i, 0.6); }
+    b.height[i] = h;
+    b.rough[i] = 0.82 + stains * 0.15;
+  });
+  return b.build(true, 3);
+}
+
+/** Polished terrazzo floor tiles with dark speckles (1m tiles, texture = 2x2m). */
+export function terrazzoTex(seed = 2, base: [number, number, number] = [0.62, 0.64, 0.66]): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i, x, y) => {
+    const n = fbm(u, v, 6, 4, seed);
+    const dirt = fbm(u, v, 3, 5, seed + 5);
+    let k = 0.86 + n * 0.18;
+    k -= Math.max(0, dirt - 0.5) * 0.7;
+    b.set(i, base[0] * k, base[1] * k, base[2] * k);
+    // speckles
+    const sp = hash(x >> 1, y >> 1, seed + 1);
+    if (sp > 0.93) b.mul(i, 0.35 + hash(x, y, 7) * 0.3);
+    else if (sp < 0.03) b.mix(i, 0.85, 0.83, 0.78, 0.6);
+    let h = n * 0.2;
+    const gu = (u * 2) % 1, gv = (v * 2) % 1;
+    const g = Math.min(gu, 1 - gu, gv, 1 - gv) * S / 2;
+    if (g < 2) { h -= 0.7; b.mul(i, 0.55); }
+    b.height[i] = h;
+    b.rough[i] = 0.35 + dirt * 0.5 + (g < 2 ? 0.3 : 0);
+  });
+  return b.build(true, 2);
+}
+
+export function ceilingTex(seed = 3): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const n = fbm(u, v, 4, 4, seed);
+    const water = fbm(u, v, 2, 4, seed + 4);
+    let k = 0.5 + n * 0.12;
+    k -= Math.max(0, water - 0.58) * 1.2;
+    b.set(i, k * 0.9, k * 0.92, k * 0.95);
+    const gu = (u * 2) % 1, gv = (v * 2) % 1;
+    const g = Math.min(gu, 1 - gu, gv, 1 - gv) * 128;
+    let h = n * 0.3;
+    if (g < 2.5) { h -= 1; b.mul(i, 0.4); }
+    b.height[i] = h;
+    b.rough[i] = 0.95;
+  });
+  return b.build(true, 2);
+}
+
+/** Small clinical wall tiles (lab). */
+export function labTileTex(seed = 4): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i, x, y) => {
+    const tx = Math.floor(u * 8), ty = Math.floor(v * 8);
+    const tile = hash(tx, ty, seed);
+    const grime = fbm(u, v, 3, 5, seed + 2);
+    const n = fbm(u, v, 16, 3, seed + 1);
+    let r = 0.72, g = 0.78, bb = 0.76;
+    if (ty < 2) { r = 0.32; g = 0.52; bb = 0.5; } // teal band near floor (v=0 bottom)
+    const k = 0.9 + tile * 0.1 - Math.max(0, grime - 0.45) * 0.9 + (n - 0.5) * 0.05;
+    b.set(i, r * k, g * k, bb * k);
+    const fu = (u * 8) % 1, fv = (v * 8) % 1;
+    const gdist = Math.min(fu, 1 - fu, fv, 1 - fv) * 64;
+    let h = 0.5;
+    if (gdist < 2.2) { h = 0; b.mul(i, 0.45); }
+    else h = 0.5 + Math.min(1, gdist / 6) * 0.2;
+    if (tile > 0.93 && hash(x >> 3, y >> 3, 5) > 0.5) { b.mul(i, 0.6); h -= 0.3; } // cracked tiles
+    b.height[i] = h;
+    b.rough[i] = gdist < 2.2 ? 0.9 : 0.25 + grime * 0.5;
+  });
+  return b.build(true, 2.5);
+}
+
+export function brickTex(seed = 5): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i, x, y) => {
+    const rows = 16, cols = 8;
+    const ry = Math.floor(v * rows);
+    const off = ry % 2 ? 0.5 : 0;
+    const rx = Math.floor(u * cols + off);
+    const bu = (u * cols + off) % 1, bv = (v * rows) % 1;
+    const tone = hash(rx, ry, seed);
+    const soot = fbm(u, v, 3, 5, seed + 3);
+    const n = fbm(u, v, 32, 3, seed + 1);
+    const mortar = Math.min(bu * cols * 4, (1 - bu) * cols * 4, bv * rows * 2.2, (1 - bv) * rows * 2.2) < 0.9;
+    if (mortar) {
+      b.set(i, 0.34, 0.32, 0.3);
+      b.height[i] = 0;
+    } else {
+      const k = 0.75 + tone * 0.3 + (n - 0.5) * 0.25;
+      b.set(i, 0.42 * k, 0.2 * k, 0.15 * k);
+      b.height[i] = 0.7 + n * 0.3;
+    }
+    b.mul(i, 1 - Math.max(0, soot - 0.45) * 1.1);
+    b.rough[i] = 0.9;
+    void x; void y;
+  });
+  return b.build(true, 3);
+}
+
+/** Riveted steel plates with rust bleeding. */
+export function metalTex(seed = 6, paint: [number, number, number] = [0.3, 0.33, 0.33], plates = 2): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i) => {
+    const rust = fbm(u, v, 4, 5, seed);
+    const n = fbm(u, v, 24, 3, seed + 2);
+    const streak = fbm(u, v * 0.1, 30, 3, seed + 7);
+    const k = 0.85 + (n - 0.5) * 0.2;
+    b.set(i, paint[0] * k, paint[1] * k, paint[2] * k);
+    const rt = Math.max(0, rust - 0.5) * 2.2 + Math.max(0, streak - 0.6) * 1.5;
+    b.mix(i, 0.36, 0.17, 0.07, Math.min(1, rt));
+    let h = n * 0.15 - rt * 0.2;
+    const pu = (u * plates) % 1, pv = (v * plates) % 1;
+    const seam = Math.min(pu, 1 - pu, pv, 1 - pv) * S / plates;
+    if (seam < 2) { h -= 0.8; b.mul(i, 0.5); }
+    // rivets
+    const ru = ((u * plates * 8) % 1) - 0.5, rv = ((v * plates * 8) % 1) - 0.5;
+    if (seam < 16 && seam > 5 && Math.hypot(ru, rv) < 0.22) { h += 0.7; b.mul(i, 1.1); }
+    b.height[i] = h;
+    b.rough[i] = 0.45 + rt * 0.5;
+  });
+  return b.build(true, 3);
+}
+
+export function asphaltTex(seed = 7): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i, x, y) => {
+    const n = fbm(u, v, 8, 5, seed);
+    const oil = fbm(u, v, 2, 4, seed + 3);
+    const crack = Math.abs(fbm(u, v, 5, 4, seed + 9) - 0.5);
+    let k = 0.18 + n * 0.12 + (hash(x, y, seed) - 0.5) * 0.06;
+    if (oil > 0.62) k *= 0.6;
+    b.set(i, k, k * 1.02, k * 1.05);
+    let h = n * 0.4 + hash(x, y, 3) * 0.15;
+    if (crack < 0.012) { b.mul(i, 0.4); h -= 0.6; }
+    b.height[i] = h;
+    b.rough[i] = oil > 0.62 ? 0.3 : 0.9;
+  });
+  return b.build(true, 2.5);
+}
+
+export function dirtTex(seed = 8): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i, x, y) => {
+    const n = fbm(u, v, 6, 6, seed);
+    const wet = fbm(u, v, 2, 4, seed + 2);
+    const pebble = hash(x >> 2, y >> 2, seed);
+    let r = 0.25, g = 0.22, bb = 0.18;
+    const k = 0.7 + n * 0.5;
+    if (pebble > 0.95) { r = g = bb = 0.38; }
+    b.set(i, r * k, g * k, bb * k);
+    if (wet > 0.6) b.mul(i, 0.6);
+    b.height[i] = n * 0.8 + (pebble > 0.95 ? 0.4 : 0);
+    b.rough[i] = wet > 0.6 ? 0.35 : 0.95;
+  });
+  return b.build(true, 3);
+}
+
+export function woodTex(seed = 9): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const plank = Math.floor(v * 4);
+    const grain = fbm(u * 0.15 + plank * 0.3, v * 4, 16, 4, seed + plank);
+    const k = 0.6 + grain * 0.5 + hash(plank, 0, seed) * 0.15;
+    b.set(i, 0.42 * k, 0.3 * k, 0.18 * k);
+    const pv = (v * 4) % 1;
+    let h = grain * 0.3;
+    if (pv < 0.03 || pv > 0.97) { h -= 0.8; b.mul(i, 0.4); }
+    b.height[i] = h;
+    b.rough[i] = 0.85;
+  });
+  return b.build(true, 2);
+}
+
+/** Neutral worn fabric (tinted per enemy via material color). */
+export function fabricTex(seed = 10): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i, x, y) => {
+    const weave = ((x + y) % 2) * 0.04 + ((x >> 1) % 2) * 0.02;
+    const n = fbm(u, v, 6, 4, seed);
+    const blood = fbm(u, v, 3, 5, seed + 4);
+    const tear = fbm(u, v, 8, 3, seed + 8);
+    const k = 0.7 + n * 0.35 + weave;
+    b.set(i, k, k, k);
+    if (blood > 0.6) b.mix(i, 0.25, 0.02, 0.02, Math.min(1, (blood - 0.6) * 5));
+    if (tear > 0.72) b.mul(i, 0.35);
+    b.height[i] = n * 0.4 + weave * 3;
+    b.rough[i] = 0.95;
+  });
+  return b.build(true, 2);
+}
+
+/** Rotting skin. */
+export function skinTex(seed = 11): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const n = fbm(u, v, 5, 5, seed);
+    const vein = Math.abs(fbm(u, v, 6, 4, seed + 3) - 0.5);
+    const rot = fbm(u, v, 3, 4, seed + 6);
+    const k = 0.75 + n * 0.35;
+    b.set(i, 0.62 * k, 0.64 * k, 0.55 * k);
+    if (vein < 0.02) b.mix(i, 0.25, 0.2, 0.35, 0.6);
+    if (rot > 0.6) b.mix(i, 0.35, 0.05, 0.04, Math.min(1, (rot - 0.6) * 4));
+    b.height[i] = n * 0.5 - (rot > 0.65 ? 0.4 : 0);
+    b.rough[i] = rot > 0.6 ? 0.35 : 0.75;
+  });
+  return b.build(true, 2);
+}
+
+/** Painted metal with chipped paint for props / weapons. */
+export function paintedMetalTex(seed = 12, paint: [number, number, number] = [0.25, 0.27, 0.26]): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const n = fbm(u, v, 10, 4, seed);
+    const chip = fbm(u, v, 12, 4, seed + 1);
+    const k = 0.85 + n * 0.25;
+    b.set(i, paint[0] * k, paint[1] * k, paint[2] * k);
+    let rough = 0.55;
+    if (chip > 0.68) { b.set(i, 0.45, 0.45, 0.47); rough = 0.3; }
+    b.height[i] = chip > 0.68 ? -0.3 : n * 0.1;
+    b.rough[i] = rough + n * 0.2;
+  });
+  return b.build(true, 2);
+}
+
+export function hazardTex(): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const s = ((u + v) * 4) % 1 < 0.5;
+    const n = fbm(u, v, 8, 4, 77);
+    const k = 0.75 + n * 0.3;
+    if (s) b.set(i, 0.75 * k, 0.58 * k, 0.08 * k); else b.set(i, 0.06 * k, 0.06 * k, 0.06 * k);
+    if (n > 0.65) b.mix(i, 0.3, 0.28, 0.25, 0.7);
+    b.height[i] = n * 0.2;
+    b.rough[i] = 0.7;
+  });
+  return b.build(true, 1);
+}
+
+// ------------------------------------------------------------------ sprites / decals (canvas)
+
+function canvas(w: number, h: number) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return [c, c.getContext('2d')!] as const;
+}
+
+function canvasTex(c: HTMLCanvasElement, srgb = true) {
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** 2x2 atlas of blood splatters (alpha). */
+export function bloodAtlas(): THREE.Texture {
+  const [c, g] = canvas(512, 512);
+  let seed = 99;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let k = 0; k < 4; k++) {
+    const ox = (k % 2) * 256 + 128, oy = Math.floor(k / 2) * 256 + 128;
+    g.fillStyle = 'rgba(70,3,4,1)';
+    g.beginPath();
+    const r0 = 40 + rnd() * 20;
+    for (let a = 0; a <= Math.PI * 2 + 0.01; a += 0.2) {
+      const r = r0 * (0.75 + rnd() * 0.45);
+      const x = ox + Math.cos(a) * r, y = oy + Math.sin(a) * r;
+      if (a === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.fill();
+    for (let d = 0; d < 26; d++) {
+      const a = rnd() * Math.PI * 2, dist = r0 + rnd() * 70, rr = 2 + rnd() * 9;
+      g.beginPath();
+      g.arc(ox + Math.cos(a) * dist, oy + Math.sin(a) * dist, rr, 0, Math.PI * 2);
+      g.fill();
+      // streak toward center
+      g.lineWidth = rr * 0.8;
+      g.strokeStyle = 'rgba(70,3,4,1)';
+      g.beginPath();
+      g.moveTo(ox + Math.cos(a) * r0 * 0.8, oy + Math.sin(a) * r0 * 0.8);
+      g.lineTo(ox + Math.cos(a) * dist, oy + Math.sin(a) * dist);
+      g.stroke();
+    }
+    // darker core
+    const grd = g.createRadialGradient(ox, oy, 0, ox, oy, r0);
+    grd.addColorStop(0, 'rgba(25,0,0,0.9)');
+    grd.addColorStop(1, 'rgba(25,0,0,0)');
+    g.fillStyle = grd;
+    g.beginPath(); g.arc(ox, oy, r0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = 'rgba(70,3,4,1)';
+  }
+  return canvasTex(c);
+}
+
+export function bulletHoleTex(): THREE.Texture {
+  const [c, g] = canvas(64, 64);
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 30);
+  grd.addColorStop(0, 'rgba(0,0,0,1)');
+  grd.addColorStop(0.18, 'rgba(10,10,10,1)');
+  grd.addColorStop(0.3, 'rgba(40,40,40,0.8)');
+  grd.addColorStop(1, 'rgba(60,60,60,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 64, 64);
+  return canvasTex(c);
+}
+
+export function glowTex(): THREE.Texture {
+  const [c, g] = canvas(128, 128);
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.25, 'rgba(255,255,255,0.55)');
+  grd.addColorStop(0.6, 'rgba(255,255,255,0.12)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  return canvasTex(c);
+}
+
+export function flashTex(): THREE.Texture {
+  const [c, g] = canvas(128, 128);
+  g.translate(64, 64);
+  for (let k = 0; k < 7; k++) {
+    g.rotate((Math.PI * 2) / 7 + Math.random() * 0.2);
+    const grd = g.createLinearGradient(0, 0, 60, 0);
+    grd.addColorStop(0, 'rgba(255,240,200,1)');
+    grd.addColorStop(1, 'rgba(255,140,40,0)');
+    g.fillStyle = grd;
+    g.beginPath();
+    g.moveTo(0, -7); g.lineTo(58 * (0.6 + Math.random() * 0.4), 0); g.lineTo(0, 7);
+    g.fill();
+  }
+  const grd = g.createRadialGradient(0, 0, 0, 0, 0, 30);
+  grd.addColorStop(0, 'rgba(255,255,240,1)');
+  grd.addColorStop(1, 'rgba(255,180,80,0)');
+  g.fillStyle = grd;
+  g.fillRect(-64, -64, 128, 128);
+  return canvasTex(c);
+}
+
+export function smokeTex(): THREE.Texture {
+  const [c, g] = canvas(128, 128);
+  const id = g.createImageData(128, 128);
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+    const d = Math.hypot(x - 64, y - 64) / 64;
+    const n = fbm(x / 128, y / 128, 4, 4, 31);
+    const a = Math.max(0, 1 - d) ** 1.5 * (0.4 + n * 0.9);
+    const i = (y * 128 + x) * 4;
+    id.data[i] = id.data[i + 1] = id.data[i + 2] = 200 + n * 55;
+    id.data[i + 3] = Math.min(255, a * 255);
+  }
+  g.putImageData(id, 0, 0);
+  return canvasTex(c);
+}
+
+export function crackTex(): THREE.Texture {
+  const [c, g] = canvas(256, 256);
+  g.strokeStyle = 'rgba(0,0,0,0.9)';
+  let seed = 5;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const branch = (x: number, y: number, a: number, len: number, w: number) => {
+    if (len < 6 || w < 0.4) return;
+    g.lineWidth = w;
+    g.beginPath(); g.moveTo(x, y);
+    const nx = x + Math.cos(a) * len, ny = y + Math.sin(a) * len;
+    g.lineTo(nx, ny); g.stroke();
+    branch(nx, ny, a + (rnd() - 0.5) * 0.9, len * 0.75, w * 0.75);
+    if (rnd() < 0.5) branch(nx, ny, a + (rnd() - 0.5) * 2, len * 0.6, w * 0.6);
+  };
+  for (let k = 0; k < 8; k++) branch(128, 128, (k / 8) * Math.PI * 2 + rnd(), 30 + rnd() * 20, 4);
+  return canvasTex(c);
+}
+
+/** Chalk outline of a weapon with its name and price (wall buy). */
+export function chalkTex(name: string, cost: number, category: string): THREE.Texture {
+  const [c, g] = canvas(512, 256);
+  g.strokeStyle = 'rgba(235,235,225,0.9)';
+  g.fillStyle = 'rgba(235,235,225,0.92)';
+  g.lineWidth = 5;
+  g.lineJoin = 'round';
+  g.shadowColor = 'rgba(255,255,255,0.4)';
+  g.shadowBlur = 6;
+  // silhouette by category
+  const L = category === 'sniper' ? 420 : category === 'pistol' ? 200 : category === 'smg' ? 300 : category === 'shotgun' ? 380 : 360;
+  const x0 = 256 - L / 2, y0 = 95;
+  g.beginPath();
+  g.moveTo(x0, y0); g.lineTo(x0 + L * 0.72, y0); g.lineTo(x0 + L * 0.72, y0 - 8); g.lineTo(x0 + L, y0 - 8); g.lineTo(x0 + L, y0 + 8);
+  g.lineTo(x0 + L * 0.7, y0 + 14); g.lineTo(x0 + L * 0.7, y0 + 26);
+  g.lineTo(x0 + L * 0.42, y0 + 26);
+  if (category !== 'pistol' && category !== 'shotgun') { g.lineTo(x0 + L * 0.42, y0 + 70); g.lineTo(x0 + L * 0.34, y0 + 70); g.lineTo(x0 + L * 0.36, y0 + 26); }
+  g.lineTo(x0 + L * 0.28, y0 + 26); g.lineTo(x0 + L * 0.22, y0 + 72); g.lineTo(x0 + L * 0.13, y0 + 72); g.lineTo(x0 + L * 0.17, y0 + 26);
+  if (category !== 'pistol') { g.lineTo(x0 + L * 0.08, y0 + 26); g.lineTo(x0, y0 + 46); g.lineTo(x0 - 6, y0 + 46); g.lineTo(x0 - 6, y0); }
+  g.closePath();
+  g.stroke();
+  if (category === 'sniper') { g.strokeRect(x0 + L * 0.35, y0 - 30, L * 0.25, 20); }
+  g.font = 'bold 38px "Arial Narrow", Impact, sans-serif';
+  g.textAlign = 'center';
+  g.fillText(name.toUpperCase(), 256, 220);
+  g.font = 'bold 30px "Arial Narrow", Impact, sans-serif';
+  g.fillText(String(cost), 256, 32);
+  // rough chalk texture: erase random speckles
+  g.globalCompositeOperation = 'destination-out';
+  for (let k = 0; k < 2500; k++) { g.fillRect(Math.random() * 512, Math.random() * 256, 2, 2); }
+  return canvasTex(c);
+}
+
+/** Glowing perk sign. */
+export function perkSignTex(name: string, color: string, symbol: number): THREE.Texture {
+  const [c, g] = canvas(256, 512);
+  g.fillStyle = '#0b0b0c';
+  g.fillRect(0, 0, 256, 512);
+  g.strokeStyle = color; g.lineWidth = 6;
+  g.shadowColor = color; g.shadowBlur = 18;
+  g.strokeRect(14, 14, 228, 484);
+  // icon
+  g.save();
+  g.translate(128, 170);
+  drawPerkIcon(g, symbol, color, 70);
+  g.restore();
+  g.fillStyle = color;
+  g.font = 'bold 34px "Arial Narrow", Impact, sans-serif';
+  g.textAlign = 'center';
+  const words = name.toUpperCase().split(' ');
+  words.forEach((w, i) => g.fillText(w, 128, 330 + i * 40));
+  return canvasTex(c);
+}
+
+export function drawPerkIcon(g: CanvasRenderingContext2D, symbol: number, color: string, r: number) {
+  g.strokeStyle = color; g.fillStyle = color; g.lineWidth = r * 0.12;
+  g.beginPath();
+  switch (symbol) {
+    case 0: // vitality: heart/plus
+      g.moveTo(0, r * 0.7);
+      g.bezierCurveTo(-r * 1.2, -r * 0.1, -r * 0.5, -r * 0.9, 0, -r * 0.35);
+      g.bezierCurveTo(r * 0.5, -r * 0.9, r * 1.2, -r * 0.1, 0, r * 0.7);
+      g.fill();
+      break;
+    case 1: // speed: chevrons
+      for (let k = -1; k <= 1; k++) { g.moveTo(-r * 0.5 + k * r * 0.45, -r * 0.6); g.lineTo(k * r * 0.45, 0); g.lineTo(-r * 0.5 + k * r * 0.45, r * 0.6); }
+      g.stroke();
+      break;
+    case 2: // reload: circular arrow
+      g.arc(0, 0, r * 0.6, 0.3, Math.PI * 1.8);
+      g.stroke();
+      g.beginPath(); g.moveTo(r * 0.75, -r * 0.1); g.lineTo(r * 0.55, r * 0.3); g.lineTo(r * 0.3, -r * 0.05); g.fill();
+      break;
+    case 3: // steady: crosshair
+      g.arc(0, 0, r * 0.55, 0, Math.PI * 2);
+      g.moveTo(-r * 0.9, 0); g.lineTo(-r * 0.25, 0); g.moveTo(r * 0.9, 0); g.lineTo(r * 0.25, 0);
+      g.moveTo(0, -r * 0.9); g.lineTo(0, -r * 0.25); g.moveTo(0, r * 0.9); g.lineTo(0, r * 0.25);
+      g.stroke();
+      break;
+    case 4: // regen: drop
+      g.moveTo(0, -r * 0.8);
+      g.bezierCurveTo(r * 0.7, 0, r * 0.6, r * 0.7, 0, r * 0.7);
+      g.bezierCurveTo(-r * 0.6, r * 0.7, -r * 0.7, 0, 0, -r * 0.8);
+      g.fill();
+      break;
+    default: // overkill: skull-ish burst
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        g.moveTo(Math.cos(a) * r * 0.3, Math.sin(a) * r * 0.3);
+        g.lineTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+      }
+      g.stroke();
+      g.beginPath(); g.arc(0, 0, r * 0.28, 0, Math.PI * 2); g.fill();
+  }
+}
+
+/** Text label texture (door prices, signs). */
+export function labelTex(lines: string[], color = '#e8e2d0', bg = 'rgba(0,0,0,0)', w = 512, h = 128): THREE.Texture {
+  const [c, g] = canvas(w, h);
+  g.fillStyle = bg;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = color;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const lh = h / (lines.length + 0.3);
+  lines.forEach((l, i) => {
+    g.font = `bold ${Math.floor(lh * (i === 0 ? 0.72 : 0.55))}px "Arial Narrow", Impact, sans-serif`;
+    g.fillText(l, w / 2, lh * (i + 0.65));
+  });
+  return canvasTex(c);
+}
+
+/** Night sky gradient with faint stars for outdoor yards. */
+export function skyTex(): THREE.Texture {
+  const [c, g] = canvas(512, 256);
+  const grd = g.createLinearGradient(0, 0, 0, 256);
+  grd.addColorStop(0, '#05070b');
+  grd.addColorStop(0.6, '#0d1420');
+  grd.addColorStop(1, '#1b2433');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 512, 256);
+  for (let k = 0; k < 220; k++) {
+    g.fillStyle = `rgba(220,230,255,${Math.random() * 0.6})`;
+    g.fillRect(Math.random() * 512, Math.random() * 150, 1, 1);
+  }
+  return canvasTex(c);
+}

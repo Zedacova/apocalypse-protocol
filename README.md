@@ -1,0 +1,75 @@
+# APOCALYPSE PROTOCOL
+
+FPS 3D cooperativo de sobrevivência em rodadas infinitas, jogável no navegador — solo ou online com até 4 jogadores.
+Todo o conteúdo (modelos, texturas, sons e mapas) é gerado proceduralmente pelo próprio código: não há assets de terceiros.
+
+## Como rodar
+
+Requisitos: Node.js 20+.
+
+```bash
+npm install
+npm run build      # typecheck + build do cliente em dist/client
+npm start          # site em http://localhost:8080, jogo em /jogo/, multiplayer em /ws
+```
+
+## Publicar no Render
+
+O arquivo `render.yaml` já configura tudo. No Render: **New → Blueprint**, escolha este repositório e clique em **Apply**.
+O mesmo endereço serve o site (`/`), o jogo (`/jogo/`) e o servidor online (`/ws`), então criar e entrar em salas funciona direto.
+
+Desenvolvimento (recarregamento automático):
+
+```bash
+npm run dev:server   # servidor WebSocket em :8080
+npm run dev:client   # Vite em http://localhost:5173 (proxy /ws → :8080)
+```
+
+Testes:
+
+```bash
+npm test             # vitest: mapas, simulação, economia, anti-cheat, servidor multiplayer
+```
+
+## Controles
+
+| Tecla | Ação |
+|---|---|
+| WASD / mouse | mover / olhar |
+| Botão esquerdo / direito | atirar / mirar |
+| Shift / Ctrl ou C / Espaço | correr / agachar / pular |
+| R | recarregar |
+| 1 2 3, roda do mouse, Q | trocar arma |
+| E | interagir / comprar (segure para reanimar) |
+| V / G / F | faca / granada / lanterna |
+| 1 2 3 (quando oferecido) | escolher mutação |
+| Esc | pausa / menu |
+
+## Arquitetura
+
+```
+src/shared/        código usado pelo servidor E pelo cliente
+  mapgen.ts        gerador procedural por semente (salas, portas, escadas, segredos, máquinas) + validação de navegabilidade
+  world.ts         colisão de cilindro, chão/escadas, raycast em grade com props
+  nav.ts           flow fields (Dijkstra) para a IA
+  sim/             simulação autoritativa: Simulation (rodadas, economia, caixa, altar, vantagens, mutações,
+                   quedas/reanimação), combat.ts (tiros, projéteis, explosões, regiões de acerto), ai.ts (6 classes de inimigos + chefe)
+  protocol.ts      mensagens cliente/servidor e snapshot
+  validate.ts      validação estrita de toda mensagem do cliente
+src/server/        Node + ws: salas por código, lobby, prontos, 30 Hz de simulação, 20 Hz de snapshots, rate limiting
+site/              site de apresentação (copiado para dist/client na build; o jogo vai para dist/client/jogo)
+src/client/
+  game/            Game (interpolação, previsão de movimento, armas, interação, espectador), Input, PlayerController
+  render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, rig humanoide + ragdoll,
+                   inimigos, máquinas, viewmodel, efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
+  audio/           sons 100% sintetizados com WebAudio (posicionais, reverb gerado)
+  ui/ e main.ts    HUD, menus, lobby, configurações, pausa, fim de jogo
+```
+
+### Segurança do multiplayer
+O servidor é a única autoridade sobre vida, dano, munição, pontos, compras, inimigos, rodadas e resultados.
+O cliente envia apenas intenções (entrada de movimento, "atirar nesta direção", "usar máquina X").
+O servidor valida formato, cadência de tiro, origem do disparo, proximidade das interações, zona liberada e
+velocidade de movimento (teleporte/speed hack geram correção). Mensagens com campos extras são descartadas.
+
+No modo solo a mesma `Simulation` roda no navegador (sem servidor), garantindo comportamento idêntico.

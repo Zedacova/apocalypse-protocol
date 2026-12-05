@@ -1,0 +1,171 @@
+import type { CharacterId } from './constants';
+
+export interface MatchSettings {
+  seed: string;
+  economy: 'shared' | 'individual';
+  difficulty: 'normal' | 'hard';
+}
+
+export interface PlayerInfo {
+  id: number;
+  name: string;
+  character: CharacterId;
+}
+
+export interface LobbyPlayer extends PlayerInfo {
+  ready: boolean;
+}
+
+export type UseKind = 'door' | 'wall' | 'perk' | 'box' | 'pap' | 'relic';
+
+export type ClientMsg =
+  | { t: 'create'; name: string; character: CharacterId }
+  | { t: 'join'; code: string; name: string; character: CharacterId }
+  | { t: 'lobby'; character?: CharacterId; ready?: boolean }
+  | { t: 'settings'; settings: Partial<MatchSettings> }
+  | { t: 'start' }
+  | { t: 'leave' }
+  | { t: 'input'; seq: number; x: number; y: number; z: number; yaw: number; pitch: number; crouch: boolean; sprint: boolean; ads: boolean }
+  | { t: 'fire'; slot: number; ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }
+  | { t: 'reload' }
+  | { t: 'switch'; slot: number }
+  | { t: 'use'; kind: UseKind; id: number }
+  | { t: 'melee'; dx: number; dz: number }
+  | { t: 'grenade'; ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }
+  | { t: 'revive'; target: number }
+  | { t: 'pick'; index: number }
+  | { t: 'ping'; time: number }
+  | { t: 'loaded' };
+
+export interface WeaponState {
+  id: string;
+  tier: number;
+  mag: number;
+  reserve: number;
+}
+
+export const PS_ALIVE = 0, PS_DOWNED = 1, PS_DEAD = 2;
+
+export interface PlayerSnap {
+  id: number;
+  name: string;
+  ch: CharacterId;
+  x: number; y: number; z: number;
+  yaw: number; pitch: number;
+  crouch: boolean; ads: boolean; sprint: boolean;
+  hp: number; maxHp: number;
+  st: number; // PS_*
+  bleed: number; // seconds left when downed
+  rv: number; // revive progress 0..1
+  pts: number;
+  slot: number;
+  w: WeaponState[];
+  rl: number; // reload remaining (s), 0 when not reloading
+  perks: string[];
+  up: Record<string, number>;
+  gren: number;
+  choice: string[] | null;
+  picks: number;
+  kills: number;
+  relic: boolean;
+  corr: number; // incremented when server rejected movement (client must snap)
+  ack: number;
+  conn: boolean;
+}
+
+/** Packed enemy: [id, type, x, y, z, yaw, hpFrac(0..1000), state, flags, anim] */
+export type EnemySnap = number[];
+export const ES_SPAWN = 0, ES_CHASE = 1, ES_ATTACK = 2, ES_LEAP = 3, ES_STAGGER = 4, ES_VENT = 5, ES_CHARGE = 6, ES_ROAR = 7, ES_THROW = 8, ES_SLAM = 9, ES_IDLE = 10, ES_RETREAT = 11;
+export const EF_RUNNER = 1, EF_CRAWLING = 2, EF_NOARM_L = 4, EF_NOARM_R = 8, EF_PHASE2 = 16, EF_PHASE3 = 32;
+
+export interface BoxSnap { spot: number; state: number; t: number; weapon: string; owner: number; uses: number }
+export const BOX_IDLE = 0, BOX_ROLLING = 1, BOX_OFFER = 2, BOX_MOVING = 3;
+export interface PapSnap { state: number; t: number; owner: number; weapon: string; tier: number }
+export const PAP_IDLE = 0, PAP_WORKING = 1, PAP_READY = 2;
+
+export const PHASE_PREGAME = 0, PHASE_ACTIVE = 1, PHASE_INTERMISSION = 2, PHASE_OVER = 3;
+
+export type GameEvent =
+  | { e: 'shot'; p: number; w: string; tier: number; o: number[]; ends: number[] } // ends: x,y,z,kind per pellet
+  | { e: 'impact'; x: number; y: number; z: number; nx: number; ny: number; nz: number; k: number }
+  | { e: 'hit'; id: number; p: number; dmg: number; r: number; x: number; y: number; z: number; crit: boolean }
+  | { e: 'kill'; id: number; p: number; r: number; ix: number; iy: number; iz: number; t: number; ex: boolean; pts: number }
+  | { e: 'pts'; p: number; n: number }
+  | { e: 'hurt'; p: number; dmg: number; fx: number; fz: number }
+  | { e: 'attack'; id: number }
+  | { e: 'door'; id: number; p: number }
+  | { e: 'secret'; id: number; p: number }
+  | { e: 'buy'; p: number; what: string; item: string }
+  | { e: 'deny'; p: number; why: string }
+  | { e: 'boxroll'; spot: number; p: number }
+  | { e: 'boxmove'; from: number; to: number }
+  | { e: 'pap'; p: number; tier: number }
+  | { e: 'explode'; x: number; y: number; z: number; r: number; k: string }
+  | { e: 'arc'; pts: number[] }
+  | { e: 'round'; n: number; boss: boolean }
+  | { e: 'roundEnd'; n: number }
+  | { e: 'power'; k: string; p: number }
+  | { e: 'down'; p: number }
+  | { e: 'revived'; p: number; by: number }
+  | { e: 'dead'; p: number }
+  | { e: 'respawn'; p: number }
+  | { e: 'boss'; phase: number; id: number }
+  | { e: 'slam'; x: number; z: number; r: number }
+  | { e: 'warn'; x: number; z: number; r: number; t: number }
+  | { e: 'destroy'; id: number }
+  | { e: 'leap'; id: number }
+  | { e: 'roar'; id: number }
+  | { e: 'vent'; id: number; x: number; z: number; out: boolean }
+  | { e: 'melee'; p: number; hit: boolean }
+  | { e: 'throw'; p: number }
+  | { e: 'pick'; p: number; up: string }
+  | { e: 'msg'; text: string; p?: number }
+  | { e: 'over' };
+
+export interface PlayerStats {
+  id: number;
+  name: string;
+  ch: CharacterId;
+  kills: number;
+  headshots: number;
+  damage: number;
+  earned: number;
+  downs: number;
+  revives: number;
+  shots: number;
+  hits: number;
+}
+
+export interface Snapshot {
+  tick: number;
+  time: number;
+  round: number;
+  phase: number;
+  phaseT: number;
+  left: number;
+  team: number; // shared points pool (shared economy)
+  eco: 'shared' | 'individual';
+  players: PlayerSnap[];
+  enemies: EnemySnap[];
+  proj: number[][]; // [id, kind, x, y, z]
+  doors: number[];
+  secrets: number[];
+  destroyed: number[];
+  box: BoxSnap;
+  pap: PapSnap;
+  powerups: number[][]; // [id, kindIndex, x, y, z, ttl]
+  buffs: { double: number; insta: number };
+  ev: GameEvent[];
+  stats?: { players: PlayerStats[]; round: number; duration: number; seed: string };
+}
+
+export const POWERUP_KINDS = ['ammo', 'double', 'insta', 'nuke', 'cash'] as const;
+export const PROJ_KINDS = ['plasma', 'grenade', 'frag', 'rock'] as const;
+
+export type ServerMsg =
+  | { t: 'lobby'; code: string; host: number; you: number; players: LobbyPlayer[]; settings: MatchSettings }
+  | { t: 'error'; msg: string }
+  | { t: 'start'; settings: MatchSettings; you: number; players: PlayerInfo[] }
+  | { t: 'snap'; s: Snapshot }
+  | { t: 'pong'; time: number }
+  | { t: 'left'; reason: string };

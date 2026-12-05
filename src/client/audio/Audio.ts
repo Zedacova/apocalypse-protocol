@@ -1,0 +1,473 @@
+/**
+ * Fully synthesized audio (WebAudio): weapons, creatures, machines, music stingers and ambience.
+ * No sample files are used; every sound is built from oscillators, filtered noise and envelopes,
+ * spatialised with HRTF panners and sent through a generated concrete-room reverb.
+ */
+
+type Vec = { x: number; y: number; z: number };
+
+const WEAPON_SOUND: Record<string, { body: number; crack: number; len: number; noise: number; gain: number }> = {
+  warden: { body: 180, crack: 2600, len: 0.18, noise: 0.7, gain: 0.7 },
+  revenant: { body: 110, crack: 1800, len: 0.4, noise: 1, gain: 1 },
+  wasp: { body: 220, crack: 3200, len: 0.12, noise: 0.6, gain: 0.55 },
+  stinger: { body: 200, crack: 2800, len: 0.14, noise: 0.65, gain: 0.6 },
+  deacon: { body: 120, crack: 2200, len: 0.35, noise: 0.9, gain: 0.9 },
+  ranger: { body: 140, crack: 2400, len: 0.22, noise: 0.8, gain: 0.75 },
+  kestrel: { body: 130, crack: 2300, len: 0.2, noise: 0.8, gain: 0.7 },
+  breacher: { body: 80, crack: 1200, len: 0.5, noise: 1.2, gain: 1 },
+  hellhound: { body: 90, crack: 1400, len: 0.35, noise: 1.1, gain: 0.95 },
+  longshot: { body: 70, crack: 1600, len: 0.8, noise: 1.2, gain: 1.1 },
+  grinder: { body: 120, crack: 2000, len: 0.25, noise: 0.9, gain: 0.8 },
+  thumper: { body: 60, crack: 400, len: 0.3, noise: 0.5, gain: 0.8 },
+};
+
+export class Audio {
+  ctx: AudioContext | null = null;
+  private master!: GainNode;
+  private sfx!: GainNode;
+  private music!: GainNode;
+  private reverb!: ConvolverNode;
+  private reverbSend!: GainNode;
+  private noise!: AudioBuffer;
+  private ambientStarted = false;
+  private heart: { t: number } = { t: 0 };
+  private voices = 0;
+  volume = 0.8;
+  musicVolume = 0.6;
+
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); return; }
+    const ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    this.master.gain.value = this.volume;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.ratio.value = 4;
+    this.master.connect(comp).connect(ctx.destination);
+    this.sfx = ctx.createGain(); this.sfx.connect(this.master);
+    this.music = ctx.createGain(); this.music.gain.value = this.musicVolume; this.music.connect(this.master);
+    this.reverb = ctx.createConvolver();
+    this.reverb.buffer = this.makeImpulse(2.6, 2.2);
+    this.reverbSend = ctx.createGain(); this.reverbSend.gain.value = 0.35;
+    this.reverbSend.connect(this.reverb).connect(this.master);
+    const len = ctx.sampleRate * 2;
+    this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = this.noise.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+
+  setVolume(v: number, m: number) {
+    this.volume = v; this.musicVolume = m;
+    if (this.ctx) { this.master.gain.value = v; this.music.gain.value = m; }
+  }
+
+  private makeImpulse(seconds: number, decay: number) {
+    const ctx = this.ctx!;
+    const n = Math.floor(ctx.sampleRate * seconds);
+    const buf = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = buf.getChannelData(c);
+      for (let i = 0; i < n; i++) {
+        const t = i / n;
+        // early reflections + diffuse tail
+        const early = i < ctx.sampleRate * 0.08 && Math.random() < 0.004 ? 0.8 : 0;
+        d[i] = ((Math.random() * 2 - 1) * Math.pow(1 - t, decay) + early) * 0.6;
+      }
+    }
+    return buf;
+  }
+
+  setListener(pos: Vec, fx: number, fy: number, fz: number) {
+    if (!this.ctx) return;
+    const l = this.ctx.listener;
+    const t = this.ctx.currentTime;
+    if (l.positionX) {
+      l.positionX.setValueAtTime(pos.x, t); l.positionY.setValueAtTime(pos.y, t); l.positionZ.setValueAtTime(pos.z, t);
+      l.forwardX.setValueAtTime(fx, t); l.forwardY.setValueAtTime(fy, t); l.forwardZ.setValueAtTime(fz, t);
+      l.upX.setValueAtTime(0, t); l.upY.setValueAtTime(1, t); l.upZ.setValueAtTime(0, t);
+    } else {
+      l.setPosition(pos.x, pos.y, pos.z);
+      l.setOrientation(fx, fy, fz, 0, 1, 0);
+    }
+  }
+
+  /** Output node: spatial panner if pos given, otherwise direct. */
+  private out(pos: Vec | null, gain = 1, reverb = 0.4, dest?: AudioNode): GainNode {
+    const ctx = this.ctx!;
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    let node: AudioNode = g;
+    if (pos) {
+      const p = ctx.createPanner();
+      p.panningModel = 'HRTF';
+      p.distanceModel = 'inverse';
+      p.refDistance = 2.5;
+      p.maxDistance = 60;
+      p.rolloffFactor = 1.3;
+      p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z;
+      g.connect(p);
+      node = p;
+    }
+    node.connect(dest ?? this.sfx);
+    if (reverb > 0) {
+      const s = ctx.createGain();
+      s.gain.value = reverb;
+      node.connect(s).connect(this.reverbSend);
+    }
+    return g;
+  }
+
+  private noiseSrc(dur: number) {
+    const s = this.ctx!.createBufferSource();
+    s.buffer = this.noise;
+    s.loop = true;
+    s.loopStart = Math.random();
+    s.start(this.ctx!.currentTime, Math.random() * 1.5, dur + 0.1);
+    return s;
+  }
+
+  private env(g: GainNode, a: number, peak: number, dec: number, t0 = this.ctx!.currentTime) {
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(peak, t0 + a);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + dec);
+  }
+
+  private tone(type: OscillatorType, f0: number, f1: number, dur: number, peak: number, out: AudioNode, t0 = this.ctx!.currentTime, attack = 0.005) {
+    const ctx = this.ctx!;
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t0);
+    o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t0 + dur);
+    const g = ctx.createGain();
+    this.env(g, attack, peak, dur, t0);
+    o.connect(g).connect(out);
+    o.start(t0);
+    o.stop(t0 + dur + attack + 0.05);
+  }
+
+  private noiseBurst(filter: BiquadFilterType, freq: number, q: number, dur: number, peak: number, out: AudioNode, t0 = this.ctx!.currentTime, attack = 0.002) {
+    const ctx = this.ctx!;
+    const s = this.noiseSrc(dur + attack);
+    const f = ctx.createBiquadFilter();
+    f.type = filter; f.frequency.value = freq; f.Q.value = q;
+    const g = ctx.createGain();
+    this.env(g, attack, peak, dur, t0);
+    s.connect(f).connect(g).connect(out);
+  }
+
+  // ---------------------------------------------------------------- weapons
+  shot(weapon: string, tier: number, pos: Vec | null) {
+    if (!this.ctx) return;
+    if (weapon === 'plasma') return this.plasma(pos, tier);
+    if (weapon === 'arc') return this.zap(pos, 1);
+    const s = WEAPON_SOUND[weapon] ?? WEAPON_SOUND.ranger;
+    const o = this.out(pos, pos ? 0.9 : 0.55, 0.55);
+    const t = this.ctx.currentTime;
+    const pitch = 1 + (Math.random() - 0.5) * 0.08 + tier * 0.05;
+    this.noiseBurst('bandpass', s.crack * pitch, 0.8, s.len * 0.35, s.gain * 0.9 * s.noise, o, t);
+    this.noiseBurst('lowpass', 900, 0.7, s.len, s.gain * 0.8, o, t);
+    this.tone('sine', s.body * 1.8 * pitch, s.body * 0.4, s.len * 0.8, s.gain * 0.9, o, t);
+    if (tier > 0) this.tone('sawtooth', 1200 * pitch, 300, 0.15, 0.08 * tier, o, t);
+    if (weapon === 'breacher') this.mech(0.35, pos);
+    if (weapon === 'longshot') this.mech(0.6, pos);
+  }
+
+  mech(delay: number, pos: Vec | null) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.5, 0.1);
+    const t = this.ctx.currentTime + delay;
+    this.noiseBurst('highpass', 2500, 2, 0.05, 0.4, o, t);
+    this.noiseBurst('bandpass', 1200, 3, 0.07, 0.35, o, t + 0.12);
+  }
+
+  plasma(pos: Vec | null, tier: number) {
+    if (!this.ctx) return;
+    const o = this.out(pos, pos ? 0.7 : 0.45, 0.5);
+    this.tone('sawtooth', 1400 + tier * 200, 180, 0.25, 0.35, o);
+    this.tone('sine', 600, 80, 0.3, 0.6, o);
+    this.noiseBurst('bandpass', 4000, 1, 0.12, 0.2, o);
+  }
+
+  zap(pos: Vec | null, amt: number) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.6 * amt, 0.4);
+    const t = this.ctx.currentTime;
+    for (let k = 0; k < 5; k++) this.noiseBurst('bandpass', 1500 + Math.random() * 4000, 4, 0.04, 0.5, o, t + k * 0.03 + Math.random() * 0.02);
+    this.tone('square', 90, 60, 0.3, 0.25, o, t);
+  }
+
+  empty() { if (!this.ctx) return; this.noiseBurst('highpass', 3000, 3, 0.03, 0.3, this.out(null, 0.6, 0)); }
+
+  reloadSound(duration: number, shell: boolean) {
+    if (!this.ctx) return;
+    const o = this.out(null, 0.5, 0.15);
+    const t = this.ctx.currentTime;
+    if (shell) {
+      const n = Math.max(1, Math.round((duration - 0.35) / 0.45));
+      for (let k = 0; k < n; k++) this.noiseBurst('bandpass', 1800, 4, 0.05, 0.5, o, t + 0.35 + k * (duration - 0.35) / n);
+      this.mech(duration - 0.05, null);
+      return;
+    }
+    this.noiseBurst('bandpass', 1400, 3, 0.05, 0.45, o, t + duration * 0.2);
+    this.tone('triangle', 300, 200, 0.05, 0.2, o, t + duration * 0.22);
+    this.noiseBurst('bandpass', 2000, 3, 0.05, 0.55, o, t + duration * 0.62);
+    this.noiseBurst('highpass', 2800, 2, 0.06, 0.6, o, t + duration * 0.86);
+    this.noiseBurst('bandpass', 1100, 3, 0.06, 0.4, o, t + duration * 0.92);
+  }
+
+  switchWeapon() { if (!this.ctx) return; const o = this.out(null, 0.4, 0.1); this.noiseBurst('bandpass', 1600, 3, 0.06, 0.4, o); this.noiseBurst('bandpass', 900, 3, 0.08, 0.3, o, this.ctx.currentTime + 0.15); }
+
+  melee(hit: boolean) {
+    if (!this.ctx) return;
+    const o = this.out(null, 0.6, 0.2);
+    this.noiseBurst('bandpass', 2500, 1, 0.12, 0.35, o);
+    if (hit) { this.noiseBurst('lowpass', 500, 1, 0.12, 0.8, o, this.ctx.currentTime + 0.08); this.tone('sine', 120, 50, 0.12, 0.5, o, this.ctx.currentTime + 0.08); }
+  }
+
+  footstep(run: boolean, surface: string) {
+    if (!this.ctx) return;
+    const o = this.out(null, run ? 0.22 : 0.14, 0.15);
+    const f = surface === 'dirt' ? 500 : surface === 'metal' ? 1800 : 900;
+    this.noiseBurst('bandpass', f * (0.9 + Math.random() * 0.2), 1.2, 0.06, 0.6, o);
+    this.tone('sine', 90, 50, 0.05, 0.4, o);
+    if (surface === 'metal') this.tone('triangle', 420 + Math.random() * 40, 400, 0.12, 0.12, o);
+  }
+
+  land(v: number) { if (!this.ctx) return; const o = this.out(null, Math.min(0.5, v * 0.05), 0.2); this.noiseBurst('lowpass', 600, 1, 0.1, 0.8, o); this.tone('sine', 80, 40, 0.1, 0.6, o); }
+
+  // ---------------------------------------------------------------- feedback
+  hitmarker(head: boolean, kill: boolean) {
+    if (!this.ctx) return;
+    const o = this.out(null, 0.35, 0);
+    this.tone('square', head ? 2400 : 1800, head ? 2200 : 1700, 0.04, 0.25, o);
+    if (kill) this.tone('sine', 900, 500, 0.12, 0.3, o, this.ctx.currentTime + 0.02);
+  }
+
+  flesh(pos: Vec, heavy: boolean) {
+    if (!this.ctx || this.voices > 12) return;
+    this.voices++;
+    setTimeout(() => this.voices--, 150);
+    const o = this.out(pos, heavy ? 0.7 : 0.45, 0.2);
+    this.noiseBurst('lowpass', heavy ? 700 : 1100, 1, heavy ? 0.18 : 0.08, 0.8, o);
+    if (heavy) this.tone('sine', 140, 60, 0.15, 0.5, o);
+  }
+
+  hurt() {
+    if (!this.ctx) return;
+    const o = this.out(null, 0.5, 0.1);
+    this.noiseBurst('lowpass', 400, 1, 0.15, 0.9, o);
+    this.tone('sawtooth', 220, 140, 0.18, 0.18, o);
+  }
+
+  heartbeat(dt: number, intensity: number) {
+    if (!this.ctx || intensity <= 0) return;
+    this.heart.t -= dt;
+    if (this.heart.t > 0) return;
+    this.heart.t = 0.9 - intensity * 0.35;
+    const o = this.out(null, 0.5 * intensity, 0);
+    this.tone('sine', 70, 40, 0.12, 0.9, o);
+    this.tone('sine', 65, 38, 0.12, 0.6, o, this.ctx.currentTime + 0.18);
+  }
+
+  // ---------------------------------------------------------------- creatures
+  growl(type: number, pos: Vec) {
+    if (!this.ctx || this.voices > 10) return;
+    this.voices++;
+    const dur = 0.6 + Math.random() * 0.8;
+    setTimeout(() => this.voices--, dur * 1000);
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const big = type === 1 || type === 5;
+    const base = big ? 45 + Math.random() * 15 : type === 2 || type === 3 ? 140 + Math.random() * 60 : 85 + Math.random() * 40;
+    const o = this.out(pos, big ? 1.0 : 0.55, 0.45);
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.linearRampToValueAtTime(base * (0.7 + Math.random() * 0.6), t + dur);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 8 + Math.random() * 18;
+    const lg = ctx.createGain(); lg.gain.value = base * 0.15;
+    lfo.connect(lg).connect(osc.frequency);
+    // vocal formants
+    const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = big ? 300 : 600 + Math.random() * 300; f1.Q.value = 3;
+    const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = big ? 800 : 1300 + Math.random() * 600; f2.Q.value = 4;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.7, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(f1); osc.connect(f2); f1.connect(g); f2.connect(g); g.connect(o);
+    const breath = this.noiseSrc(dur);
+    const bf = ctx.createBiquadFilter(); bf.type = 'bandpass'; bf.frequency.value = 900; bf.Q.value = 1;
+    const bg = ctx.createGain(); bg.gain.value = 0.15;
+    breath.connect(bf).connect(bg).connect(g);
+    osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+  }
+
+  screech(pos: Vec) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.6, 0.4);
+    this.tone('sawtooth', 900, 1600, 0.25, 0.3, o);
+    this.noiseBurst('bandpass', 2500, 2, 0.3, 0.3, o);
+  }
+
+  roar(pos: Vec, huge: boolean) {
+    if (!this.ctx) return;
+    const o = this.out(pos, huge ? 1.6 : 1.1, 0.7);
+    const t = this.ctx.currentTime;
+    this.tone('sawtooth', huge ? 70 : 110, huge ? 35 : 60, huge ? 2.2 : 1.3, 0.6, o, t, 0.15);
+    this.tone('square', huge ? 52 : 80, huge ? 30 : 50, huge ? 2 : 1.2, 0.35, o, t, 0.2);
+    this.noiseBurst('lowpass', huge ? 500 : 900, 1, huge ? 2 : 1.2, 0.6, o, t, 0.2);
+  }
+
+  explosion(pos: Vec, size: number) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 1.4 * Math.min(1.5, size / 3), 0.8);
+    const t = this.ctx.currentTime;
+    this.noiseBurst('lowpass', 1800, 0.7, 0.25, 1, o, t);
+    this.noiseBurst('lowpass', 300, 0.7, 1.6, 1, o, t);
+    this.tone('sine', 90, 25, 1.0, 1, o, t);
+  }
+
+  slam(pos: Vec) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 1.3, 0.6);
+    this.tone('sine', 60, 25, 0.6, 1, o);
+    this.noiseBurst('lowpass', 400, 1, 0.5, 0.9, o);
+  }
+
+  // ---------------------------------------------------------------- machines & music
+  buy() {
+    if (!this.ctx) return;
+    const o = this.out(null, 0.4, 0.2);
+    const t = this.ctx.currentTime;
+    this.tone('triangle', 1318, 1318, 0.12, 0.5, o, t);
+    this.tone('triangle', 1760, 1760, 0.2, 0.5, o, t + 0.08);
+    this.noiseBurst('highpass', 5000, 1, 0.1, 0.2, o, t);
+  }
+
+  deny() { if (!this.ctx) return; const o = this.out(null, 0.35, 0); this.tone('square', 180, 160, 0.15, 0.3, o); this.tone('square', 140, 120, 0.2, 0.3, o, this.ctx.currentTime + 0.12); }
+
+  door(pos: Vec) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 1, 0.6);
+    const t = this.ctx.currentTime;
+    this.noiseBurst('lowpass', 250, 1, 1.5, 0.8, o, t, 0.1);
+    for (let k = 0; k < 8; k++) this.noiseBurst('bandpass', 1200 + Math.random() * 800, 6, 0.05, 0.35, o, t + k * 0.13);
+    this.tone('sawtooth', 55, 45, 1.2, 0.2, o, t);
+  }
+
+  private melody(notes: [number, number][], type: OscillatorType, gain: number, pos: Vec | null, step = 0.14) {
+    if (!this.ctx) return;
+    const o = this.out(pos, gain, 0.6, pos ? undefined : this.music);
+    const t = this.ctx.currentTime;
+    notes.forEach(([n, len], i) => {
+      if (n <= 0) return;
+      const f = 440 * Math.pow(2, (n - 69) / 12);
+      this.tone(type, f, f * 0.999, step * len, 0.35, o, t + i * step, 0.01);
+    });
+  }
+
+  boxJingle(pos: Vec) {
+    // music-box arpeggio (minor)
+    const seq: [number, number][] = [[76, 1], [79, 1], [83, 1], [84, 1], [83, 1], [79, 1], [76, 1], [72, 1], [74, 1], [77, 1], [81, 1], [83, 1], [81, 1], [77, 1], [74, 1], [71, 2], [76, 1], [79, 1], [83, 1], [88, 3]];
+    this.melody(seq, 'triangle', 0.5, pos, 0.2);
+    this.melody(seq.map(([n, l]) => [n - 12, l]), 'sine', 0.25, pos, 0.2);
+  }
+
+  papSound(pos: Vec) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 1, 0.7);
+    const t = this.ctx.currentTime;
+    for (let k = 0; k < 6; k++) { this.noiseBurst('lowpass', 300, 1, 0.3, 0.8, o, t + k * 0.6); this.tone('square', 70, 50, 0.3, 0.3, o, t + k * 0.6); }
+    this.zap(pos, 1);
+    this.melody([[60, 1], [63, 1], [67, 1], [72, 3]], 'sawtooth', 0.35, pos, 0.25);
+  }
+
+  perkJingle(perk: string) {
+    const themes: Record<string, [number, number][]> = {
+      vitality: [[57, 1], [60, 1], [64, 1], [69, 2], [64, 1], [69, 3]],
+      swift: [[72, 1], [74, 1], [76, 1], [79, 1], [81, 1], [84, 3]],
+      quick: [[67, 1], [67, 1], [71, 1], [74, 2], [71, 1], [79, 3]],
+      steady: [[60, 2], [67, 2], [65, 1], [64, 1], [60, 3]],
+      regen: [[69, 1], [72, 1], [76, 2], [74, 1], [72, 1], [69, 3]],
+      overkill: [[48, 1], [51, 1], [55, 1], [58, 2], [55, 1], [60, 3]],
+    };
+    this.melody(themes[perk] ?? themes.vitality, 'square', 0.25, null, 0.13);
+    this.melody((themes[perk] ?? themes.vitality).map(([n, l]) => [n - 12, l]), 'triangle', 0.3, null, 0.13);
+  }
+
+  powerup(kind: string) {
+    const seqs: Record<string, [number, number][]> = {
+      ammo: [[60, 1], [64, 1], [67, 1], [72, 2]], double: [[67, 1], [72, 1], [67, 1], [72, 2]], insta: [[50, 1], [62, 1], [50, 1], [62, 2]],
+      nuke: [[40, 2], [35, 4]], cash: [[76, 1], [79, 1], [84, 2]],
+    };
+    this.melody(seqs[kind] ?? seqs.ammo, 'sawtooth', 0.35, null, 0.11);
+    if (kind === 'nuke' && this.ctx) this.explosion({ x: 0, y: 0, z: 0 } as Vec, 6);
+  }
+
+  roundStart(boss: boolean) {
+    if (!this.ctx) return;
+    const o = this.out(null, 0.7, 0.8, this.music);
+    const t = this.ctx.currentTime;
+    const root = boss ? 33 : 38;
+    for (const [n, d] of [[root, 0], [root + 7, 0.05], [root + 12, 0.1], [root + 15, 0.15]] as [number, number][]) {
+      const f = 440 * Math.pow(2, (n - 69) / 12);
+      this.tone('sawtooth', f, f, 2.8, 0.25, o, t + d, 0.4);
+    }
+    // timpani hits
+    for (let k = 0; k < (boss ? 6 : 3); k++) this.tone('sine', 70, 40, 0.5, 0.9, o, t + k * 0.45);
+    this.noiseBurst('lowpass', 200, 1, 2.5, 0.4, o, t, 0.5);
+  }
+
+  roundEnd() {
+    if (!this.ctx) return;
+    this.melody([[62, 2], [65, 2], [69, 2], [74, 4], [72, 2], [69, 6]], 'triangle', 0.45, null, 0.22);
+  }
+
+  downed() { if (!this.ctx) return; const o = this.out(null, 0.6, 0.6, this.music); this.tone('sawtooth', 220, 55, 2.5, 0.35, o); this.noiseBurst('lowpass', 300, 1, 2, 0.4, o); }
+  revived() { this.melody([[64, 1], [67, 1], [71, 1], [76, 3]], 'triangle', 0.4, null, 0.12); }
+  pick() { this.melody([[72, 1], [76, 1], [79, 1], [84, 1], [88, 3]], 'square', 0.25, null, 0.08); }
+  gameOver() {
+    if (!this.ctx) return;
+    const o = this.out(null, 0.8, 0.9, this.music);
+    const t = this.ctx.currentTime;
+    for (const [n, d] of [[38, 0], [41, 0.6], [45, 1.2], [44, 2.0], [38, 2.8]] as [number, number][]) {
+      const f = 440 * Math.pow(2, (n - 69) / 12);
+      this.tone('sawtooth', f, f * 0.98, 1.6, 0.3, o, t + d, 0.2);
+      this.tone('sine', f / 2, f / 2, 1.8, 0.4, o, t + d, 0.2);
+    }
+  }
+
+  /** Low drone, distant metal clanks and wind; runs for the whole match. */
+  startAmbient() {
+    if (!this.ctx || this.ambientStarted) return;
+    this.ambientStarted = true;
+    const ctx = this.ctx;
+    const g = ctx.createGain(); g.gain.value = 0.12; g.connect(this.music);
+    const n = ctx.createBufferSource(); n.buffer = this.noise; n.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 180;
+    n.connect(f).connect(g); n.start();
+    for (const fr of [41.2, 55, 61.7]) {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = fr;
+      const og = ctx.createGain(); og.gain.value = 0.25;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 0.05 + Math.random() * 0.1;
+      const lg = ctx.createGain(); lg.gain.value = 0.2;
+      lfo.connect(lg).connect(og.gain);
+      o.connect(og).connect(g); o.start(); lfo.start();
+    }
+    const clank = () => {
+      if (!this.ctx) return;
+      const pos = { x: (Math.random() - 0.5) * 80, y: 3, z: (Math.random() - 0.5) * 80 };
+      const o = this.out(pos, 0.25, 0.9);
+      const t = this.ctx.currentTime;
+      const fr = 200 + Math.random() * 600;
+      this.tone('triangle', fr, fr * 0.97, 1.2, 0.3, o, t);
+      this.tone('triangle', fr * 2.76, fr * 2.7, 0.8, 0.15, o, t);
+      this.noiseBurst('bandpass', 2000, 2, 0.05, 0.4, o, t);
+      setTimeout(clank, 4000 + Math.random() * 9000);
+    };
+    setTimeout(clank, 3000);
+  }
+}
+
+export const audio = new Audio();

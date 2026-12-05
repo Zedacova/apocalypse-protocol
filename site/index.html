@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apocalypse Protocol</title>
+<meta name="description" content="FPS cooperativo de sobrevivência em rodadas infinitas, jogável no navegador.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: grim, physical, a bunker dossier for a survival shooter
+   IDEA: a sealed facility's quarantine file — stamped concrete, hazard red, field notes
+   PICTURE: the game's own frame, full bleed, with the horde lit by a ceiling lamp; it becomes the live game on Play
+   COLOUR and TYPE: concrete charcoal + bone white + blood red accent; Big Shoulders Display 900 / Inter
+   LAYOUT: full-bleed hero image with title bottom-left, then bands: features, enemies, machines gallery, controls, online, footer */
+:root{color-scheme:dark;--bg:#0b0c0e;--band:#121418;--card:#171a1f;--ink:#ece6d6;--mut:#9a958a;--line:#2a2d33;--red:#d22e22;--red2:#ff5a47}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:'Big Shoulders Display',Impact,sans-serif;font-weight:900;line-height:1.02;margin:0;text-wrap:balance}
+h2{font-size:clamp(34px,5vw,52px)}
+h3{font-size:24px;font-weight:700}
+a{color:inherit}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding:clamp(48px,7vw,96px) max(5vw,16px)}
+.band.alt{background:var(--band)}
+.lead{color:var(--mut);max-width:640px;margin:14px 0 34px;font-size:17px}
+
+nav{position:fixed;inset:0 0 auto;z-index:20;display:flex;align-items:center;gap:22px;padding:14px max(5vw,16px);background:linear-gradient(#0b0c0ee6,#0b0c0e00)}
+nav .logo{font-family:'Big Shoulders Display',Impact,sans-serif;font-weight:900;font-size:22px;margin-right:auto}
+nav .logo b{color:var(--red)}
+nav a.l{text-decoration:none;color:var(--mut);font-size:14px}
+nav a.l:hover{color:var(--ink)}
+@media(max-width:700px){nav a.l{display:none}}
+
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:0 26px;border:1px solid var(--line);background:#16181c;color:var(--ink);font:600 16px Inter,sans-serif;cursor:pointer;text-decoration:none;transition:background .15s,border-color .15s}
+.btn:hover{border-color:var(--red2)}
+.btn:focus-visible{outline:2px solid var(--red2);outline-offset:3px}
+.btn.play{background:var(--red);border-color:var(--red2);font-size:18px;min-height:56px;padding:0 34px}
+.btn.play:hover{background:#e43a2d}
+.btn.sm{min-height:40px;padding:0 16px;font-size:14px}
+
+.hero{position:relative;min-height:min(100vh,860px);display:flex;align-items:flex-end;padding:120px max(5vw,16px) clamp(40px,6vw,80px);background:#000}
+.hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.92}
+.hero::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#0b0c0ef2 0%,#0b0c0ea6 38%,#0b0c0e00 70%),linear-gradient(0deg,#0b0c0e 0%,#0b0c0e00 35%)}
+.hero .in{position:relative;z-index:1;max-width:1240px;width:100%;margin:0 auto}
+.hero h1{font-size:clamp(56px,10vw,128px);line-height:.88}
+.hero h1 span{display:block;color:var(--red)}
+.hero p{max-width:520px;font-size:clamp(17px,1.6vw,19px);color:#d8d2c3;margin:20px 0 30px}
+.hero .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.facts{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:28px;color:var(--mut);font-size:14px}
+.facts b{color:var(--ink);font-weight:600}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:16px}
+.feat{background:var(--card);border:1px solid var(--line);padding:24px}
+.feat svg{width:38px;height:38px;color:var(--red2);margin-bottom:12px}
+.feat p{color:var(--mut);margin:8px 0 0;font-size:15px}
+
+.foes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:0;border-top:1px solid var(--line)}
+.foe{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:16px;align-items:start;padding:20px 4px;border-bottom:1px solid var(--line)}
+.foe svg{width:64px;height:64px}
+.foe p{margin:4px 0 0;color:var(--mut);font-size:15px}
+.foe .r{font-size:13px;color:var(--mut);white-space:nowrap;padding-top:6px}
+.foe.boss h3{color:var(--red2)}
+
+.gal{display:grid;grid-template-columns:1.4fr 1fr;grid-template-rows:auto auto;gap:14px}
+.gal figure{margin:0;position:relative;background:#000;overflow:hidden;border:1px solid var(--line)}
+.gal figure:first-child{grid-row:span 2}
+.gal img{display:block;width:100%;height:100%;object-fit:cover;aspect-ratio:16/9}
+.gal figcaption{position:absolute;left:0;right:0;bottom:0;padding:28px 16px 12px;background:linear-gradient(#0000,#000d);font-size:14px}
+.gal figcaption b{display:block;font-family:'Big Shoulders Display',sans-serif;font-size:22px}
+@media(max-width:760px){.gal{grid-template-columns:1fr}.gal figure:first-child{grid-row:auto}}
+
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:40px;align-items:start}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td{padding:10px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{width:46%}
+kbd{display:inline-block;font:600 13px Inter,sans-serif;background:#1c1f24;border:1px solid #3a3e45;border-bottom-width:3px;padding:2px 8px;margin:0 2px 3px 0;white-space:nowrap}
+ol.steps{padding-left:22px;margin:0;color:#d8d2c3}
+ol.steps li{margin-bottom:14px}
+pre{background:#07080a;border:1px solid var(--line);padding:14px 16px;overflow-x:auto;font-size:14px;margin:8px 0 0;position:relative}
+.copy{position:absolute;top:8px;right:8px}
+.note{font-size:14px;color:var(--mut);border-left:2px solid var(--red);padding-left:14px;margin-top:22px}
+
+footer{padding:36px max(5vw,16px);border-top:1px solid var(--line);color:var(--mut);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between}
+
+/* game overlay */
+.stage{position:fixed;inset:0;z-index:50;background:#000;display:none;flex-direction:column}
+.stage.on{display:flex}
+.stage header{display:flex;align-items:center;gap:12px;padding:8px 12px;background:#0b0c0e;border-bottom:1px solid var(--line);font-size:14px;color:var(--mut)}
+.stage header strong{font-family:'Big Shoulders Display',sans-serif;font-size:20px;color:var(--ink);margin-right:auto}
+.stage iframe{flex:1;width:100%;border:0;background:#000}
+@media(max-width:600px){.stage header .hint{display:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<nav>
+  <span class="logo">APOCALYPSE <b>PROTOCOL</b></span>
+  <a class="l" href="#recursos">Recursos</a>
+  <a class="l" href="#inimigos">Inimigos</a>
+  <a class="l" href="#maquinas">Máquinas</a>
+  <a class="l" href="#controles">Controles</a>
+  <button class="btn sm play" data-play>Jogar</button>
+</nav>
+
+<header class="hero">
+  <img src="img/hero.jpg" alt="Corredor de concreto iluminado por lâmpadas frias, com cinco infectados de olhos brilhantes avançando">
+  <div class="in">
+    <h1>Apocalypse<span>Protocol</span></h1>
+    <p>Um FPS de sobrevivência em rodadas infinitas. Segure a instalação o máximo que puder, sozinho ou com até três amigos, enquanto a horda fica maior, mais rápida e mais estranha a cada rodada.</p>
+    <div class="row">
+      <button class="btn play" data-play>
+        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 2l12 7-12 7z" fill="currentColor"/></svg>
+        Jogar agora
+      </button>
+      <a class="btn" href="jogo/">Abrir só o jogo</a>
+    </div>
+    <div class="facts">
+      <span><b>Grátis</b>, roda no navegador</span>
+      <span><b>Solo</b> sem instalar nada</span>
+      <span><b>Co-op até 4</b> com servidor próprio</span>
+      <span>Mapa novo a cada <b>semente</b></span>
+    </div>
+  </div>
+</header>
+
+<section class="band" id="recursos">
+  <div class="wrap">
+    <h2>Cada rodada é pior que a anterior</h2>
+    <p class="lead">Ganhe pontos matando infectados, gaste para abrir a instalação, comprar armas e vantagens, e prepare-se para o que vem depois.</p>
+    <div class="grid" id="feats"></div>
+  </div>
+</section>
+
+<section class="band alt" id="inimigos">
+  <div class="wrap">
+    <h2>Seis tipos de infectado</h2>
+    <p class="lead">Novos tipos entram na horda conforme as rodadas avançam. Tiros na cabeça matam mais rápido; explosivos arrancam membros.</p>
+    <div class="foes" id="foes"></div>
+  </div>
+</section>
+
+<section class="band" id="maquinas">
+  <div class="wrap">
+    <h2>Máquinas da instalação</h2>
+    <p class="lead">Vantagens permanentes até você cair, um altar que reforja sua arma em três níveis e uma caixa misteriosa que pode entregar a arma da sua vida — ou fugir.</p>
+    <div class="gal">
+      <figure><img src="img/horde.jpg" alt="Visão do jogador com HUD: rodada 16, horda à frente" loading="lazy"><figcaption><b>Rodada 16</b>Brutamontes, Caçador, Saltador e Rastejante na mesma sala.</figcaption></figure>
+      <figure><img src="img/pap.jpg" alt="Altar de Reforja com anéis de energia roxa" loading="lazy"><figcaption><b>Altar de Reforja</b>Três níveis de aprimoramento por arma.</figcaption></figure>
+      <figure><img src="img/perk2.jpg" alt="Máquina de vantagem Sangue Novo com néon rosa" loading="lazy"><figcaption><b>Vantagens</b>Seis máquinas espalhadas pelo mapa.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="controles">
+  <div class="wrap cols">
+    <div>
+      <h2>Controles</h2>
+      <p class="lead">Clique na tela do jogo para capturar o mouse. Esc pausa.</p>
+      <table id="keys"></table>
+    </div>
+    <div>
+      <h2>Dicas de sobrevivência</h2>
+      <p class="lead">O que separa a rodada 8 da rodada 30.</p>
+      <ol class="steps">
+        <li>Mire na cabeça desde a primeira rodada: rende mais pontos por abate.</li>
+        <li>Não abra todas as portas cedo. Mais salas liberadas significam mais lugares de onde a horda chega.</li>
+        <li>Paredes rachadas escondem uma sala secreta. Atire ou exploda até ceder.</li>
+        <li>A cada 3 rodadas você escolhe 1 de 3 mutações. Elas acumulam.</li>
+        <li>O Colosso surge na rodada 15. Os núcleos brilhantes no corpo dele são o ponto fraco.</li>
+        <li>No co-op, segure E perto de um aliado caído para reanimá-lo antes que ele sangre.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="online">
+  <div class="wrap cols">
+    <div>
+      <h2>Jogar online com amigos</h2>
+      <p class="lead">O modo cooperativo usa um servidor autoritativo: vida, dano, pontos e compras são decididos no servidor, não no navegador. Este site já roda junto com o servidor, então o online funciona direto daqui.</p>
+      <ol class="steps">
+        <li>Clique em <b>Jogar agora</b> e escolha <b>Criar Sala Online</b>.</li>
+        <li>Clique em <b>Copiar convite</b> e mande o link para os amigos, ou passe o código de 5 letras.</li>
+        <li>Os amigos abrem o link (ou escolhem <b>Entrar com Código</b> e digitam o código). Quando todos marcarem pronto, o anfitrião começa a partida.</li>
+      </ol>
+      <p class="note">Quer hospedar seu próprio servidor? No projeto do jogo, rode:</p>
+      <pre id="cmd">npm install
+npm run build
+npm start</pre>
+    </div>
+    <div>
+      <h2>Na sala</h2>
+      <p class="lead">Até quatro sobreviventes, cada um com seu personagem.</p>
+      <table>
+        <tr><td>Código de 5 letras</td><td>Entrar digitando o código ou pelo link de convite</td></tr>
+        <tr><td>Personagens</td><td>Vega, Kade, Marlow e Ossian</td></tr>
+        <tr><td>Economia</td><td>Pontos individuais ou compartilhados pela equipe</td></tr>
+        <tr><td>Dificuldade</td><td>Normal ou Difícil</td></tr>
+        <tr><td>Semente</td><td>Mesma semente, mesmo mapa</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Apocalypse Protocol — modelos, texturas, sons e mapas gerados por código.</span>
+    <button class="btn sm" data-play>Jogar agora</button>
+  </div>
+</footer>
+
+<div class="stage" id="stage" role="dialog" aria-label="Apocalypse Protocol">
+  <header>
+    <strong>Apocalypse Protocol</strong>
+    <span class="hint">Clique no jogo para capturar o mouse · Esc pausa</span>
+    <button class="btn sm" id="fs">Tela cheia</button>
+    <button class="btn sm" id="close">Fechar</button>
+  </header>
+</div>
+
+<script>
+{
+const feats = [
+  ['Rodadas infinitas', 'A vida, a velocidade e o número de infectados crescem sem limite. Seu recorde fica salvo.', '<path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  ['Mapas procedurais', 'Corredores, laboratórios, garagens, pátios, túneis e mezaninos montados a partir de uma semente.', '<path d="M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  ['14 armas', 'Pistolas, submetralhadoras, fuzis, escopetas, rifle de precisão, metralhadora e armas especiais de plasma e eletricidade.', '<path d="M2 10h15l3-2h2v4h-4l-1 2h-4l-1 5H8l1-5H2z" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  ['Caixa misteriosa', 'Gaste 950 pontos por uma arma aleatória de quatro raridades. Depois de algumas jogadas ela pode fugir.', '<path d="M3 8h18v12H3zM3 8l3-4h12l3 4M10 13a2 2 0 1 1 3 1.7V16" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  ['Mutações', 'A cada três rodadas, escolha 1 entre 3 melhorias que acumulam: dano, recarga, vampirismo, terceira arma e mais.', '<path d="M7 3c0 6 10 6 10 12M17 3c0 6-10 6-10 12M7 21c0-3 10-3 10-6M8 7h8M8 17h8" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  ['Co-op até 4', 'Sala privada por código, escolha de personagem, quedas, reanimação e modo espectador.', '<circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17" cy="9" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2 20c0-4 3-6 6-6s6 2 6 6M14 15c3-1 7 0 8 5" fill="none" stroke="currentColor" stroke-width="2"/>'],
+];
+document.getElementById('feats').innerHTML = feats.map(([t, d, p]) => `<div class="feat"><svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg><h3>${t}</h3><p>${d}</p></div>`).join('');
+
+// silhouettes drawn from simple shapes: [head y, head r, body w, body h, stance]
+const fig = (c, k) => {
+  const shapes = {
+    common: '<circle cx="32" cy="13" r="6"/><path d="M25 21h14l2 20h-4l-1 18h-4l-1-14-1 14h-4l-1-18h-4z"/><path d="M25 22l-9 10 2 2 9-7M39 22l9 10-2 2-9-7"/>',
+    brute: '<circle cx="32" cy="12" r="6"/><path d="M14 20h36l3 22h-6l-2 18h-8l-2-12-2 12h-8l-2-18h-6z"/>',
+    leaper: '<circle cx="40" cy="20" r="5"/><path d="M14 36c6-10 16-14 26-11l-2 8-8 4 6 14-4 2-8-12-6 10-4-2z"/><path d="M42 28l12 6-1 2-12-4"/>',
+    crawler: '<circle cx="50" cy="40" r="5"/><path d="M10 46c8-6 26-8 36-6l-2 6-30 6-4 6-3-2z"/><path d="M44 46l8 10-3 1-9-8"/>',
+    hunter: '<path d="M26 8h12l3 10-9 4-9-4z"/><path d="M22 20h20l4 22-6 18h-4l-4-14-4 14h-4l-6-18z"/><path d="M46 30l12-8 1 2-11 10"/>',
+    boss: '<path d="M22 6l4 6h12l4-6 1 10-4 4H25l-4-4z"/><path d="M8 22h48l4 24-8 2-2 14H40l-3-10-5 2-5-2-3 10H14l-2-14-8-2z"/><circle cx="20" cy="30" r="3" fill="#ff5a47"/><circle cx="44" cy="30" r="3" fill="#ff5a47"/>',
+  };
+  return `<svg viewBox="0 0 64 64" aria-hidden="true" fill="${c}">${shapes[k]}</svg>`;
+};
+const foes = [
+  ['common', 'Infectado comum', 'Anda ou corre em bandos. A partir das rodadas médias quase todos correm.', 'Rodada 1'],
+  ['crawler', 'Rastejante', 'Baixo e rápido, entra pelos dutos de ventilação e aparece onde você não espera.', 'Rodada 4'],
+  ['hunter', 'Caçador', 'Encapuzado, com lâminas. Contorna a horda para te pegar pelo flanco.', 'Rodada 6'],
+  ['leaper', 'Saltador', 'Para, mede a distância e pula de vários metros direto em você.', 'Rodada 7'],
+  ['brute', 'Brutamontes', 'Blindado e enorme. Investe em linha reta e esmaga o chão ao redor.', 'Rodada 10'],
+  ['boss', 'Colosso da Carne', 'Chefe de três fases: arremessa destroços, convoca a horda e fica mais rápido. Os núcleos brilhantes são o ponto fraco.', 'Rodada 15'],
+];
+document.getElementById('foes').innerHTML = foes.map(([k, n, d, r]) => `<div class="foe${k === 'boss' ? ' boss' : ''}">${fig(k === 'boss' ? '#8a2a22' : '#5d6168', k)}<div><h3>${n}</h3><p>${d}</p></div><span class="r">${r}</span></div>`).join('');
+
+const keys = [
+  [['W', 'A', 'S', 'D'], 'Mover'], [['Mouse'], 'Olhar'], [['Botão esq.'], 'Atirar'], [['Botão dir.'], 'Mirar'],
+  [['Shift'], 'Correr'], [['Ctrl', 'C'], 'Agachar'], [['Espaço'], 'Pular'], [['R'], 'Recarregar'],
+  [['1', '2', '3', 'Q'], 'Trocar arma'], [['E'], 'Comprar, usar, reanimar (segure)'], [['V'], 'Faca'], [['G'], 'Granada'], [['F'], 'Lanterna'],
+];
+document.getElementById('keys').innerHTML = keys.map(([k, a]) => `<tr><td>${k.map((x) => `<kbd>${x}</kbd>`).join('')}</td><td>${a}</td></tr>`).join('');
+
+// copy button for the command block
+const pre = document.getElementById('cmd');
+const cb = document.createElement('button');
+cb.className = 'btn sm copy'; cb.textContent = 'Copiar';
+cb.onclick = () => navigator.clipboard?.writeText(pre.firstChild.textContent).then(() => { cb.textContent = 'Copiado'; setTimeout(() => (cb.textContent = 'Copiar'), 1500); }, () => {});
+pre.appendChild(cb);
+
+// game stage: the iframe is created on demand so the heavy game only loads when asked
+const stage = document.getElementById('stage');
+let frame = null;
+const open = () => {
+  if (!frame) {
+    frame = document.createElement('iframe');
+    frame.src = 'jogo/';
+    frame.title = 'Apocalypse Protocol';
+    frame.allow = 'fullscreen; autoplay; gamepad';
+    frame.allowFullscreen = true;
+    stage.appendChild(frame);
+  }
+  stage.classList.add('on');
+  document.body.style.overflow = 'hidden';
+  frame.focus();
+};
+const close = () => {
+  stage.classList.remove('on');
+  document.body.style.overflow = '';
+  if (frame) { frame.remove(); frame = null; }
+};
+document.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', open));
+document.getElementById('close').addEventListener('click', close);
+document.getElementById('fs').addEventListener('click', () => { stage.requestFullscreen?.().catch(() => {}); });
+}
+</script>
+</body>
+</html>

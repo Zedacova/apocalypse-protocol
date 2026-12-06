@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Build, type BodyDims } from '../../shared/body';
 import { Facets, hash3, noise3, type Paint, type PaintFn } from './lowpoly';
-import { joint, type JointName, type Rig } from './rig';
+import { skeleton, type JointName, type Rig } from './rig';
 
 /**
  * Faceted low-poly infected body.
@@ -66,24 +66,7 @@ const JOINTS: JointName[] = ['hips', 'spine', 'neck', 'jaw', 'shoulderL', 'elbow
 
 export function buildZombie(d: BodyDims, Z: ZombieSpec, mats: { body: THREE.Material; eyes: THREE.Material }, extras?: (parts: ZombieParts, rig: Rig) => void): Rig {
   const rnd = Z.rnd;
-  const root = new THREE.Group();
-  const legH = d.thigh + d.shin;
-  // ---- skeleton (identical layout to buildHumanoid)
-  const hips = joint('hips', root, 0, legH, 0);
-  const spine = joint('spine', hips, 0, 0.06, 0);
-  const neck = joint('neck', spine, 0, d.torso + d.neck * 0.3, 0.01);
-  joint('jaw', neck, 0, d.neck + d.head * 0.12, 0.03);
-  for (const s of [1, -1]) {
-    const L = s > 0;
-    const sh = joint(L ? 'shoulderL' : 'shoulderR', spine, s * (d.shoulderW / 2 + d.armW * 0.15), d.torso * 0.88, 0);
-    const el = joint(L ? 'elbowL' : 'elbowR', sh, 0, -d.upperArm, 0);
-    joint(L ? 'wristL' : 'wristR', el, 0, -d.foreArm, 0);
-    const th = joint(L ? 'thighL' : 'thighR', hips, s * d.hipW / 2 * 1.05, -0.02, 0);
-    const kn = joint(L ? 'kneeL' : 'kneeR', th, 0, -d.thigh, 0);
-    joint(L ? 'ankleL' : 'ankleR', kn, 0, -d.shin + 0.04, 0);
-  }
-  const J = {} as Record<JointName, THREE.Group>;
-  root.traverse((o) => { if (o instanceof THREE.Group && o.name) (J as Record<string, THREE.Group>)[o.name] = o; });
+  const { root, joints: J } = skeleton(d);
 
   const F = {} as Record<JointName, Facets>;
   for (const j of JOINTS) F[j] = new Facets(rnd);

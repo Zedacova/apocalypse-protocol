@@ -3,6 +3,8 @@ import { CHARACTERS, type CharacterId } from '../../shared/constants';
 import { TIER_COLOR, WEAPONS } from '../../shared/weapons';
 import type { Materials } from './materials';
 import { rbox } from './rig';
+import { Facets } from './lowpoly';
+import { SURVIVOR_LOOKS, survivorHand } from './survivorModel';
 import { buildWeapon, type WeaponModel } from './weaponModels';
 
 export const VM_LAYER = 1;
@@ -44,32 +46,57 @@ export class Viewmodel {
   private inspectFlash = 0;
   private landKick = 0;
   readonly muzzleWorld = new THREE.Vector3();
-  private sleeveMat: THREE.MeshStandardMaterial;
   private tierLight: THREE.PointLight;
 
   constructor(private M: Materials, camera: THREE.Camera, character: CharacterId) {
     camera.add(this.root);
     this.root.add(this.pivot);
     const ch = CHARACTERS.find((c) => c.id === character) ?? CHARACTERS[0];
-    this.sleeveMat = M.fabric.clone();
-    this.sleeveMat.color = new THREE.Color(ch.color);
-    const glove = M.polymer;
-    const mkHand = () => {
+    const look = SURVIVOR_LOOKS[ch.id];
+    // faceted hands and sleeves in the character's own outfit (same low-poly style as the bodies)
+    // hand-local frame (see survivorHand): fingers -Y, palm -Z, knuckle row along X
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const mkHand = (right: boolean) => {
       const h = new THREE.Group();
-      const palm = new THREE.Mesh(rbox(0.07, 0.09, 0.1, 0.02), glove);
-      const fingers = new THREE.Mesh(rbox(0.065, 0.05, 0.06, 0.015), glove);
-      fingers.position.set(0, -0.02, -0.06);
-      const thumb = new THREE.Mesh(rbox(0.025, 0.025, 0.06, 0.01), glove);
-      thumb.position.set(0.035, 0.015, -0.03);
-      h.add(palm, fingers, thumb);
+      const f = new Facets(() => 0.5);
+      const m = right
+        // palm against the grip's right side, knuckles up the (raked) grip, fingers wrapping its front
+        ? new THREE.Matrix4().makeRotationX(-0.3).multiply(new THREE.Matrix4().makeBasis(V(0, 1, 0), V(0, 0, 1), V(1, 0, 0)))
+        // palm up under the handguard, fingers forward curling around its left side
+        : new THREE.Matrix4().makeRotationZ(-0.35).multiply(new THREE.Matrix4().makeBasis(V(1, 0, 0), V(0, 0, 1), V(0, -1, 0)));
+      m.setPosition(right ? V(0.03, -0.012, 0.04) : V(0.004, -0.03, 0.045));
+      f.push(m);
+      survivorHand(f, look, right ? -1 : 1, 0.075, 0.17, right ? 1 : 0.75);
+      f.mesh(h, M.facetBody, false);
       return h;
     };
-    this.handR = mkHand();
-    this.handL = mkHand();
-    const armGeo = new THREE.BoxGeometry(0.085, 0.085, 1);
-    armGeo.translate(0, 0, 0.5);
-    this.armR = new THREE.Mesh(armGeo, this.sleeveMat);
-    this.armL = new THREE.Mesh(armGeo, this.sleeveMat);
+    this.handR = mkHand(true);
+    this.handL = mkHand(false);
+    // arm along +Z from the wrist (0) to the shoulder (1); scaled to length by placeArm
+    const af = new Facets(() => 0.5);
+    const sleeve = { color: ch.id === 'marlow' ? look.trim : look.top, tone: 0.35, vary: 0.05 };
+    af.at(0, 0, 0, Math.PI / 2, 0, 0);
+    if (look.gloves !== null) {
+      af.paint = { color: look.gloves, tone: 0.35, vary: 0.05 };
+      af.loft([{ y: -0.02, rx: 0.036, rz: 0.034 }, { y: 0.08, rx: 0.038, rz: 0.036 }], 6, 0);
+    }
+    if (look.rolled) {
+      af.paint = { color: look.skin, tone: 0.55, vary: 0.05 };
+      af.loft([{ y: 0.06, rx: 0.033, rz: 0.031 }, { y: 0.4, rx: 0.042, rz: 0.04 }], 6, 0);
+      af.paint = sleeve;
+      af.loft([{ y: 0.38, rx: 0.05, rz: 0.048 }, { y: 0.5, rx: 0.052, rz: 0.05 }], 6, 0);
+      af.loft([{ y: 0.5, rx: 0.047, rz: 0.045 }, { y: 1, rx: 0.056, rz: 0.054 }], 6, 0);
+    } else {
+      af.paint = sleeve;
+      af.loft([{ y: 0.04, rx: 0.042, rz: 0.04 }, { y: 0.45, rx: 0.048, rz: 0.046 }, { y: 1, rx: 0.056, rz: 0.054 }], 6, 0);
+      if (ch.id === 'vega' || ch.id === 'marlow') {
+        af.paint = { color: ch.id === 'vega' ? look.trim : 0xeeeeea, tone: 0.2, vary: 0.03 };
+        af.loft([{ y: 0.62, rx: 0.051, rz: 0.049 }, { y: 0.7, rx: 0.052, rz: 0.05 }], 6, 0);
+      }
+    }
+    const armGeo = af.geometry();
+    this.armR = new THREE.Mesh(armGeo, M.facetBody);
+    this.armL = new THREE.Mesh(armGeo, M.facetBody);
     this.root.add(this.handR, this.handL, this.armR, this.armL);
     // knife
     this.knife = new THREE.Group();
@@ -241,7 +268,7 @@ export class Viewmodel {
     this.handR.position.copy(gripW);
     this.handR.rotation.copy(this.pivot.rotation);
     this.handL.position.copy(foreW);
-    this.handL.rotation.set(this.pivot.rotation.x + 0.3, this.pivot.rotation.y, this.pivot.rotation.z - 0.6);
+    this.handL.rotation.copy(this.pivot.rotation);
     this.placeArm(this.armR, gripW.clone().add(new THREE.Vector3(0, -0.02, 0.04)), new THREE.Vector3(0.32, -0.42, 0.28));
     this.placeArm(this.armL, foreW.clone().add(new THREE.Vector3(0, -0.02, 0.03)), new THREE.Vector3(-0.28, -0.45, 0.25));
     const hideArms = ads > 0.95 && !!(m && WEAPONS[this.modelKey.split(':')[0]]?.scope);

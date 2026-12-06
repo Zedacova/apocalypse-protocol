@@ -25,15 +25,6 @@ export interface Rig {
   limbs: { head: THREE.Object3D[]; armL: THREE.Object3D[]; armR: THREE.Object3D[]; legL: THREE.Object3D[]; legR: THREE.Object3D[] };
 }
 
-export interface RigMaterials {
-  skin: THREE.Material;
-  shirt: THREE.Material;
-  pants: THREE.Material;
-  shoes: THREE.Material;
-  eyes: THREE.Material;
-  hair?: THREE.Material;
-}
-
 const geoCache = new Map<string, THREE.BufferGeometry>();
 export function rbox(w: number, h: number, d: number, r = 0.03) {
   const key = [w, h, d, r].map((v) => v.toFixed(3)).join(',');
@@ -45,14 +36,6 @@ export function rbox(w: number, h: number, d: number, r = 0.03) {
   return g;
 }
 
-function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D) {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, y, z);
-  m.castShadow = true;
-  parent.add(m);
-  return m;
-}
-
 export function joint(name: string, parent: THREE.Object3D, x: number, y: number, z: number) {
   const g = new THREE.Group();
   g.name = name;
@@ -62,6 +45,28 @@ export function joint(name: string, parent: THREE.Object3D, x: number, y: number
 }
 
 export const HUMAN: RigDims = HUMAN_DIMS;
+
+/** Bare humanoid skeleton (joint groups only); every body model hangs its meshes on these joints. */
+export function skeleton(d: RigDims): { root: THREE.Group; joints: Record<JointName, THREE.Group> } {
+  const root = new THREE.Group();
+  const legH = d.thigh + d.shin;
+  const hips = joint('hips', root, 0, legH, 0);
+  const spine = joint('spine', hips, 0, 0.06, 0);
+  const neck = joint('neck', spine, 0, d.torso + d.neck * 0.3, 0.01);
+  joint('jaw', neck, 0, d.neck + d.head * 0.12, 0.03);
+  for (const s of [1, -1]) {
+    const L = s > 0;
+    const sh = joint(L ? 'shoulderL' : 'shoulderR', spine, s * (d.shoulderW / 2 + d.armW * 0.15), d.torso * 0.88, 0);
+    const el = joint(L ? 'elbowL' : 'elbowR', sh, 0, -d.upperArm, 0);
+    joint(L ? 'wristL' : 'wristR', el, 0, -d.foreArm, 0);
+    const th = joint(L ? 'thighL' : 'thighR', hips, s * d.hipW / 2 * 1.05, -0.02, 0);
+    const kn = joint(L ? 'kneeL' : 'kneeR', th, 0, -d.thigh, 0);
+    joint(L ? 'ankleL' : 'ankleR', kn, 0, -d.shin + 0.04, 0);
+  }
+  const joints = {} as Record<JointName, THREE.Group>;
+  root.traverse((o) => { if (o instanceof THREE.Group && o.name) (joints as Record<string, THREE.Group>)[o.name] = o; });
+  return { root, joints };
+}
 
 /** Where each body part lives on the rig: its joint, its surface box (for wounds), and how it is severed. */
 export interface PartLayout {
@@ -94,58 +99,6 @@ export function partLayout(d: RigDims): PartLayout[] {
     L[l ? Part.FootL : Part.FootR] = { joint: an, center: [0, -0.01, d.limbW * 0.3], half: [d.limbW * 0.5, 0.05, d.limbW * 0.85], sever: an, stump: { joint: kn, pos: [0, -d.shin + 0.04, 0], r: d.limbW * 0.42, down: true } };
   }
   return L;
-}
-
-/** Builds a survivor humanoid with clothing layers. Character faces +Z, left is +X. (Infected: see zombieModel.ts) */
-export function buildHumanoid(d: RigDims, M: RigMaterials): Rig {
-  const root = new THREE.Group();
-  const legH = d.thigh + d.shin;
-  const hips = joint('hips', root, 0, legH, 0);
-  mesh(rbox(d.torsoW * 0.95, 0.18, d.torsoD * 1.05), M.pants, 0, 0, 0, hips);
-  const spine = joint('spine', hips, 0, 0.06, 0);
-  mesh(rbox(d.torsoW * 0.88, d.torso * 0.45, d.torsoD * 0.95), M.shirt, 0, d.torso * 0.25, 0, spine);
-  mesh(rbox(d.torsoW, d.torso * 0.58, d.torsoD * 1.08), M.shirt, 0, d.torso * 0.68, 0, spine);
-  // ---- neck and head
-  const neck = joint('neck', spine, 0, d.torso + d.neck * 0.3, 0.01);
-  mesh(rbox(d.armW * 0.9, d.neck * 1.6, d.armW * 0.9), M.skin, 0, d.neck * 0.5, 0, neck);
-  const hy = d.neck + d.head * 0.45;
-  mesh(rbox(d.headW, d.head * 0.82, d.headW * 1.02, 0.04), M.skin, 0, hy, 0.01, neck);
-  if (M.hair) mesh(rbox(d.headW * 1.04, d.head * 0.2, d.headW * 1.06, 0.03), M.hair, 0, d.neck + d.head * 0.82, 0, neck);
-  const jaw = joint('jaw', neck, 0, d.neck + d.head * 0.12, 0.03);
-  mesh(rbox(d.headW * 0.85, d.head * 0.22, d.headW * 0.8, 0.02), M.skin, 0, -0.02, 0.02, jaw);
-  const eyes: THREE.Mesh[] = [];
-  for (const s of [-1, 1]) {
-    const e = mesh(new THREE.BoxGeometry(d.headW * 0.18, d.head * 0.08, 0.02), M.eyes, s * d.headW * 0.22, d.neck + d.head * 0.52, d.headW * 0.52, neck);
-    e.castShadow = false;
-    eyes.push(e);
-  }
-  const limbs: Rig['limbs'] = { head: [neck], armL: [], armR: [], legL: [], legR: [] };
-  // ---- arms
-  for (const side of [1, -1] as const) {
-    const L = side > 0;
-    const sh = joint(L ? 'shoulderL' : 'shoulderR', spine, side * (d.shoulderW / 2 + d.armW * 0.15), d.torso * 0.88, 0);
-    mesh(rbox(d.armW * 1.25, d.upperArm * 0.55, d.armW * 1.25), M.shirt, 0, -d.upperArm * 0.25, 0, sh);
-    mesh(rbox(d.armW, d.upperArm, d.armW), M.shirt, 0, -d.upperArm * 0.5, 0, sh);
-    const el = joint(L ? 'elbowL' : 'elbowR', sh, 0, -d.upperArm, 0);
-    mesh(rbox(d.armW * 0.9, d.foreArm, d.armW * 0.9), M.skin, 0, -d.foreArm * 0.5, 0, el);
-    const wr = joint(L ? 'wristL' : 'wristR', el, 0, -d.foreArm, 0);
-    mesh(rbox(d.armW * 0.95, d.foreArm * 0.32, d.armW * 0.55, 0.02), M.skin, 0, -0.05, 0.01, wr);
-    (L ? limbs.armL : limbs.armR).push(el);
-  }
-  // ---- legs
-  for (const side of [1, -1] as const) {
-    const L = side > 0;
-    const th = joint(L ? 'thighL' : 'thighR', hips, side * d.hipW / 2 * 1.05, -0.02, 0);
-    mesh(rbox(d.limbW, d.thigh, d.limbW * 1.05), M.pants, 0, -d.thigh * 0.5, 0, th);
-    const kn = joint(L ? 'kneeL' : 'kneeR', th, 0, -d.thigh, 0);
-    mesh(rbox(d.limbW * 0.9, d.shin, d.limbW * 0.95), M.pants, 0, -d.shin * 0.5, 0, kn);
-    const an = joint(L ? 'ankleL' : 'ankleR', kn, 0, -d.shin + 0.04, 0);
-    mesh(rbox(d.limbW * 1.0, 0.09, d.limbW * 1.7, 0.03), M.shoes, 0, -0.02, d.limbW * 0.3, an);
-    (L ? limbs.legL : limbs.legR).push(kn);
-  }
-  const joints = {} as Record<JointName, THREE.Group>;
-  root.traverse((o) => { if (o instanceof THREE.Group && o.name) (joints as Record<string, THREE.Group>)[o.name] = o; });
-  return { root, joints, dims: d, scale: 1, eyes, limbs };
 }
 
 /** Collects the joint map of a cloned rig hierarchy. */

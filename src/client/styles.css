@@ -66,8 +66,9 @@ input[type='range'] { padding: 0; accent-color: var(--red); }
 .char { font: inherit; color: var(--ink); background: #0d0e10; border: 1px solid var(--line); padding: 10px 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .char.sel { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red), 0 0 18px rgba(194, 43, 34, 0.25); }
 .char[data-taken] { opacity: 0.55; }
-.char-swatch { width: 46px; height: 46px; display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, 0.2); }
-.char-swatch.sm { width: 32px; height: 32px; }
+.char-swatch { width: 64px; height: 64px; display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, 0.2); overflow: hidden; }
+.char-swatch img { width: 100%; height: 100%; display: block; }
+.char-swatch.sm { width: 36px; height: 36px; }
 .char-swatch b { font-size: 20px; text-shadow: 0 1px 2px #000; }
 .char-name { font-size: 15px; letter-spacing: 1px; }
 .char-role { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }

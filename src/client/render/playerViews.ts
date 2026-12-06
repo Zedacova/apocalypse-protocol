@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { CHARACTERS } from '../../shared/constants';
 import { PS_DEAD, PS_DOWNED, type PlayerSnap } from '../../shared/protocol';
 import type { Materials } from './materials';
-import { HUMAN, buildHumanoid, resetPose, type Rig } from './rig';
+import { resetPose, type Rig } from './rig';
+import { buildSurvivor } from './survivorModel';
 import { labelTex } from './textures';
 import { buildWeapon } from './weaponModels';
 
@@ -16,15 +17,7 @@ export class PlayerViews {
 
   private create(p: PlayerSnap): PView {
     const ch = CHARACTERS.find((c) => c.id === p.ch) ?? CHARACTERS[0];
-    const jacket = this.M.fabric.clone(); jacket.color = new THREE.Color(ch.color);
-    const pants = this.M.fabric.clone(); pants.color = new THREE.Color(ch.accent);
-    const skin = new THREE.MeshStandardMaterial({ color: 0xc69c7a, roughness: 0.7 });
-    const rig = buildHumanoid(HUMAN, { skin, shirt: jacket, pants, shoes: this.M.rubber, eyes: new THREE.MeshBasicMaterial({ color: 0x111111 }), hair: this.M.rubber });
-    // vest + backpack
-    const vest = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.38, 0.28), this.M.polymer);
-    vest.position.set(0, 0.38, 0); rig.joints.spine.add(vest);
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.18), pants);
-    pack.position.set(0, 0.36, -0.2); rig.joints.spine.add(pack);
+    const rig = buildSurvivor(ch.id, this.M.facetBody);
     const root = new THREE.Group();
     root.add(rig.root);
     const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex([p.name], '#ffffff', 'rgba(0,0,0,0.5)', 256, 64), depthTest: false, transparent: true }));

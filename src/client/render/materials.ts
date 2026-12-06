@@ -32,7 +32,7 @@ export class Materials {
   readonly fabric: THREE.MeshStandardMaterial;
   readonly wounds: THREE.MeshStandardMaterial;
   /** faceted low-poly bodies (vertex colours) */
-  readonly zombieBody: THREE.MeshStandardMaterial;
+  readonly facetBody: THREE.MeshStandardMaterial;
   /** faceted wet gore: stumps, torn flesh, bone */
   readonly goreFacet: THREE.MeshStandardMaterial;
   readonly bark: THREE.MeshStandardMaterial;
@@ -93,7 +93,7 @@ export class Materials {
       map: T.woundAtlas(), transparent: true, depthWrite: false, roughness: 0.22, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
     });
-    this.zombieBody = facetMaterial();
+    this.facetBody = facetMaterial();
     this.goreFacet = facetMaterial({ roughness: 0.38 });
     this.bark = new THREE.MeshStandardMaterial({ color: 0x1c1712, roughness: 1 });
     this.paper = new THREE.MeshStandardMaterial({ color: 0xbdb6a2, roughness: 1, side: THREE.DoubleSide });

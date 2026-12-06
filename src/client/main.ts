@@ -6,6 +6,7 @@ import { randomSeedString } from '../shared/rng';
 import { audio } from './audio/Audio';
 import { Game, type MatchStats } from './game/Game';
 import { LocalTransport, WsTransport, type Transport } from './net/transport';
+import { survivorPortraits } from './render/portraits';
 import { loadPrefs, loadRecords, savePrefs, saveRecord, type UserPrefs } from './prefs';
 
 type Screen = 'main' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
@@ -13,6 +14,11 @@ type Screen = 'main' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'lo
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
+/** Character badge: the survivor's low-poly portrait over its colours (initial as a fallback). */
+const badge = (c: (typeof CHARACTERS)[number], cls = '') => {
+  const img = survivorPortraits()[c.id];
+  return `<span class="char-swatch ${cls}" style="background:linear-gradient(160deg, ${hex(c.color)}, ${hex(c.accent)})">${img ? `<img src="${img}" alt="${c.name}">` : `<b>${c.name[0]}</b>`}</span>`;
+};
 
 interface LobbyState { code: string; host: number; you: number; players: LobbyPlayer[]; settings: MatchSettings }
 
@@ -81,7 +87,7 @@ class App {
   private charPicker(selected: CharacterId, taken: CharacterId[] = []) {
     return `<div class="chars">${CHARACTERS.map((c) => `
       <button class="char ${c.id === selected ? 'sel' : ''}" data-char="${c.id}" ${taken.includes(c.id) && c.id !== selected ? 'data-taken="1"' : ''}>
-        <span class="char-swatch" style="background:linear-gradient(160deg, ${hex(c.color)}, ${hex(c.accent)})"><b>${c.name[0]}</b></span>
+        ${badge(c)}
         <span class="char-name">${c.name}</span><span class="char-role">${c.role}</span>
       </button>`).join('')}</div>`;
   }
@@ -176,7 +182,7 @@ class App {
             <ul class="plist">${slots.map((p) => {
               if (!p) return `<li class="empty">Aguardando jogador...</li>`;
               const c = CHARACTERS.find((q) => q.id === p.character)!;
-              return `<li><span class="char-swatch sm" style="background:${hex(c.color)}"><b>${c.name[0]}</b></span>
+              return `<li>${badge(c, 'sm')}
                 <span class="pname">${esc(p.name)}${p.id === L.you ? ' <small>(você)</small>' : ''}</span>
                 <span class="prole">${c.name} · ${c.role}</span>
                 <span class="pstate ${p.id === L.host ? 'host' : p.ready ? 'ready' : ''}">${p.id === L.host ? 'ANFITRIÃO' : p.ready ? 'PRONTO' : 'NÃO PRONTO'}</span></li>`;

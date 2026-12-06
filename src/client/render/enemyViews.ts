@@ -132,7 +132,7 @@ export class EnemyViews {
   private buildTemplate(type: EnemyType, variant: number): { root: THREE.Group; dims: RigDims } {
     const z = this.spec(type, variant);
     const d = enemyDims(type, z.build);
-    const mats = { body: this.M.zombieBody, eyes: this.eyeMats[type] };
+    const mats = { body: this.M.facetBody, eyes: this.eyeMats[type] };
     let rig: Rig;
     const hw = d.headW, hh = d.head;
     switch (type) {

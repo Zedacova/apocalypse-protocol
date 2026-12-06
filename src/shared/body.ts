@@ -91,6 +91,8 @@ export interface BodyDims {
   thigh: number; shin: number; torso: number; neck: number; head: number;
   upperArm: number; foreArm: number; shoulderW: number; hipW: number;
   torsoW: number; torsoD: number; limbW: number; armW: number; headW: number;
+  /** wrist to fingertip (defaults to armW * 1.4) */
+  hand?: number;
 }
 
 export const HUMAN_DIMS: BodyDims = {
@@ -99,13 +101,52 @@ export const HUMAN_DIMS: BodyDims = {
 };
 
 export const ENEMY_DIMS: Record<number, BodyDims> = {
-  [EnemyType.Common]: HUMAN_DIMS,
+  // gaunt infected: long neck, big head, long arms with oversized hands, thin legs
+  [EnemyType.Common]: {
+    thigh: 0.44, shin: 0.44, torso: 0.54, neck: 0.12, head: 0.28, upperArm: 0.34, foreArm: 0.34,
+    shoulderW: 0.4, hipW: 0.19, torsoW: 0.35, torsoD: 0.2, limbW: 0.115, armW: 0.092, headW: 0.25, hand: 0.21,
+  },
   [EnemyType.Brute]: { thigh: 0.6, shin: 0.6, torso: 0.95, neck: 0.1, head: 0.3, upperArm: 0.55, foreArm: 0.58, shoulderW: 0.95, hipW: 0.45, torsoW: 0.92, torsoD: 0.58, limbW: 0.3, armW: 0.27, headW: 0.3 },
   [EnemyType.Leaper]: { thigh: 0.46, shin: 0.5, torso: 0.5, neck: 0.12, head: 0.24, upperArm: 0.38, foreArm: 0.42, shoulderW: 0.36, hipW: 0.18, torsoW: 0.3, torsoD: 0.18, limbW: 0.1, armW: 0.08, headW: 0.2 },
   [EnemyType.Crawler]: { thigh: 0.38, shin: 0.38, torso: 0.58, neck: 0.1, head: 0.25, upperArm: 0.42, foreArm: 0.45, shoulderW: 0.42, hipW: 0.22, torsoW: 0.38, torsoD: 0.24, limbW: 0.12, armW: 0.1, headW: 0.23 },
   [EnemyType.Hunter]: { thigh: 0.47, shin: 0.48, torso: 0.58, neck: 0.08, head: 0.25, upperArm: 0.32, foreArm: 0.33, shoulderW: 0.4, hipW: 0.2, torsoW: 0.36, torsoD: 0.2, limbW: 0.13, armW: 0.1, headW: 0.22 },
   [EnemyType.Boss]: { thigh: 0.8, shin: 0.8, torso: 1.25, neck: 0.12, head: 0.42, upperArm: 0.75, foreArm: 0.82, shoulderW: 1.45, hipW: 0.62, torsoW: 1.25, torsoD: 0.78, limbW: 0.44, armW: 0.42, headW: 0.42 },
 };
+
+/**
+ * Body builds of the common infected. The build comes from the creature's `anim` seed, which the server
+ * also knows, so the authoritative hitboxes follow the same proportions every client draws.
+ */
+export const enum Build { Standard = 0, Lanky = 1, Deformed = 2, LongArms = 3, Gaping = 4 }
+export const BUILD_COUNT = 5;
+
+export function bodyBuild(type: EnemyType, anim: number): Build {
+  return type === EnemyType.Common ? ((anim % BUILD_COUNT) as Build) : Build.Standard;
+}
+
+const dimsCache = new Map<number, BodyDims>();
+export function enemyDims(type: EnemyType, build: Build = Build.Standard): BodyDims {
+  const key = type * 16 + build;
+  const hit = dimsCache.get(key);
+  if (hit) return hit;
+  const b = ENEMY_DIMS[type];
+  let d: BodyDims = b;
+  if (type === EnemyType.Common) {
+    switch (build) {
+      case Build.Lanky:
+        d = { ...b, thigh: 0.49, shin: 0.5, torso: 0.57, neck: 0.14, torsoW: 0.31, torsoD: 0.18, shoulderW: 0.37, limbW: 0.1, armW: 0.082, upperArm: 0.37, foreArm: 0.37, hand: 0.22 };
+        break;
+      case Build.Deformed:
+        d = { ...b, thigh: 0.41, shin: 0.42, torso: 0.52, neck: 0.1, head: 0.31, headW: 0.29, torsoW: 0.39, torsoD: 0.23, shoulderW: 0.44, armW: 0.1, limbW: 0.125, hand: 0.23 };
+        break;
+      case Build.LongArms:
+        d = { ...b, upperArm: 0.41, foreArm: 0.43, hand: 0.25, armW: 0.088 };
+        break;
+    }
+  }
+  dimsCache.set(key, d);
+  return d;
+}
 
 // ------------------------------------------------------------------ pose → capsules
 
@@ -125,11 +166,13 @@ function rotX(y: number, z: number, a: number): [number, number] {
  * Approximate body layout for a pose. `armsUp` is the classic shambling pose with the arms reaching forward.
  * The client rig is animated around the same layout, and the capsules are generous enough to cover animation.
  */
-export function localCapsules(type: EnemyType, pose: number, armsUp: boolean): Capsules {
-  const key = `${type}|${pose}|${armsUp ? 1 : 0}`;
+export function localCapsules(type: EnemyType, pose: number, armsUp: boolean, build: Build = Build.Standard): Capsules {
+  const key = `${type}|${pose}|${armsUp ? 1 : 0}|${build}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const d = ENEMY_DIMS[type];
+  const d = enemyDims(type, build);
+  const hand = d.hand ?? d.armW * 1.4;
+  const headR = Math.max(ENEMY_DEFS[type].headR, d.head * 0.72) * 1.08;
   const c = new Float32Array(PART_COUNT * 7);
   const set = (p: number, a: number[], b: number[], r: number) => c.set([a[0], a[1], a[2], b[0], b[1], b[2], r], p * 7);
   const add = (a: number[], dir: number[], l: number) => [a[0] + dir[0] * l, a[1] + dir[1] * l, a[2] + dir[2] * l];
@@ -146,7 +189,7 @@ export function localCapsules(type: EnemyType, pose: number, armsUp: boolean): C
     set(Part.Chest, abTop, add(chTop, spineDir, -d.torsoW * 0.25), d.torsoW * 0.56);
     const headC = add(chTop, [0, 0.96, 0.28], d.neck + d.head * 0.5);
     set(Part.Neck, add(chTop, spineDir, -0.02), add(headC, [0, -1, -0.2], d.head * 0.42), d.armW * 0.75);
-    set(Part.Head, headC, headC, ENEMY_DEFS[type].headR * 1.08);
+    set(Part.Head, headC, headC, headR);
     for (const s of [1, -1]) {
       const sh = add([s * shX, sb, 0], spineDir, d.torso * 0.88);
       // upper arm / forearm directions (rig rotation about X, 0 = hanging)
@@ -159,7 +202,7 @@ export function localCapsules(type: EnemyType, pose: number, armsUp: boolean): C
       const L = s > 0;
       set(L ? Part.UpperArmL : Part.UpperArmR, sh, el, d.armW * 0.75);
       set(L ? Part.ForeArmL : Part.ForeArmR, el, wr, d.armW * 0.7);
-      set(L ? Part.HandL : Part.HandR, wr, add(wr, [0, y2, z2], d.armW * 1.4), d.armW * 0.7);
+      set(L ? Part.HandL : Part.HandR, wr, add(wr, [0, y2, z2], hand * 0.9), Math.max(d.armW * 0.7, hand * 0.3));
       const hip = [s * hipX, legH - 0.02, 0];
       const kn = [s * hipX, d.shin, 0.03];
       const an = [s * hipX, 0.07, 0];
@@ -177,7 +220,7 @@ export function localCapsules(type: EnemyType, pose: number, armsUp: boolean): C
     set(Part.Chest, abTop, [0, chTop[1], chTop[2] - 0.05], d.torsoW * 0.5);
     const headC = [0, chTop[1] + d.neck + d.head * 0.35, chTop[2] + d.neck + d.head * 0.25];
     set(Part.Neck, chTop, headC, d.armW * 0.75);
-    set(Part.Head, headC, headC, ENEMY_DEFS[type].headR * 1.08);
+    set(Part.Head, headC, headC, headR);
     for (const s of [1, -1]) {
       const L = s > 0;
       const sh = [s * shX, chTop[1], d.torso * 0.88];
@@ -185,7 +228,7 @@ export function localCapsules(type: EnemyType, pose: number, armsUp: boolean): C
       const wr = [s * shX, 0.05, d.torso + d.upperArm * 0.55 + d.foreArm * 0.6];
       set(L ? Part.UpperArmL : Part.UpperArmR, sh, el, d.armW * 0.78);
       set(L ? Part.ForeArmL : Part.ForeArmR, el, wr, d.armW * 0.72);
-      set(L ? Part.HandL : Part.HandR, wr, [wr[0], 0.04, wr[2] + d.armW * 1.4], d.armW * 0.75);
+      set(L ? Part.HandL : Part.HandR, wr, [wr[0], 0.04, wr[2] + hand * 0.9], Math.max(d.armW * 0.75, hand * 0.3));
       if (pose === POSE_QUAD) {
         const hip = [s * hipX, hipY, 0];
         const kn = [s * (hipX + 0.06), 0.12, d.thigh * 0.55];

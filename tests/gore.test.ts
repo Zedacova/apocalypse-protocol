@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ARM_L, LEG_L, Part, PART_COUNT, SEVER_MASK, bit, woundLevel } from '../src/shared/body';
+import { ARM_L, Build, LEG_L, Part, bodyBuild, enemyDims, PART_COUNT, SEVER_MASK, bit, woundLevel } from '../src/shared/body';
 import { TICK_DT } from '../src/shared/constants';
 import { EnemyType } from '../src/shared/enemies';
 import {
@@ -250,6 +250,34 @@ describe('dismemberment', () => {
     expect(b.severed & LEG_L).toBe(0);
     shoot(sim, p, b, Part.UpperArmR, 'longshot');
     expect(b.severed & bit(Part.UpperArmR)).toBeTruthy();
+  });
+});
+
+describe('body builds (low-poly variants)', () => {
+  it('hitboxes follow the build of each zombie and every part stays hittable', () => {
+    const { sim, p } = setup();
+    const byBuild = new Map<number, number[]>();
+    for (const anim of [0, 1, 2, 3, 4]) {
+      const e = enemyInFront(sim, p);
+      e.anim = anim;
+      expect(bodyBuild(e.type, e.anim)).toBe(anim);
+      byBuild.set(anim, partCapsule(e, Part.HandR)!);
+      // every part of every build is found by the server ray test
+      for (const part of [Part.Head, Part.Chest, Part.Abdomen, Part.HandR, Part.ThighL, Part.ShinR, Part.FootL]) {
+        const c = partCapsule(e, part)!;
+        const tx = (c[0] + c[3]) / 2, ty = (c[1] + c[4]) / 2, tz = (c[2] + c[5]) / 2;
+        const oy = p.y + 1.5, l = Math.hypot(tx - p.x, ty - oy, tz - p.z);
+        const hits = rayEnemies(sim, p.x, oy, p.z, (tx - p.x) / l, (ty - oy) / l, (tz - p.z) / l, 20).filter((h) => h.e === e);
+        expect(hits[0]?.part, `build ${anim} part ${part}`).toBe(part);
+      }
+      sim.enemies.length = 0;
+    }
+    // long-armed build: the hand reaches further than the standard one
+    const reach = (c: number[]) => Math.hypot(c[3] - c[0], c[4] - c[1], c[5] - c[2]);
+    expect(enemyDims(EnemyType.Common, Build.LongArms).foreArm).toBeGreaterThan(enemyDims(EnemyType.Common, Build.Standard).foreArm);
+    expect(reach(byBuild.get(Build.LongArms)!)).toBeGreaterThan(reach(byBuild.get(Build.Standard)!) * 0.99);
+    expect(enemyDims(EnemyType.Common, Build.Lanky).thigh).toBeGreaterThan(enemyDims(EnemyType.Common, Build.Standard).thigh);
+    expect(bodyBuild(EnemyType.Brute, 3)).toBe(Build.Standard);
   });
 });
 

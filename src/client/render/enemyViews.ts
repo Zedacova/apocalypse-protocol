@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ENEMY_DIMS, PART_COUNT, Part, SEVER_MASK, bit, legsLost, woundLevel } from '../../shared/body';
+import { Build, PART_COUNT, Part, bodyBuild, enemyDims, SEVER_MASK, bit, legsLost, woundLevel } from '../../shared/body';
 import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
 import type { MapData } from '../../shared/mapgen';
 import {
@@ -11,16 +11,16 @@ import type { World } from '../../shared/world';
 import type { Effects } from './effects';
 import { BoneDecals, GoreMeshes, LimbPieces, W_GASH, W_HOLE, W_SOAK, W_WOUND, projectWound } from './gore';
 import type { Materials } from './materials';
-import {
-  Ragdoll, buildHumanoid, joint, mergeRig, partLayout, rbox, resetPose, rigFromClone,
-  type JointName, type PartLayout, type Rig, type RigDims, type RigMaterials, type ZombieLook,
-} from './rig';
+import { Ragdoll, joint, partLayout, resetPose, rigFromClone, type JointName, type PartLayout, type Rig, type RigDims } from './rig';
+import { buildZombie, type ZombieSpec } from './zombieModel';
 
-const SHIRTS = [0x2b3442, 0x4a4a32, 0x553030, 0x3a3a3a, 0x6b6150, 0x1f2a26, 0x8a8a84, 0x6d2a22, 0x2c3c52];
-const PANTS = [0x23262e, 0x3d3a2e, 0x1a1a1a, 0x2f3d4d, 0x4a4136];
-/** decayed skin tones: ashen, grey-green, jaundiced, and darker complexions */
-const SKINS = [0xbab6a6, 0xa6a597, 0x9aa38c, 0xb3a682, 0x8c7a66, 0x6e5a49, 0xc2bcae];
+/** sickly greens, teals and pale cyans (low-poly palette) */
+const SKINS = [0x8fbf7a, 0x6fae9c, 0x9cc9bf, 0xa9c17d, 0x93a88e, 0x5d9a8e, 0xb3cfc3, 0x7fa86c];
+const SHIRTS = [0xc9cbc4, 0xa7aaa6, 0xb3a88e, 0x7d8fa3, 0x7c8060, 0x8e4f48, 0x4f5458, 0x9aa39a];
+const PANTS = [0x2f3550, 0x3c4048, 0x5a4a3a, 0x232427, 0x4a5d7a];
 const OUTFITS = ['tee', 'coat', 'tank', 'jumpsuit', 'shirtless', 'gown', 'office', 'tee'] as const;
+/** templates of the common infected: every (build, outfit) pair */
+const COMMON_TEMPLATES = 40;
 
 const JOINTS: JointName[] = ['hips', 'spine', 'neck', 'jaw', 'shoulderL', 'elbowL', 'wristL', 'shoulderR', 'elbowR', 'wristR', 'thighL', 'kneeL', 'ankleL', 'thighR', 'kneeR', 'ankleR'];
 
@@ -48,6 +48,7 @@ interface View {
   severed: number;
   wounds: number;
   chunks: number; // parts showing exposed flesh geometry
+  craters: number; // parts with a torn crater
   bleeders: THREE.Object3D[];
   spurts: { obj: THREE.Object3D; t: number }[];
   drip: number;
@@ -56,8 +57,10 @@ interface View {
   armFlinchL: number; armFlinchR: number; legFlinch: number; legSide: number;
   lastPart: number;
   sinceFall: number;
-  /** small detail meshes hidden at a distance */
-  details: THREE.Mesh[];
+  /** resting jaw opening of this body */
+  jawOpen: number;
+  /** body meshes (shadow casting is dropped at a distance) */
+  meshes: THREE.Mesh[];
   detailOn: boolean;
   // pose blending
   prev: Float32Array;
@@ -69,7 +72,6 @@ export class EnemyViews {
   readonly group = new THREE.Group();
   private views = new Map<number, View>();
   private ragdolls: { r: Ragdoll; id: number }[] = [];
-  private matCache = new Map<string, THREE.MeshStandardMaterial>();
   private templates = new Map<string, { root: THREE.Group; dims: RigDims }>();
   private eyeMats: Record<number, THREE.MeshBasicMaterial>;
   private shadowGeo: THREE.PlaneGeometry;
@@ -82,8 +84,8 @@ export class EnemyViews {
 
   constructor(private M: Materials, private world: World, private fx: Effects, private map: MapData) {
     this.eyeMats = {
-      [EnemyType.Common]: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.45, 1.25), toneMapped: false }),
-      [EnemyType.Brute]: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.6, 2.6), toneMapped: false }),
+      [EnemyType.Common]: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 1.85, 0.25), toneMapped: false }),
+      [EnemyType.Brute]: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 1.5, 0.25), toneMapped: false }),
       [EnemyType.Leaper]: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.8, 3, 0.6), toneMapped: false }),
       [EnemyType.Crawler]: new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.4, 0.2), toneMapped: false }),
       [EnemyType.Hunter]: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.5, 0.25, 0.15), toneMapped: false }),
@@ -100,181 +102,137 @@ export class EnemyViews {
     this.group.add(this.decals.mesh, this.pieces.group);
   }
 
-  private tinted(base: THREE.MeshStandardMaterial, color: number, key: string) {
-    const k = key + color;
-    let m = this.matCache.get(k);
-    if (!m) { m = base.clone(); m.color = new THREE.Color(color); this.matCache.set(k, m); }
-    return m;
-  }
-
   // ------------------------------------------------------------------ models
 
   /** Look of an infected body for a variant number (deterministic, so every client sees the same zombie). */
-  private look(type: EnemyType, variant: number): { look: ZombieLook; rm: Partial<RigMaterials>; build: number; outfit: string } {
+  private spec(type: EnemyType, variant: number): ZombieSpec {
     const rng = new Rng(variant * 7919 + type * 131 + 17);
     const rnd = () => rng.next();
-    const M = this.M;
-    const skinCol = SKINS[Math.floor(rnd() * SKINS.length)];
-    const outfit = type === EnemyType.Common ? OUTFITS[variant % OUTFITS.length] : 'tee';
-    const bloody = rnd() < 0.65;
-    const cloth = (c: number) => (bloody ? this.tinted(M.bloodyFabric, c, 'bf') : this.tinted(M.fabric, c, 'shirt'));
-    const shirtCol = SHIRTS[Math.floor(rnd() * SHIRTS.length)];
-    const rm: Partial<RigMaterials> = {
-      skin: this.tinted(M.skin, skinCol, 'skin'),
-      shirt: cloth(shirtCol),
-      pants: this.tinted(rnd() < 0.5 ? M.bloodyFabric : M.fabric, PANTS[Math.floor(rnd() * PANTS.length)], 'pants'),
-      hair: this.tinted(M.fabric, [0x1a1612, 0x2a2018, 0x3b3026, 0x5a5048][Math.floor(rnd() * 4)], 'hair'),
-      flesh: M.flesh, bone: M.bone, socket: M.socket, teeth: M.teeth,
+    const pick = <T,>(l: readonly T[]) => l[Math.floor(rnd() * l.length)];
+    const build = bodyBuild(type, variant);
+    const z: ZombieSpec = {
+      rnd, build, seed: variant + type * 1000, skin: pick(SKINS), shirt: pick(SHIRTS), sleeves: 1, pants: pick(PANTS),
+      legs: rnd() < 0.55 ? 'shorts' : rnd() < 0.5 ? 'pants' : 'torn', shoes: rnd() < 0.55 ? null : pick([0x1d1c1b, 0x3a3128, 0x2a2e33]),
+      deform: build === Build.Deformed ? 0.95 : rnd() * 0.35, gape: build === Build.Gaping ? 1.5 : 1 + rnd() * 0.15,
+      hair: rnd() < 0.6 ? 0 : rnd() < 0.6 ? 1 : 2, ribs: rnd() < 0.2, gut: rnd() < 0.14, tornCheek: rnd() < 0.3,
+      blood: 0.35 + rnd() * 0.65, tatters: 1 + Math.floor(rnd() * 4),
     };
-    const look: ZombieLook = {
-      rnd, tatters: 1 + Math.floor(rnd() * 4), hair: Math.floor(rnd() * 4), ribs: rnd() < 0.22, tornCheek: rnd() < 0.3, gut: rnd() < 0.14,
-    };
-    switch (outfit) {
-      case 'tank': look.bareArms = true; rm.shirt = cloth([0xa9a59a, 0x5d5d55, 0x8a7f6a][variant % 3]); break;
-      case 'jumpsuit': rm.shirt = rm.pants = rm.sleeve = this.tinted(M.bloodyFabric, 0xb4561e, 'bf'); look.tatters = 2; break;
-      case 'shirtless': look.bareTorso = true; look.ribs = true; look.hair = rnd() < 0.6 ? 0 : 1; look.barefoot = rnd() < 0.6; rm.skin = this.tinted(M.skin, 0xc4bfae, 'skin'); break;
-      case 'gown': rm.shirt = cloth(0x8fa8a0); look.bareArms = true; look.barefoot = true; rm.pants = rm.skin; break;
-      case 'office': rm.shirt = cloth(0xc9c5b8); rm.pants = this.tinted(M.fabric, 0x1c1e24, 'pants'); break;
-      case 'coat': rm.sleeve = this.tinted(M.bloodyFabric, 0xb8b6ad, 'coat'); break;
+    if (type !== EnemyType.Common) return z;
+    switch (OUTFITS[variant % OUTFITS.length]) {
+      case 'tank': z.sleeves = 0; z.shirt = pick([0xc9cbc4, 0x6f7270, 0x8a7f6a]); break;
+      case 'coat': z.sleeves = 2; z.skirt = { color: pick([0x8d8a7c, 0x4a4e44, 0x6c5a44]), len: 0.42 }; z.legs = 'pants'; z.shoes = 0x1d1c1b; break;
+      case 'jumpsuit': z.shirt = z.pants = 0xc0652a; z.sleeves = 2; z.legs = rnd() < 0.5 ? 'pants' : 'torn'; z.shoes = 0x222222; break;
+      case 'shirtless': z.shirt = null; z.ribs = true; z.legs = rnd() < 0.5 ? 'torn' : 'shorts'; z.hair = 0; break;
+      case 'gown': z.shirt = 0x9cc0b4; z.skirt = { color: 0x9cc0b4, len: 0.4 }; z.pants = 0x9cc0b4; z.legs = 'shorts'; z.shoes = null; z.sleeves = 1; break;
+      case 'office': z.shirt = 0xd0d2cc; z.sleeves = 2; z.pants = 0x25272e; z.legs = rnd() < 0.6 ? 'pants' : 'torn'; z.shoes = 0x141414; break;
     }
-    const build = 0.86 + rnd() * 0.3;
-    return { look, rm, build, outfit };
+    return z;
   }
 
   private buildTemplate(type: EnemyType, variant: number): { root: THREE.Group; dims: RigDims } {
-    const M = this.M;
-    const base = ENEMY_DIMS[type];
-    const { look, rm: lm, build, outfit } = this.look(type, variant);
-    const d: RigDims = type === EnemyType.Common
-      ? { ...base, torsoW: base.torsoW * build, torsoD: base.torsoD * (0.9 + (build - 0.86)), armW: base.armW * (0.88 + (build - 0.86) * 0.6), limbW: base.limbW * (0.9 + (build - 0.86) * 0.6) }
-      : base;
-    const rm: RigMaterials = {
-      skin: lm.skin!, shirt: lm.shirt!, pants: lm.pants!, shoes: M.rubber, eyes: this.eyeMats[type],
-      hair: look.hair ? lm.hair : undefined, flesh: M.flesh, bone: M.bone, socket: M.socket, teeth: M.teeth, sleeve: lm.sleeve,
-    };
+    const z = this.spec(type, variant);
+    const d = enemyDims(type, z.build);
+    const mats = { body: this.M.zombieBody, eyes: this.eyeMats[type] };
     let rig: Rig;
+    const hw = d.headW, hh = d.head;
     switch (type) {
       case EnemyType.Brute: {
-        rm.skin = this.tinted(M.skin, 0x5d655a, 'skin');
-        rm.shirt = this.tinted(M.skin, 0x4a4f48, 'skin');
-        rm.pants = this.tinted(M.bloodyFabric, 0x262622, 'pants');
-        rm.hair = undefined;
-        rig = buildHumanoid(d, rm, { look: { ...look, bareTorso: true, ribs: false, hair: 0, tatters: 0, gut: false } });
-        const J = rig.joints;
-        const armor = M.darkMetal;
-        const plate = (parent: THREE.Object3D, w: number, h: number, dd: number, x: number, y: number, z: number, rx = 0) => {
-          const m = new THREE.Mesh(rbox(w, h, dd, 0.03), armor);
-          m.position.set(x, y, z); m.rotation.x = rx; m.castShadow = true; parent.add(m);
-        };
-        for (let k = 0; k < 3; k++) plate(J.spine, d.torsoW * 0.9, 0.18, 0.06, 0, d.torso * (0.35 + k * 0.22), d.torsoD * 0.56, -0.05);
-        plate(J.spine, d.torsoW * 1.05, 0.12, d.torsoD * 1.2, 0, d.torso * 1.0, 0);
-        plate(J.shoulderL, d.armW * 1.7, 0.18, d.armW * 1.7, 0, 0.02, 0);
-        plate(J.shoulderR, d.armW * 1.7, 0.18, d.armW * 1.7, 0, 0.02, 0);
-        plate(J.elbowL, d.armW * 1.25, d.foreArm * 0.6, d.armW * 1.25, 0, -d.foreArm * 0.45, 0);
-        plate(J.elbowR, d.armW * 1.25, d.foreArm * 0.6, d.armW * 1.25, 0, -d.foreArm * 0.45, 0);
-        plate(J.neck, d.headW * 1.1, d.head * 0.45, 0.05, 0, d.neck + d.head * 0.3, d.headW * 0.53);
-        const strap = new THREE.Mesh(rbox(0.06, d.torso * 1.1, d.torsoD * 1.15, 0.02), M.rust);
-        strap.position.set(d.torsoW * 0.2, d.torso * 0.55, 0); strap.rotation.z = 0.5; J.spine.add(strap);
+        Object.assign(z, { skin: 0x4f7d5c, shirt: null, legs: 'torn', pants: 0x26282a, shoes: 0x1a1a1a, muscle: 1, ribs: false, gut: false, hair: 0, deform: 0.4, gape: 1.15 });
+        rig = buildZombie(d, z, mats, ({ F, P }) => {
+          F.spine.paint = P.metal;
+          for (let k = 0; k < 3; k++) F.spine.at(0, d.torso * (0.32 + k * 0.2), d.torsoD * 0.56, -0.08, 0, (k - 1) * 0.06).blob(0, 0, 0, d.torsoW * 0.44, 0.07, 0.05, 0, 0.1).pop();
+          F.spine.blob(0, d.torso * 1.0, 0, d.torsoW * 0.55, 0.07, d.torsoD * 0.62, 0, 0.1); // collar plate
+          F.spine.paint = { color: 0x5a3a22, tone: 0.3, vary: 0.1 };
+          F.spine.at(d.torsoW * 0.15, d.torso * 0.55, 0, 0, 0, 0.5).loft([{ y: d.torso * 0.6, rx: 0.04, rz: d.torsoD * 0.6 }, { y: -d.torso * 0.6, rx: 0.04, rz: d.torsoD * 0.6 }], 6, 0.05).pop();
+          for (const j of ['shoulderL', 'shoulderR'] as const) { F[j].paint = P.metal; F[j].blob(0, 0.03, 0, d.armW * 0.95, 0.12, d.armW * 0.95, 0, 0.12); }
+          for (const j of ['elbowL', 'elbowR'] as const) { F[j].paint = P.metal; F[j].loft([{ y: -d.foreArm * 0.15, rx: d.armW * 0.62, rz: d.armW * 0.62 }, { y: -d.foreArm * 0.72, rx: d.armW * 0.55, rz: d.armW * 0.55 }], 6, 0.08); }
+          // iron jaw brace
+          F.jaw.paint = P.metal; F.jaw.blob(0, -hh * 0.1, hw * 0.3, hw * 0.3, hh * 0.08, hw * 0.12, 0, 0.1);
+        });
         break;
       }
-      case EnemyType.Leaper: {
-        rm.shirt = rm.skin;
-        rig = buildHumanoid(d, rm, { look: { ...look, bareTorso: true, ribs: true, hair: 0, barefoot: true } });
-        const J = rig.joints;
-        for (const w of [J.wristL, J.wristR]) {
-          for (let k = -1; k <= 1; k++) {
-            const c = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.2, 5), M.bark);
-            c.position.set(k * 0.03, -0.2, 0.02); c.rotation.x = Math.PI; w.add(c);
+      case EnemyType.Leaper:
+        Object.assign(z, { skin: 0x8cc5bf, shirt: null, ribs: true, legs: 'torn', pants: 0x2e3a40, shoes: null, hair: 0, gut: false });
+        rig = buildZombie(d, z, mats, ({ F, P }) => {
+          F.spine.paint = P.horn;
+          for (let k = 0; k < 5; k++) F.spine.shard([0, d.torso * (0.2 + k * 0.17), -d.torsoD * 0.45], [0, d.torso * (0.26 + k * 0.17), -d.torsoD * 0.45 - 0.09], 0.03, 3);
+          for (const j of ['wristL', 'wristR'] as const) {
+            F[j].paint = P.bone;
+            for (let k = -1; k <= 1; k++) F[j].shard([k * 0.03, -0.02, 0.02], [k * 0.035, -0.26, 0.06], 0.016, 3);
+          }
+        });
+        break;
+      case EnemyType.Crawler:
+        Object.assign(z, { skin: 0xb3c4a4, shirt: null, ribs: true, gut: true, legs: 'torn', pants: 0x3a3a34, shoes: null, hair: 0 });
+        rig = buildZombie(d, z, mats, ({ F, P }) => {
+          F.spine.paint = P.horn;
+          for (let k = 0; k < 6; k++) F.spine.shard([0, d.torso * (0.15 + k * 0.15), -d.torsoD * 0.45], [0, d.torso * (0.2 + k * 0.15), -d.torsoD * 0.45 - 0.16], 0.04, 4);
+        });
+        break;
+      case EnemyType.Hunter:
+        Object.assign(z, { skin: 0x5f8a86, shirt: 0x1b1e20, sleeves: 2, legs: 'pants', pants: 0x15171a, shoes: 0x111111, hair: 0, tatters: 5, ribs: false, gut: false });
+        rig = buildZombie(d, z, mats, ({ F }) => {
+          const cloak = { color: 0x1d2022, tone: 0.3, vary: 0.1 };
+          // hood framing the face, cloak hanging down the back
+          F.neck.paint = cloak;
+          const hy = d.neck + hh * 0.45;
+          F.neck.blob(0, hy + hh * 0.14, -hw * 0.2, hw * 0.66, hh * 0.62, hw * 0.55, 1, 0.12);
+          for (const s of [1, -1]) F.neck.at(s * hw * 0.48, hy, hw * 0.08, 0, 0, s * 0.1).blob(0, 0, 0, hw * 0.12, hh * 0.5, hw * 0.3, 0, 0.12).pop();
+          F.spine.paint = cloak;
+          F.spine.loft([{ y: d.torso * 1.02, rx: d.torsoW * 0.5, rz: 0.03, z: -d.torsoD * 0.6 }, { y: -d.torso * 0.35, rx: d.torsoW * 0.66, rz: 0.03, z: -d.torsoD * 0.85 }], 6, 0.12);
+          for (const j of ['elbowL', 'elbowR'] as const) {
+            F[j].paint = { color: 0x6d7378, tone: 0.2, vary: 0.12 };
+            F[j].shard([0, -d.foreArm * 0.6, d.armW * 0.4], [0, -d.foreArm - 0.55, d.armW * 0.55], 0.03, 3);
+          }
+        });
+        break;
+      case EnemyType.Boss:
+        Object.assign(z, { skin: 0x56665a, shirt: null, legs: 'torn', pants: 0x2b2a27, shoes: null, muscle: 1.2, hair: 0, ribs: false, gut: false, deform: 0.6, gape: 1.3 });
+        rig = buildZombie(d, z, mats, ({ F, P }) => {
+          F.spine.paint = P.metal;
+          for (let k = 0; k < 4; k++) F.spine.at(0, d.torso * (0.2 + k * 0.24), -d.torsoD * 0.25, 0, 0, (k % 2 ? 0.04 : -0.04)).blob(0, 0, 0, d.torsoW * 0.56, 0.1, d.torsoD * 0.42, 0, 0.12).pop();
+          F.spine.paint = P.horn;
+          for (let k = 0; k < 7; k++) F.spine.shard([0, d.torso * (0.15 + k * 0.13), -d.torsoD * 0.6], [0, d.torso * (0.2 + k * 0.13), -d.torsoD * 0.6 - 0.45], 0.08, 4);
+          const hy = d.neck + hh * 0.45;
+          F.neck.paint = P.horn;
+          for (const s of [1, -1]) F.neck.shard([s * hw * 0.35, hy + hh * 0.3, -hw * 0.05], [s * hw * 0.85, hy + hh * 1.2, -hw * 0.4], 0.07, 4);
+          for (const j of ['shoulderL', 'shoulderR'] as const) {
+            F[j].paint = P.metal; F[j].blob(0, 0.06, 0, d.armW * 0.95, 0.16, d.armW * 0.95, 0, 0.12);
+            F[j].paint = P.horn;
+            for (let k = 0; k < 3; k++) F[j].shard([(k - 1) * 0.15, 0.15, 0], [(k - 1) * 0.2, 0.6, -0.05], 0.06, 4);
+          }
+        });
+        {
+          const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.5, 1.4, 0.25), toneMapped: false });
+          const coreGeo = new THREE.IcosahedronGeometry(0.32, 1);
+          // weak points: front (chest) and back cores — must match server hitbox heights
+          for (const [y, zz] of [[2.05, d.torsoD * 0.52], [2.35, -d.torsoD * 0.55]]) {
+            const c = new THREE.Mesh(coreGeo, coreMat);
+            c.position.set(0, y - (d.thigh + d.shin) - 0.06, zz);
+            c.userData.keep = c.userData.core = true;
+            rig.joints.spine.add(c);
           }
         }
-        for (let k = 0; k < 5; k++) {
-          const sp = new THREE.Mesh(rbox(0.05, 0.06, 0.08, 0.02), M.bark);
-          sp.position.set(0, d.torso * (0.2 + k * 0.17), -d.torsoD * 0.55); J.spine.add(sp);
-        }
         break;
-      }
-      case EnemyType.Crawler: {
-        rm.shirt = this.tinted(M.skin, 0x8a8472, 'skin');
-        rm.skin = rm.shirt;
-        rig = buildHumanoid(d, rm, { look: { ...look, bareTorso: true, ribs: true, gut: true, hair: 0, barefoot: true } });
-        const J = rig.joints;
-        for (let k = 0; k < 6; k++) {
-          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.22, 5), M.bark);
-          sp.position.set(0, d.torso * (0.15 + k * 0.15), -d.torsoD * 0.6); sp.rotation.x = -Math.PI / 2 - 0.4; J.spine.add(sp);
-        }
-        break;
-      }
-      case EnemyType.Hunter: {
-        rm.shirt = rm.sleeve = this.tinted(M.bloodyFabric, 0x1b1d1f, 'cloak');
-        rm.pants = this.tinted(M.fabric, 0x15161a, 'pants');
-        rm.hair = undefined;
-        rig = buildHumanoid(d, rm, { look: { ...look, hair: 0, tatters: 4, ribs: false, gut: false } });
-        const J = rig.joints;
-        const hood = new THREE.Mesh(rbox(d.headW * 1.35, d.head * 1.1, d.headW * 1.35, 0.06), rm.shirt);
-        hood.position.set(0, d.neck + d.head * 0.55, -0.06); J.neck.add(hood);
-        const cloak = new THREE.Mesh(rbox(d.torsoW * 1.1, d.torso * 1.2, 0.04, 0.01), rm.shirt);
-        cloak.position.set(0, d.torso * 0.3, -d.torsoD * 0.6); cloak.rotation.x = 0.12; J.spine.add(cloak);
-        for (const el of [J.elbowL, J.elbowR]) {
-          const blade = new THREE.Mesh(rbox(0.02, 0.6, 0.07, 0.005), M.gunMetal);
-          blade.position.set(0, -d.foreArm - 0.25, 0.04); el.add(blade);
-        }
-        break;
-      }
-      case EnemyType.Boss: {
-        rm.skin = this.tinted(M.skin, 0x4d4a44, 'skin');
-        rm.shirt = rm.skin;
-        rm.pants = this.tinted(M.skin, 0x3a3833, 'skin');
-        rm.hair = undefined;
-        rig = buildHumanoid(d, rm, { torn: true });
-        const J = rig.joints;
-        const armor = M.darkMetal;
-        const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, rz = 0) => {
-          const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); m.castShadow = true; parent.add(m); return m;
-        };
-        for (let k = 0; k < 4; k++) add(J.spine, rbox(d.torsoW * 1.05, 0.2, d.torsoD * 1.15, 0.04), armor, 0, d.torso * (0.2 + k * 0.24), 0);
-        add(J.shoulderL, rbox(d.armW * 2, 0.3, d.armW * 2, 0.05), armor, 0, 0.05, 0);
-        add(J.shoulderR, rbox(d.armW * 2, 0.3, d.armW * 2, 0.05), armor, 0, 0.05, 0);
-        for (const s of [-1, 1]) {
-          add(J.neck, new THREE.ConeGeometry(0.08, 0.55, 6), M.bark, s * d.headW * 0.45, d.neck + d.head * 0.95, 0, -0.3, s * 0.6);
-          for (let k = 0; k < 3; k++) add(s > 0 ? J.shoulderL : J.shoulderR, new THREE.ConeGeometry(0.07, 0.4, 5), M.bark, (k - 1) * 0.15, 0.3, 0, 0, 0);
-        }
-        for (let k = 0; k < 7; k++) add(J.spine, new THREE.ConeGeometry(0.08, 0.5, 5), M.bark, 0, d.torso * (0.15 + k * 0.13), -d.torsoD * 0.62, -Math.PI / 2 - 0.5, 0);
-        const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.5, 1.4, 0.25), toneMapped: false });
-        // weak points: front (chest) and back cores — must match server hitbox heights
-        const front = add(J.spine, new THREE.SphereGeometry(0.32, 16, 12), coreMat, 0, 2.05 - (d.thigh + d.shin) - 0.06, d.torsoD * 0.52);
-        const back = add(J.spine, new THREE.SphereGeometry(0.32, 16, 12), coreMat, 0, 2.35 - (d.thigh + d.shin) - 0.06, -d.torsoD * 0.55);
-        front.userData.keep = back.userData.keep = true;
-        front.userData.core = back.userData.core = true;
-        break;
-      }
-      default: {
-        rig = buildHumanoid(d, rm, { look });
-        if (outfit === 'coat') {
-          const coat = new THREE.Mesh(rbox(d.torsoW * 1.08, d.torso * 0.9, d.torsoD * 1.15, 0.02), lm.sleeve!);
-          coat.position.set(0, d.torso * 0.35, 0); rig.joints.spine.add(coat);
-          const tail = new THREE.Mesh(rbox(d.torsoW * 1.06, 0.34, d.torsoD * 1.12, 0.015), lm.sleeve!);
-          tail.position.set(0, -0.1, 0); rig.joints.hips.add(tail);
-        }
-        if (outfit === 'office') {
-          const tie = new THREE.Mesh(rbox(0.05, d.torso * 0.45, 0.015, 0.005), this.tinted(M.fabric, 0x3a1414, 'tie'));
-          tie.position.set(0, d.torso * 0.68, d.torsoD * 0.56); tie.rotation.z = 0.15; rig.joints.spine.add(tie);
-        }
-        if (outfit === 'gown') {
-          const gown = new THREE.Mesh(rbox(d.torsoW * 1.02, 0.42, d.torsoD * 1.1, 0.015), rm.shirt);
-          gown.position.set(0, -0.14, 0); rig.joints.hips.add(gown);
-        }
-      }
+      default:
+        rig = buildZombie(d, z, mats, ({ F }) => {
+          if (OUTFITS[variant % OUTFITS.length] === 'office') {
+            F.spine.paint = { color: 0x5a1a1a, tone: 0.3, vary: 0.1 };
+            F.spine.shard([0, d.torso * 0.95, d.torsoD * 0.6], [d.torsoW * 0.05, d.torso * 0.42, d.torsoD * 0.66], 0.035, 3);
+          }
+        });
     }
-    mergeRig(rig.root);
     return { root: rig.root, dims: d };
   }
 
   private instantiate(type: EnemyType, variant: number): { rig: Rig; cores: THREE.Mesh[] } {
-    const key = `${type}:${type === EnemyType.Common ? variant % 48 : variant % 6}`;
+    const v = type === EnemyType.Common ? variant % COMMON_TEMPLATES : variant % 6;
+    const key = `${type}:${v}`;
     let tpl = this.templates.get(key);
-    if (!tpl) { tpl = this.buildTemplate(type, type === EnemyType.Common ? variant % 48 : variant % 6); this.templates.set(key, tpl); }
+    if (!tpl) { tpl = this.buildTemplate(type, v); this.templates.set(key, tpl); }
     const root = tpl.root.clone(true);
     const rig = rigFromClone(root, tpl.dims);
+    root.traverse((o) => { if (o instanceof THREE.Mesh && o.userData.eyes) rig.eyes.push(o); });
     const cores: THREE.Mesh[] = [];
     root.traverse((o) => { if (o instanceof THREE.Mesh && o.userData.core) cores.push(o); });
     return { rig, cores };
@@ -325,7 +283,7 @@ export class EnemyViews {
       v.animAcc += dt;
       if (dist < 30 || (dist < 60 && v.animAcc >= 1 / 30)) { this.animate(v, v.animAcc); v.animAcc = 0; }
       const det = dist < 22;
-      if (det !== v.detailOn) { v.detailOn = det; for (const m of v.details) m.visible = det; }
+      if (det !== v.detailOn) { v.detailOn = det; for (const m of v.meshes) m.castShadow = det; }
       v.shadow.position.set(x, this.world.floorAt(x, z) + 0.02, z);
       v.shadow.visible = v.root.visible;
       if (dist < 40) this.bleed(v, dt);
@@ -371,12 +329,11 @@ export class EnemyViews {
     const v: View = {
       id, type, rig, root, shadow, layout: partLayout(rig.dims), phase: Math.random() * 6, speed: 0, lastX: x, lastZ: z, state, stateT: 0, flags: 0, variant,
       seen: true, spawnKind, spawnNx: snx, spawnNz: snz, cores, hpFrac: 1, growl: Math.random() * 3,
-      severed: 0, wounds: 0, chunks: 0, bleeders: [], spurts: [], drip: Math.random(),
-      flinch: 0, flinchSide: 0, flinchHead: 0, flinchHeadSide: 0, armFlinchL: 0, armFlinchR: 0, legFlinch: 0, legSide: 1, lastPart: -1, sinceFall: 9,
-      prev: new Float32Array(JOINTS.length * 3 + 2), posed: false, animAcc: 0, details: [], detailOn: true,
+      severed: 0, wounds: 0, chunks: 0, craters: 0, bleeders: [], spurts: [], drip: Math.random(),
+      flinch: 0, flinchSide: 0, flinchHead: 0, flinchHeadSide: 0, armFlinchL: 0, armFlinchR: 0, legFlinch: 0, legSide: 1, lastPart: -1, sinceFall: 9, jawOpen: (rig.root.userData.jawOpen as number | undefined) ?? 0,
+      prev: new Float32Array(JOINTS.length * 3 + 2), posed: false, animAcc: 0, meshes: [], detailOn: true,
     };
-    const small = new Set<THREE.Material>([this.M.teeth, this.M.socket, this.M.bone, this.M.flesh, this.eyeMats[type]]);
-    rig.root.traverse((o) => { if (o instanceof THREE.Mesh && small.has(o.material as THREE.Material)) { v.details.push(o); o.castShadow = false; } });
+    rig.root.traverse((o) => { if (o instanceof THREE.Mesh && o.castShadow) v.meshes.push(o); });
     this.views.set(id, v);
     return v;
   }
@@ -399,10 +356,14 @@ export class EnemyViews {
     v.root.updateMatrixWorld(true);
     const wp = J.getWorldPosition(new THREE.Vector3());
     const imp = impulse ?? new THREE.Vector3((Math.random() - 0.5) * 2, 1.5, (Math.random() - 0.5) * 2);
-    if (burst) this.pieces.spawn(J, v.id, imp, 7 + imp.length());
+    if (burst) {
+      // the flying limb keeps a torn, faceted end where it was cut
+      const piece = this.pieces.spawn(J, v.id, imp, 7 + imp.length());
+      this.gore.stump(piece, [0, 0, 0], lay.stump.r * 0.95, false);
+    }
     J.scale.setScalar(0.001);
     const parent = v.rig.joints[lay.stump.joint];
-    const stump = this.gore.stump(parent, lay.stump.pos, lay.stump.r * 1.05, lay.stump.down);
+    const stump = this.gore.stump(parent, lay.stump.pos, lay.stump.r * 1.05, lay.stump.down, lay.stump.side);
     v.bleeders.push(stump);
     if (burst) {
       v.spurts.push({ obj: stump, t: 1.8 });
@@ -441,6 +402,10 @@ export class EnemyViews {
     this.decals.add(id, obj, w.pos, w.normal, size, variant);
     if (big) this.decals.add(id, obj, w.exitPos, w.exitNormal, Math.min(lim, size * 1.6), lv >= 2 ? W_GASH : W_WOUND);
     // deformation: bulging torn flesh (and bone on limbs) once a part is badly hurt
+    if (lv === 2 && !(v.craters & bit(p))) {
+      v.craters |= bit(p);
+      v.bleeders.push(this.gore.crater(obj, w.pos, w.normal, Math.min(0.1, lay.half[0] * 1.3)));
+    }
     if (lv >= 3 && !(v.chunks & bit(p))) {
       v.chunks |= bit(p);
       const chunk = this.gore.chunk(obj, w.pos, w.normal, Math.min(0.12, lay.half[0] * 1.5), p >= Part.UpperArmL);
@@ -557,7 +522,7 @@ export class EnemyViews {
         J.shoulderR.rotation.x = -1.25 + Math.sin(ph + 2.2) * 0.18;
         J.shoulderL.rotation.z = 0.12; J.shoulderR.rotation.z = -0.12;
         J.elbowL.rotation.x = -0.25; J.elbowR.rotation.x = -0.35;
-        J.wristL.rotation.x = J.wristR.rotation.x = -0.35; // clawing
+        J.wristL.rotation.x = J.wristR.rotation.x = 0.3; // drooping claws
       }
       footFlat();
     };
@@ -865,6 +830,8 @@ export class EnemyViews {
     P[hb] = J.hips.position.y; P[hb + 1] = J.hips.position.z;
     v.posed = true;
 
+    J.jaw.rotation.x += v.jawOpen;
+
     // ---------------- hit reactions (springs, applied on top)
     v.flinch *= Math.exp(-dt * 9);
     v.flinchHead *= Math.exp(-dt * 8);
@@ -956,7 +923,8 @@ export class EnemyViews {
       this.fx.bloodHit(headPos.x, headPos.y, headPos.z, ix / l, 0.3, iz / l, 14);
     } else if (cutMask & bit(Part.Neck)) {
       // decapitated: the head flies off as its own body
-      this.pieces.spawn(J.neck, id, new THREE.Vector3((ix / l) * 4, 3.5, (iz / l) * 4), 12);
+      const head = this.pieces.spawn(J.neck, id, new THREE.Vector3((ix / l) * 4, 3.5, (iz / l) * 4), 12);
+      this.gore.stump(head, [0, 0, 0], d.armW * 0.5, true);
       J.neck.scale.setScalar(0.001);
       neckStump();
       this.fx.bloodHit(headPos.x, headPos.y, headPos.z, ix / l, 0.5, iz / l, 10);
@@ -965,7 +933,7 @@ export class EnemyViews {
       if (!(cutMask & bit(p)) || (v.severed & bit(p))) return;
       cut[key] = true;
       const lay = v.layout[p];
-      if (lay.stump) v.bleeders.push(this.gore.stump(J[lay.stump.joint], lay.stump.pos, lay.stump.r, lay.stump.down));
+      if (lay.stump) v.bleeders.push(this.gore.stump(J[lay.stump.joint], lay.stump.pos, lay.stump.r, lay.stump.down, lay.stump.side));
     };
     limb(Part.UpperArmL, 'armL'); limb(Part.UpperArmR, 'armR'); limb(Part.ThighL, 'legL'); limb(Part.ThighR, 'legR');
     if (explosive) this.fx.gibs(v.root.position.x, v.root.position.y + 1, v.root.position.z, 14, 6);

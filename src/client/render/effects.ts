@@ -248,7 +248,7 @@ export class Effects {
     this.alpha = new ParticleSystem(M.sprites.smoke, false, world, 1200);
     const debrisMat = new THREE.MeshStandardMaterial({ map: M.sets.concrete.map, roughness: 0.9 });
     this.debris = new DebrisSystem(debrisMat, world, 300);
-    this.gore = new DebrisSystem(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 }), world, 200);
+    this.gore = new DebrisSystem(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, flatShading: true }), world, 200);
     this.blood = new DecalPool(M.blood.clone(), 300, true);
     this.holes = new DecalPool(M.bulletHole, 220, false);
     const scorchMat = M.bulletHole.clone();

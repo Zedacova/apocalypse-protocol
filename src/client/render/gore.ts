@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { World } from '../../shared/world';
 import type { Effects } from './effects';
 import type { Materials } from './materials';
+import { Facets } from './lowpoly';
 import type { PartLayout } from './rig';
 
 /**
@@ -157,47 +158,48 @@ export function projectWound(obj: THREE.Object3D, lay: PartLayout, wx: number, w
 
 // ------------------------------------------------------------------ stumps / exposed flesh
 
+const FLESH = { color: 0x8c2620, tone: 0.3, vary: 0.14 };
+const RAW = { color: 0xb8382c, tone: 0.3, vary: 0.12 };
+const DEEP = { color: 0x3a0806, tone: 0.1, vary: 0.06 };
+const BONE = { color: 0xddd2ae, tone: 0.3, vary: 0.08 };
+
+/** Faceted low-poly gore geometry (same flat-shaded, vertex-coloured style as the bodies). */
 export class GoreMeshes {
-  private stumpGeo = new THREE.CylinderGeometry(1, 0.85, 1, 10, 1);
-  private capGeo = new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
-  private boneGeo = new THREE.CylinderGeometry(0.22, 0.3, 1, 7);
-  private chunkGeo = new THREE.DodecahedronGeometry(1, 0);
-  readonly flesh: THREE.MeshStandardMaterial;
-  readonly bone: THREE.MeshStandardMaterial;
+  readonly mat: THREE.Material;
   constructor(M: Materials) {
-    this.flesh = M.flesh;
-    this.bone = M.bone;
+    this.mat = M.goreFacet;
   }
 
-  /** Torn stump: ragged flesh cap with a bone sticking out. `down` = the limb hung below the attachment. */
-  stump(parent: THREE.Object3D, pos: [number, number, number], r: number, down: boolean) {
+  /**
+   * Torn stump: jagged ring of flesh, raw cap and a splintered bone.
+   * `down`: the limb hung below the attachment; `side`: shoulder stumps face sideways (outwards).
+   */
+  stump(parent: THREE.Object3D, pos: [number, number, number], r: number, down: boolean, side = 0) {
     const g = new THREE.Group();
     g.position.set(pos[0], pos[1], pos[2]);
     g.userData.gore = true;
     g.userData.down = down;
-    if (!down) g.rotation.z = pos[0] > 0 ? -Math.PI / 2 : Math.PI / 2; // shoulder stumps face sideways (outwards)
-    const flip = down ? -1 : 1;
-    const ring = new THREE.Mesh(this.stumpGeo, this.flesh);
-    ring.scale.set(r * 1.05, r * 0.5, r * 1.05);
-    ring.position.y = flip * r * 0.15;
-    const cap = new THREE.Mesh(this.capGeo, this.flesh);
-    cap.scale.set(r * 0.95, r * 0.55, r * 0.95);
-    cap.position.y = flip * r * 0.35;
-    if (down) cap.rotation.x = Math.PI;
-    const bone = new THREE.Mesh(this.boneGeo, this.bone);
-    bone.scale.set(r * 0.9, r * 1.3, r * 0.9);
-    bone.position.set(r * 0.12, flip * r * 0.85, -r * 0.05);
-    bone.rotation.z = 0.15;
-    for (const m of [ring, cap, bone]) { m.castShadow = true; g.add(m); }
-    // a few hanging shreds
-    for (let k = 0; k < 3; k++) {
-      const c = new THREE.Mesh(this.chunkGeo, this.flesh);
-      const a = (k / 3) * Math.PI * 2 + Math.random();
-      c.scale.set(r * 0.28, r * 0.5, r * 0.2);
-      c.position.set(Math.cos(a) * r * 0.8, flip * r * (0.4 + Math.random() * 0.3), Math.sin(a) * r * 0.8);
-      c.rotation.set(Math.random(), Math.random(), Math.random());
-      g.add(c);
+    if (side) g.rotation.z = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+    const f = new Facets(Math.random);
+    const k = down ? -1 : 1;
+    f.paint = FLESH;
+    f.loft([
+      { y: -k * r * 0.1, rx: r * 1.02, rz: r * 1.02 },
+      { y: k * r * 0.3, rx: r * 0.98, rz: r * 0.98 },
+    ], 7, 0.28, { capPoint: 0.05 });
+    f.paint = RAW;
+    f.blob(0, k * r * 0.33, 0, r * 0.82, r * 0.2, r * 0.82, 0, 0.3);
+    f.paint = DEEP;
+    f.blob(-r * 0.15, k * r * 0.42, r * 0.1, r * 0.35, r * 0.08, r * 0.3, 0, 0.2);
+    f.paint = BONE;
+    f.shard([r * 0.12, k * r * 0.2, -r * 0.05], [r * 0.2, k * r * 1.15, -r * 0.02], r * 0.3, 5, Math.random() * 3);
+    f.paint = FLESH;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.random();
+      const x = Math.cos(a) * r * 0.9, z = Math.sin(a) * r * 0.9;
+      f.shard([x, k * r * 0.25, z], [x * 1.25, k * r * (0.55 + Math.random() * 0.4), z * 1.25], r * 0.2, 3, Math.random() * 3);
     }
+    f.mesh(g, this.mat);
     parent.add(g);
     return g;
   }
@@ -208,20 +210,39 @@ export class GoreMeshes {
     g.userData.gore = true;
     g.position.copy(pos);
     g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
-    for (let k = 0; k < 3; k++) {
-      const c = new THREE.Mesh(this.chunkGeo, this.flesh);
-      c.scale.set(size * (0.35 + Math.random() * 0.2), size * 0.25, size * (0.3 + Math.random() * 0.2));
-      c.position.set((Math.random() - 0.5) * size * 0.5, size * 0.04, (Math.random() - 0.5) * size * 0.5);
-      c.rotation.set(Math.random() * 0.5, Math.random() * 3, Math.random() * 0.5);
-      g.add(c);
+    const f = new Facets(Math.random);
+    f.paint = DEEP;
+    f.blob(0, -size * 0.02, 0, size * 0.42, size * 0.08, size * 0.42, 0, 0.3);
+    for (let k = 0; k < 4; k++) {
+      f.paint = k % 2 ? FLESH : RAW;
+      f.blob((Math.random() - 0.5) * size * 0.55, size * 0.06, (Math.random() - 0.5) * size * 0.55, size * (0.16 + Math.random() * 0.1), size * 0.12, size * (0.14 + Math.random() * 0.1), 0, 0.3);
     }
     if (withBone) {
-      const b = new THREE.Mesh(this.boneGeo, this.bone);
-      b.scale.set(size * 0.35, size * 0.9, size * 0.35);
-      b.position.y = size * 0.2;
-      b.rotation.z = (Math.random() - 0.5) * 1.2;
-      g.add(b);
+      f.paint = BONE;
+      const a = Math.random() * Math.PI * 2;
+      f.shard([0, 0, 0], [Math.cos(a) * size * 0.3, size * 0.55, Math.sin(a) * size * 0.3], size * 0.13, 4);
     }
+    f.mesh(g, this.mat);
+    parent.add(g);
+    return g;
+  }
+
+  /** Torn crater around an open wound (second hit on the same part): raw rim, dark hole. */
+  crater(parent: THREE.Object3D, pos: THREE.Vector3, normal: THREE.Vector3, size: number) {
+    const g = new THREE.Group();
+    g.userData.gore = true;
+    g.position.copy(pos);
+    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+    const f = new Facets(Math.random);
+    f.paint = DEEP;
+    f.blob(0, 0, 0, size * 0.3, size * 0.04, size * 0.3, 0, 0.3);
+    f.paint = RAW;
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + Math.random() * 0.5;
+      const x = Math.cos(a) * size * 0.32, z = Math.sin(a) * size * 0.32;
+      f.shard([x, 0, z], [x * 1.5, size * 0.08, z * 1.5], size * 0.09, 3, Math.random() * 3);
+    }
+    f.mesh(g, this.mat, false);
     parent.add(g);
     return g;
   }

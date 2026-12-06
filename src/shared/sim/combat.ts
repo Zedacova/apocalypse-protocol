@@ -1,7 +1,7 @@
 import { CELL, POINTS } from '../constants';
 import { ENEMY_DEFS, EnemyType, roundHealth } from '../enemies';
 import {
-  PARTS, PART_CORE, PART_COUNT, POSE_PRONE, POSE_QUAD, POSE_STAND, Part, SEVER_MASK, bit, legsLost, localCapsules, partResist, rayCapsule, raySphere, severable,
+  Build, PARTS, PART_CORE, bodyBuild, PART_COUNT, POSE_PRONE, POSE_QUAD, POSE_STAND, Part, SEVER_MASK, bit, legsLost, localCapsules, partResist, rayCapsule, raySphere, severable,
 } from '../body';
 import { EF_PHASE2, EF_PHASE3, ES_FALL, ES_ROAR, ES_SPAWN, ES_VENT, FALL_CRAWL, FALL_GETUP, PROJ_KINDS, PS_ALIVE, PS_DOWNED, type ClientMsg } from '../protocol';
 import { GRENADE_DAMAGE, GRENADE_FUSE, GRENADE_RADIUS, MELEE_COOLDOWN, MELEE_DAMAGE, MELEE_RANGE, TIER_MULT, WEAPONS, fireInterval } from '../weapons';
@@ -24,10 +24,11 @@ export function partRegion(part: number): number {
 }
 
 /** Pose the authoritative hitboxes are laid out in. */
-export function enemyPose(e: SimEnemy): { pose: number; armsUp: boolean } {
-  if (e.type === EnemyType.Crawler && e.state !== ES_FALL) return { pose: POSE_QUAD, armsUp: false };
-  if (e.crawling || e.state === ES_FALL) return { pose: POSE_PRONE, armsUp: false };
-  return { pose: POSE_STAND, armsUp: e.type === EnemyType.Common && !e.runner };
+export function enemyPose(e: SimEnemy): { pose: number; armsUp: boolean; build: Build } {
+  const build = bodyBuild(e.type, e.anim);
+  if (e.type === EnemyType.Crawler && e.state !== ES_FALL) return { pose: POSE_QUAD, armsUp: false, build };
+  if (e.crawling || e.state === ES_FALL) return { pose: POSE_PRONE, armsUp: false, build };
+  return { pose: POSE_STAND, armsUp: e.type === EnemyType.Common && !e.runner, build };
 }
 
 const BOSS_CORES = [[0.5, 2.05], [-0.52, 2.35]];
@@ -35,8 +36,8 @@ const BOSS_CORES = [[0.5, 2.05], [-0.52, 2.35]];
 /** World-space capsule of a part (for tests / debug): [ax, ay, az, bx, by, bz, r] or null when severed. */
 export function partCapsule(e: SimEnemy, part: number): number[] | null {
   if (e.severed & bit(part)) return null;
-  const { pose, armsUp } = enemyPose(e);
-  const c = localCapsules(e.type, pose, armsUp);
+  const { pose, armsUp, build } = enemyPose(e);
+  const c = localCapsules(e.type, pose, armsUp, build);
   const cs = Math.cos(e.yaw), sn = Math.sin(e.yaw);
   const k = part * 7;
   const w = (x: number, y: number, z: number) => [e.x + x * cs + z * sn, e.y + y, e.z - x * sn + z * cs];
@@ -56,8 +57,8 @@ export function rayEnemies(sim: Simulation, ox: number, oy: number, oz: number, 
     const wx = ox - e.x, wz = oz - e.z;
     const rox = wx * cs - wz * sn, roz = wx * sn + wz * cs, roy = oy - e.y;
     const rdx = dx * cs - dz * sn, rdz = dx * sn + dz * cs;
-    const { pose, armsUp } = enemyPose(e);
-    const c = localCapsules(e.type, pose, armsUp);
+    const { pose, armsUp, build } = enemyPose(e);
+    const c = localCapsules(e.type, pose, armsUp, build);
     const B = PART_COUNT * 7;
     if (raySphere(rox, roy, roz, rdx, dy, rdz, c[B], c[B + 1], c[B + 2], c[B + 3]) < 0) continue;
     let best = Infinity, part = -1;

@@ -320,74 +320,6 @@ export function fabricTex(seed = 10): TexSet {
   return b.build(true, 2);
 }
 
-/** Rotting skin: pale mottled flesh, bruising, vein networks, grime, sores and dried blood runs. */
-export function skinTex(seed = 11): TexSet {
-  const b = new Builder(512);
-  b.each((u, v, i) => {
-    const n = fbm(u, v, 6, 5, seed);
-    const mottle = fbm(u, v, 3, 4, seed + 1);
-    const vein = Math.abs(fbm(u, v, 5, 5, seed + 3) - 0.5);
-    const vein2 = Math.abs(fbm(u, v, 9, 4, seed + 13) - 0.5);
-    const rot = fbm(u, v, 4, 5, seed + 6);
-    const grime = fbm(u, v, 12, 3, seed + 9);
-    const pores = fbm(u, v, 48, 2, seed + 21);
-    // dried blood runs: streaks stretched vertically
-    const run = fbm(u * 0.25, v * 3, 8, 3, seed + 31);
-    const k = 0.78 + n * 0.28 + (pores - 0.5) * 0.08;
-    b.set(i, 0.7 * k, 0.69 * k, 0.6 * k);
-    if (mottle > 0.55) b.mix(i, 0.42, 0.38, 0.45, Math.min(0.55, (mottle - 0.55) * 2.2)); // bruising
-    if (mottle < 0.38) b.mix(i, 0.55, 0.6, 0.48, Math.min(0.4, (0.38 - mottle) * 2)); // greenish decay
-    if (vein < 0.014) b.mix(i, 0.24, 0.22, 0.36, 0.55);
-    if (vein2 < 0.008) b.mix(i, 0.3, 0.12, 0.16, 0.45);
-    if (grime > 0.62) b.mix(i, 0.2, 0.18, 0.14, Math.min(0.6, (grime - 0.62) * 3));
-    if (run > 0.66) b.mix(i, 0.26, 0.03, 0.03, Math.min(0.85, (run - 0.66) * 6));
-    if (rot > 0.64) b.mix(i, 0.3, 0.04, 0.035, Math.min(1, (rot - 0.64) * 5)); // open sores
-    if (rot > 0.72) b.mix(i, 0.55, 0.45, 0.2, 0.25);
-    b.height[i] = n * 0.4 + (pores - 0.5) * 0.15 - (rot > 0.64 ? 0.5 : 0) - (vein < 0.014 ? -0.12 : 0);
-    b.rough[i] = rot > 0.64 || run > 0.7 ? 0.28 : 0.68 + grime * 0.2;
-  });
-  return b.build(true, 2.4);
-}
-
-/** Raw wet flesh used for stumps, cavities and exposed muscle. */
-export function fleshTex(seed = 41): TexSet {
-  const b = new Builder(256);
-  b.each((u, v, i) => {
-    const fib = fbm(u * 4, v * 0.6, 6, 4, seed);
-    const n = fbm(u, v, 8, 4, seed + 2);
-    const fat = fbm(u, v, 5, 3, seed + 5);
-    const k = 0.6 + fib * 0.5;
-    b.set(i, 0.48 * k, 0.05 * k, 0.05 * k);
-    if (n > 0.62) b.mix(i, 0.15, 0.01, 0.01, 0.6);
-    if (fat > 0.7) b.mix(i, 0.75, 0.62, 0.38, Math.min(0.8, (fat - 0.7) * 5));
-    b.height[i] = fib * 0.6 + n * 0.3;
-    b.rough[i] = 0.18 + n * 0.25;
-  });
-  return b.build(true, 3);
-}
-
-/** Heavily bloodied, grimy fabric (tinted per zombie). */
-export function bloodyFabricTex(seed = 51): TexSet {
-  const b = new Builder(256);
-  b.each((u, v, i, x, y) => {
-    const weave = ((x + y) % 2) * 0.04 + ((x >> 1) % 2) * 0.02;
-    const n = fbm(u, v, 6, 4, seed);
-    const soak = fbm(u, v, 2, 5, seed + 4);
-    const run = fbm(u * 0.3, v * 2.5, 6, 3, seed + 7);
-    const grime = fbm(u, v, 10, 3, seed + 9);
-    const tear = fbm(u, v, 7, 3, seed + 8);
-    const k = 0.66 + n * 0.32 + weave;
-    b.set(i, k, k, k);
-    if (grime > 0.55) b.mul(i, 1 - Math.min(0.45, (grime - 0.55) * 1.6));
-    if (soak > 0.52) b.mix(i, 0.22, 0.02, 0.02, Math.min(0.92, (soak - 0.52) * 4));
-    if (run > 0.64) b.mix(i, 0.2, 0.015, 0.015, Math.min(0.8, (run - 0.64) * 5));
-    if (tear > 0.74) b.mul(i, 0.25);
-    b.height[i] = n * 0.4 + weave * 3 - (tear > 0.74 ? 0.4 : 0);
-    b.rough[i] = soak > 0.6 ? 0.45 : 0.95;
-  });
-  return b.build(true, 2);
-}
-
 /** Painted metal with chipped paint for props / weapons. */
 export function paintedMetalTex(seed = 12, paint: [number, number, number] = [0.25, 0.27, 0.26]): TexSet {
   const b = new Builder(256);
@@ -488,75 +420,73 @@ export function bulletHoleTex(): THREE.Texture {
 /**
  * 2x2 atlas for wounds that stick to bodies: 0 bullet hole, 1 open wound, 2 severe gash (bone showing), 3 blood soak.
  */
+/**
+ * Wound atlas in the low-poly style: flat-coloured polygons and triangle fans (no photographic gradients),
+ * so marks read as part of the faceted bodies. 2x2: hole, open wound, gash with bone, blood soak.
+ */
 export function woundAtlas(): THREE.Texture {
   const [c, g] = canvas(512, 512);
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const blob = (cx: number, cy: number, r0: number, jag: number, fill: string | CanvasGradient) => {
+  const ring = (cx: number, cy: number, r: number, n: number, jag: number) => {
+    const pts: [number, number][] = [];
+    const off = rnd() * Math.PI;
+    for (let i = 0; i < n; i++) {
+      const a = off + (i / n) * Math.PI * 2 + (rnd() - 0.5) * 0.4;
+      const rr = r * (1 - jag / 2 + rnd() * jag);
+      pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+    }
+    return pts;
+  };
+  const poly = (pts: [number, number][], fill: string) => {
     g.fillStyle = fill;
     g.beginPath();
-    for (let a = 0; a <= Math.PI * 2 + 0.01; a += 0.15) {
-      const r = r0 * (1 - jag / 2 + rnd() * jag);
-      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
-      if (a === 0) g.moveTo(x, y); else g.lineTo(x, y);
-    }
+    pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
     g.closePath();
     g.fill();
   };
-  const radial = (cx: number, cy: number, r: number, stops: [number, string][]) => {
-    const grd = g.createRadialGradient(cx, cy, 0, cx, cy, r);
-    for (const [o, col] of stops) grd.addColorStop(o, col);
-    return grd;
+  /** triangle fan with alternating tones: a faceted crater */
+  const fan = (cx: number, cy: number, r: number, n: number, tones: string[]) => {
+    const pts = ring(cx, cy, r, n, 0.35);
+    const ctr: [number, number] = [cx + (rnd() - 0.5) * r * 0.2, cy + (rnd() - 0.5) * r * 0.2];
+    for (let i = 0; i < n; i++) poly([ctr, pts[i], pts[(i + 1) % n]], tones[i % tones.length]);
+  };
+  const shard = (cx: number, cy: number, len: number, w: number, fill: string) => {
+    const a = rnd() * Math.PI * 2;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    poly([[cx - sa * w, cy + ca * w], [cx + sa * w, cy - ca * w], [cx + ca * len, cy + sa * len]], fill);
   };
   // 0: bullet hole
   {
     const cx = 128, cy = 128;
-    blob(cx, cy, 70, 0.5, radial(cx, cy, 80, [[0, 'rgba(90,6,6,0.9)'], [0.7, 'rgba(70,4,4,0.55)'], [1, 'rgba(60,3,3,0)']]));
-    for (let k = 0; k < 7; k++) {
-      const a = rnd() * Math.PI * 2, l = 40 + rnd() * 50;
-      g.strokeStyle = 'rgba(60,2,2,0.6)'; g.lineWidth = 3 + rnd() * 4;
-      g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * l, cy + Math.sin(a) * l); g.stroke();
-    }
-    blob(cx, cy, 30, 0.45, radial(cx, cy, 34, [[0, 'rgba(8,0,0,1)'], [0.55, 'rgba(25,1,1,1)'], [1, 'rgba(120,14,12,1)']]));
-    blob(cx, cy, 14, 0.4, 'rgba(0,0,0,1)');
+    poly(ring(cx, cy, 64, 7, 0.45), 'rgba(78,13,11,0.92)');
+    fan(cx, cy, 38, 7, ['#6e110d', '#3e0605', '#8c1d16', '#520907']);
+    poly(ring(cx, cy, 15, 5, 0.3), '#050101');
   }
   // 1: open wound
   {
     const cx = 384, cy = 128;
-    blob(cx, cy, 95, 0.4, radial(cx, cy, 100, [[0, 'rgba(110,10,10,0.95)'], [0.75, 'rgba(80,5,5,0.7)'], [1, 'rgba(60,3,3,0)']]));
-    blob(cx, cy, 62, 0.55, radial(cx, cy, 64, [[0, 'rgba(20,1,1,1)'], [0.5, 'rgba(95,8,8,1)'], [0.85, 'rgba(160,30,28,1)'], [1, 'rgba(120,20,18,1)']]));
-    for (let k = 0; k < 14; k++) {
-      const a = rnd() * Math.PI * 2, r = rnd() * 50;
-      blob(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 4 + rnd() * 7, 0.5, rnd() < 0.3 ? 'rgba(200,170,110,0.9)' : 'rgba(190,40,40,0.9)');
-    }
-    blob(cx, cy, 20, 0.6, 'rgba(5,0,0,1)');
+    poly(ring(cx, cy, 100, 9, 0.4), 'rgba(78,13,11,0.95)');
+    fan(cx, cy, 70, 9, ['#a3301f', '#5c0c08', '#c2432f', '#3a0604', '#8a2116']);
+    for (let k = 0; k < 6; k++) shard(cx + (rnd() - 0.5) * 80, cy + (rnd() - 0.5) * 80, 20 + rnd() * 16, 6, rnd() < 0.5 ? '#c84a36' : '#6a120d');
+    poly(ring(cx, cy, 24, 6, 0.35), '#070101');
   }
   // 2: severe gash with bone
   {
     const cx = 128, cy = 384;
-    blob(cx, cy, 118, 0.35, radial(cx, cy, 124, [[0, 'rgba(100,8,8,1)'], [0.7, 'rgba(70,5,5,0.8)'], [1, 'rgba(50,2,2,0)']]));
-    blob(cx, cy, 88, 0.6, radial(cx, cy, 90, [[0, 'rgba(10,0,0,1)'], [0.45, 'rgba(70,6,6,1)'], [0.8, 'rgba(150,26,24,1)'], [1, 'rgba(110,16,14,1)']]));
-    for (let k = 0; k < 5; k++) {
-      const a = rnd() * Math.PI * 2, r = 15 + rnd() * 40;
-      g.save(); g.translate(cx + Math.cos(a) * r, cy + Math.sin(a) * r); g.rotate(rnd() * Math.PI);
-      g.fillStyle = 'rgba(225,215,190,1)'; g.fillRect(-14, -4, 28 + rnd() * 10, 8 + rnd() * 4);
-      g.restore();
-    }
-    for (let k = 0; k < 20; k++) {
-      const a = rnd() * Math.PI * 2, r = rnd() * 70;
-      blob(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3 + rnd() * 8, 0.6, rnd() < 0.25 ? 'rgba(210,180,120,0.9)' : 'rgba(170,30,30,0.9)');
-    }
+    poly(ring(cx, cy, 120, 10, 0.35), 'rgba(70,10,9,0.96)');
+    fan(cx, cy, 92, 11, ['#b23a28', '#4a0806', '#8e2318', '#d0573f', '#2c0403']);
+    for (let k = 0; k < 4; k++) shard(cx + (rnd() - 0.5) * 70, cy + (rnd() - 0.5) * 70, 34 + rnd() * 20, 9, k % 2 ? '#e0d6b4' : '#c9bc92');
+    poly(ring(cx + 10, cy - 6, 30, 6, 0.4), '#060101');
   }
-  // 3: blood soak / smear with runs
+  // 3: blood soak with straight drips
   {
-    const cx = 384, cy = 360;
-    blob(cx, cy, 80, 0.55, radial(cx, cy, 90, [[0, 'rgba(70,3,3,0.92)'], [0.6, 'rgba(60,2,2,0.75)'], [1, 'rgba(45,1,1,0)']]));
+    const cx = 384, cy = 350;
+    poly(ring(cx, cy, 84, 9, 0.5), 'rgba(70,8,7,0.82)');
+    poly(ring(cx + 12, cy - 10, 50, 7, 0.4), 'rgba(92,14,11,0.75)');
     for (let k = 0; k < 6; k++) {
-      const x = cx - 50 + rnd() * 100, w = 5 + rnd() * 9, l = 60 + rnd() * 70;
-      const grd = g.createLinearGradient(x, cy, x, cy + l);
-      grd.addColorStop(0, 'rgba(65,2,2,0.85)'); grd.addColorStop(1, 'rgba(65,2,2,0)');
-      g.fillStyle = grd; g.fillRect(x - w / 2, cy, w, l);
-      blob(x, Math.min(cy + l, 500), w * 0.7, 0.3, 'rgba(60,2,2,0.7)');
+      const x = cx - 55 + rnd() * 110, w = 5 + rnd() * 8, l = 70 + rnd() * 70;
+      poly([[x - w, cy + 20], [x + w, cy + 20], [x + rnd() * 4, Math.min(500, cy + l)]], 'rgba(66,6,5,0.8)');
     }
   }
   const t = canvasTex(c);

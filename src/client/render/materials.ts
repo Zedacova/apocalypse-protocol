@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { facetMaterial } from './lowpoly';
 import * as T from './textures';
 
 export type MatKey =
@@ -29,13 +30,11 @@ export class Materials {
   readonly glass: THREE.MeshStandardMaterial;
   readonly greenGlow: THREE.MeshStandardMaterial;
   readonly fabric: THREE.MeshStandardMaterial;
-  readonly skin: THREE.MeshStandardMaterial;
-  readonly flesh: THREE.MeshStandardMaterial;
-  readonly bone: THREE.MeshStandardMaterial;
-  readonly bloodyFabric: THREE.MeshStandardMaterial;
-  readonly socket: THREE.MeshStandardMaterial;
-  readonly teeth: THREE.MeshStandardMaterial;
   readonly wounds: THREE.MeshStandardMaterial;
+  /** faceted low-poly bodies (vertex colours) */
+  readonly zombieBody: THREE.MeshStandardMaterial;
+  /** faceted wet gore: stumps, torn flesh, bone */
+  readonly goreFacet: THREE.MeshStandardMaterial;
   readonly bark: THREE.MeshStandardMaterial;
   readonly paper: THREE.MeshStandardMaterial;
   readonly lightPanel: THREE.MeshBasicMaterial;
@@ -90,16 +89,12 @@ export class Materials {
     this.greenGlow = new THREE.MeshStandardMaterial({ color: 0x0a2a1a, emissive: 0x2dff9a, emissiveIntensity: 1.4, roughness: 0.4 });
     const fabric = T.fabricTex(10);
     this.fabric = std(fabric);
-    this.skin = std(T.skinTex(11));
-    this.flesh = std(T.fleshTex(41), { color: 0xffffff }, 1.2);
-    this.bone = new THREE.MeshStandardMaterial({ color: 0xd9cfb4, roughness: 0.55 });
-    this.bloodyFabric = std(T.bloodyFabricTex(51));
-    this.socket = new THREE.MeshStandardMaterial({ color: 0x140606, roughness: 0.3 });
-    this.teeth = new THREE.MeshStandardMaterial({ color: 0xb8a77c, roughness: 0.45 });
     this.wounds = new THREE.MeshStandardMaterial({
       map: T.woundAtlas(), transparent: true, depthWrite: false, roughness: 0.22, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
     });
+    this.zombieBody = facetMaterial();
+    this.goreFacet = facetMaterial({ roughness: 0.38 });
     this.bark = new THREE.MeshStandardMaterial({ color: 0x1c1712, roughness: 1 });
     this.paper = new THREE.MeshStandardMaterial({ color: 0xbdb6a2, roughness: 1, side: THREE.DoubleSide });
     this.lightPanel = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });

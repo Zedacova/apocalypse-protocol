@@ -94,6 +94,7 @@ export class Game {
   private localMag = 0;
   private localMagKey = '';
   private lastFireTime = -10;
+  private barrelHeat = 0;
   private pendingSlot = -1;
   private pendingSlotT = 0;
   private prevRl = 0;
@@ -255,7 +256,7 @@ export class Game {
         const def = w ? WEAPONS[w.id] : null;
         this.reloadDur = me.rl;
         this.vm.reload(me.rl, !!def?.shellReload);
-        audio.reloadSound(me.rl, !!def?.shellReload);
+        audio.reloadSound(w?.id ?? '', me.rl, !!def?.shellReload, this.displayMag(me) <= 0);
       } else if (me.rl <= 0 && this.prevRl > 0) this.vm.cancelReload();
       this.prevRl = me.rl;
     }
@@ -687,7 +688,9 @@ export class Game {
         sprint: k('ShiftLeft') && this.sprintBlock <= 0, ads: wantAds, downed, speedMult, weaponMoveMult: def?.moveMult ?? 1, frozen: over,
       });
     }
-    this.ads += ((wantAds && !this.ctrl.sprinting ? 1 : 0) - this.ads) * Math.min(1, dt * (def?.scope ? 9 : 12));
+    // aim-in speed by weapon family: light guns snap up, heavy ones come up slowly
+    const adsRate = !def ? 12 : def.scope ? 8 : def.category === 'pistol' ? 15 : def.category === 'smg' ? 14 : def.category === 'lmg' ? 7.5 : def.category === 'shotgun' || def.category === 'special' ? 10 : 11;
+    this.ads += ((wantAds && !this.ctrl.sprinting ? 1 : 0) - this.ads) * Math.min(1, dt * adsRate);
 
     // ---------------- weapons
     if (me && s && !over) this.weapons(dt, me, s, active, alive, downed);
@@ -776,9 +779,22 @@ export class Game {
     // viewmodel
     this.renderer.syncViewmodelCamera();
     this.vm.root.visible = !dead && !over && this.spectate < 0;
+    if (me && alive) this.vm.setAmmo(this.displayMag(me));
     this.vm.update(dt, { ads: this.ads, sprint: this.ctrl.sprinting, speed: this.ctrl.speed, grounded: this.ctrl.grounded, crouch: this.ctrl.crouching, downed, lookDX: this.lookDX, lookDY: this.lookDY });
     const scoped = !!def?.scope && this.ads > 0.92 && !dead;
     if (scoped) this.vm.root.visible = false;
+    // spent casings and barrel smoke from the (screen-matched) ejection port / muzzle
+    this.vm.setFovRatio(Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) / Math.tan(THREE.MathUtils.degToRad(this.renderer.vmCamera.fov) / 2));
+    const ejected = this.vm.takeEjects();
+    if (ejected > 0 && def && !scoped) {
+      const kind = def.pellets > 1 ? 2 : def.category === 'pistol' || def.category === 'smg' ? 0 : 1;
+      for (let i = 0; i < ejected; i++) this.fx.casing(this.vm.ejectWorld, this.vm.ejectVelocity(new THREE.Vector3()), kind);
+    }
+    this.barrelHeat = Math.max(0, this.barrelHeat - dt * 0.18);
+    if (this.barrelHeat > 0.2 && this.time - this.lastFireTime > 0.15 && !scoped && Math.random() < dt * 14 * Math.min(1, this.barrelHeat)) {
+      const mp = this.vm.muzzleWorld;
+      this.fx.wisp(mp.x, mp.y, mp.z, 0.05 + Math.min(0.12, this.barrelHeat * 0.08));
+    }
 
     // atmosphere: fog per room
     const c = this.world.cellAt(cam.position.x, cam.position.z);
@@ -884,6 +900,8 @@ export class Game {
       this.localMagKey = '';
     }
 
+    // inspect
+    if (inp.wasPressed('KeyT') && alive && !this.vm.busy) this.vm.inspect();
     // melee
     if (inp.wasPressed('KeyV') && alive && !this.vm.busy) {
       const yaw = this.ctrl.yaw;
@@ -922,7 +940,7 @@ export class Game {
     if (mag <= 0) {
       this.burstLeft = 0;
       if (w.reserve > 0 && !reloading) this.t.send({ t: 'reload' });
-      else if (inp.firePressed) audio.empty();
+      else if (inp.firePressed) { audio.empty(w.id); this.vm.dryFire(); }
       return;
     }
     const interval = fireInterval(def, w.tier) / (1 + 0.1 * (me.up.firerate ?? 0));
@@ -937,7 +955,8 @@ export class Game {
     // direction from the camera including current recoil
     const cam = this.renderer.camera;
     const dir = tmpV.set(0, 0, -1).applyQuaternion(cam.quaternion);
-    this.t.send({ t: 'fire', slot, ox: +cam.position.x.toFixed(3), oy: +(this.ctrl.y + this.ctrl.eye).toFixed(3), oz: +cam.position.z.toFixed(3), dx: +dir.x.toFixed(4), dy: +dir.y.toFixed(4), dz: +dir.z.toFixed(4) });
+    // the ray starts at the camera itself: the screen centre, where the aimed sight line sits
+    this.t.send({ t: 'fire', slot, ox: +cam.position.x.toFixed(4), oy: +cam.position.y.toFixed(4), oz: +cam.position.z.toFixed(4), dx: +dir.x.toFixed(5), dy: +dir.y.toFixed(5), dz: +dir.z.toFixed(5) });
     // local feedback
     const steady = me.perks.includes('steady') ? 0.45 : 1;
     const adsK = this.ads > 0.5 ? 0.6 : 1;
@@ -948,12 +967,15 @@ export class Game {
     this.ctrl.yaw -= h * 0.5;
     this.recoilYaw -= h * 0.5;
     this.spreadKick = Math.min(3, this.spreadKick + def.recoil * 0.25);
-    this.vm.fire(def.recoil);
+    this.vm.fire(def.recoil, this.localMag);
     audio.shot(w.id, w.tier, null);
     const mp = this.vm.muzzleWorld;
     const tc = w.tier > 0 ? new THREE.Color(TIER_COLOR[w.tier]) : null;
-    if (!def.chain && !def.projectile) this.fx.muzzle(mp.x, mp.y, mp.z, tc ? [tc.r * 2, tc.g * 2, tc.b * 2] : undefined, def.pellets > 1 ? 0.5 : 0.35);
-    else this.fx.energy(mp.x, mp.y, mp.z, def.chain ? [0.6, 0.9, 2.2] : [0.4, 2, 0.9], 0.3, 0.2);
+    const energyGun = !!def.chain || (!!def.projectile && !(def.projectile.gravity > 0));
+    if (!energyGun) {
+      this.fx.muzzleSmoke(mp.x, mp.y, mp.z, def.pellets > 1 ? 1.6 : def.projectile ? 2 : def.category === 'sniper' ? 1.4 : 1);
+      this.barrelHeat = Math.min(1.5, this.barrelHeat + (def.pellets > 1 ? 0.25 : def.category === 'sniper' || def.projectile ? 0.4 : 0.05 + def.recoil * 0.02));
+    } else this.fx.energy(mp.x, mp.y, mp.z, def.chain ? [0.6, 0.9, 2.2] : [0.4, 2, 0.9], 0.3, 0.2);
     this.lights.flash(mp.x, mp.y, mp.z, def.chain ? 0x80b0ff : def.projectile ? 0x50ff90 : tc ? TIER_COLOR[w.tier] : 0xffb060, 8, 8, 0.05);
   }
 }

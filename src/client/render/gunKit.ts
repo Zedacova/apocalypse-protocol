@@ -1,0 +1,272 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { finish, type FinishKey } from './gunMaterials';
+
+/**
+ * Hard-surface modelling kit for the arsenal. Weapon-local axes: -Z towards the muzzle, +Y up,
+ * +X to the shooter's right. Parts are built as real geometry (bevelled side profiles with holes,
+ * lathed barrels, cut rails...) and, once a weapon is finished, every static part that shares a
+ * finish is merged into one mesh so a detailed gun stays at a handful of draw calls.
+ */
+
+export type P = [number, number] | [number, number, number]; // [z, y, cornerRadius?]
+
+/** Closed path through side-profile points [z, y], rounding the corners that carry a radius. */
+function path(target: THREE.Shape | THREE.Path, pts: P[]) {
+  const n = pts.length;
+  const at = (i: number) => pts[(i + n) % n];
+  for (let i = 0; i < n; i++) {
+    const [z, y, r = 0] = at(i);
+    const px = -z, py = y; // shape space: x = -z so that rotateY(+90°) maps it back onto +z
+    if (r <= 0) { i === 0 ? target.moveTo(px, py) : target.lineTo(px, py); continue; }
+    const [z0, y0] = at(i - 1), [z1, y1] = at(i + 1);
+    const ax = -z0 - px, ay = y0 - py, bx = -z1 - px, by = y1 - py;
+    const la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
+    const ra = Math.min(r, la * 0.5), rb = Math.min(r, lb * 0.5);
+    const sx = px + (ax / la) * ra, sy = py + (ay / la) * ra;
+    const ex = px + (bx / lb) * rb, ey = py + (by / lb) * rb;
+    i === 0 ? target.moveTo(sx, sy) : target.lineTo(sx, sy);
+    target.quadraticCurveTo(px, py, ex, ey);
+  }
+  target.closePath?.();
+}
+
+export interface ProfileOpts {
+  x?: number; // centre of the extrusion along X
+  bevel?: number;
+  holes?: P[][];
+  curve?: number; // segments per rounded corner
+}
+
+/** Side profile extruded across X with bevelled edges (the main building block). */
+export function profile(pts: P[], width: number, o: ProfileOpts = {}) {
+  const shape = new THREE.Shape();
+  path(shape, pts);
+  for (const h of o.holes ?? []) { const p = new THREE.Path(); path(p, h); shape.holes.push(p); }
+  const b = Math.min(o.bevel ?? 0.0018, width * 0.3);
+  const depth = Math.max(0.0002, width - 2 * b);
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth, bevelEnabled: b > 0, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 2, curveSegments: o.curve ?? 4,
+  });
+  g.translate(0, 0, -depth / 2);
+  g.rotateY(Math.PI / 2);
+  if (o.x) g.translate(o.x, 0, 0);
+  return g;
+}
+
+/** Profile seen from above ([z, x] points), extruded along Y. */
+export function plan(pts: P[], height: number, y: number, o: ProfileOpts = {}) {
+  const g = profile(pts, height, { ...o, x: 0 });
+  // profile() lays the shape in the z/y plane; swap y and x
+  g.applyMatrix4(new THREE.Matrix4().set(0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
+  g.translate(0, y, 0);
+  flip(g);
+  return g;
+}
+
+/** Front-view outline ([x, y] points) extruded along Z between z0 and z1. */
+export function section(pts: P[], z0: number, z1: number, o: ProfileOpts = {}) {
+  const mapP = (q: P[]) => q.map(([x, y, r]) => [-x, y, r ?? 0] as P);
+  const g = profile(mapP(pts), Math.abs(z1 - z0), { ...o, holes: o.holes?.map(mapP) });
+  // profile(): shape x = -z... here we want shape-x -> world x and extrusion -> world z
+  g.rotateY(-Math.PI / 2);
+  g.translate(0, 0, (z0 + z1) / 2);
+  return g;
+}
+
+/** Mirror handedness fix after an axis swap (keeps outward winding). */
+function flip(g: THREE.BufferGeometry) {
+  const idx = g.index;
+  if (idx) { const a = idx.array; for (let i = 0; i < a.length; i += 3) { const t = a[i + 1]; a[i + 1] = a[i + 2]; a[i + 2] = t; } return; }
+  for (const k of Object.keys(g.attributes)) {
+    const at = g.attributes[k] as THREE.BufferAttribute, s = at.itemSize, arr = at.array;
+    for (let i = 0; i < at.count; i += 3) for (let c = 0; c < s; c++) { const t = arr[(i + 1) * s + c]; arr[(i + 1) * s + c] = arr[(i + 2) * s + c]; arr[(i + 2) * s + c] = t; }
+  }
+}
+
+/** Solid of revolution around the Z axis from [radius, z] pairs, centred at (x, y). */
+export function lathe(pts: [number, number][], y = 0, x = 0, seg = 18) {
+  const g = new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), seg);
+  g.rotateX(Math.PI / 2); // lathe axis Y -> Z (y=z_profile becomes -z?)
+  // LatheGeometry builds around +Y; after rotateX(90°) +Y maps to +Z
+  g.translate(x, y, 0);
+  return g;
+}
+
+/** Cylinder along Z from z0 to z1. */
+export function rod(r: number, z0: number, z1: number, y = 0, x = 0, seg = 14, r2 = r) {
+  const g = new THREE.CylinderGeometry(r2, r, Math.abs(z1 - z0), seg, 1);
+  g.rotateX(Math.PI / 2); // +Y -> +Z : top (r2) at +z
+  g.translate(x, y, (z0 + z1) / 2);
+  return g;
+}
+/** Cylinder along X (pins, screws, turrets seen from the side). */
+export function pin(r: number, len: number, x: number, y: number, z: number, seg = 10) {
+  const g = new THREE.CylinderGeometry(r, r, len, seg);
+  g.rotateZ(Math.PI / 2);
+  g.translate(x, y, z);
+  return g;
+}
+/** Cylinder along Y. */
+export function post(r: number, h: number, x: number, y: number, z: number, seg = 10, rTop = r) {
+  const g = new THREE.CylinderGeometry(rTop, r, h, seg);
+  g.translate(x, y + h / 2, z);
+  return g;
+}
+export function box(w: number, h: number, d: number, x: number, y: number, z: number, bevel = 0.0012) {
+  if (bevel <= 0) return new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const hz = d / 2, hy = h / 2;
+  const r = Math.min(bevel * 1.5, hz * 0.4, hy * 0.4);
+  return profile([[-hz, -hy, r], [hz, -hy, r], [hz, hy, r], [-hz, hy, r]].map(([a, b, c]) => [a + z, b + y, c] as P), w, { x, bevel: Math.min(bevel, w * 0.3), curve: 2 });
+}
+/** Sling loop / swivel: torus around the X axis. */
+export function loop(r: number, tube: number, x: number, y: number, z: number) {
+  return new THREE.TorusGeometry(r, tube, 6, 14).rotateY(Math.PI / 2).translate(x, y, z);
+}
+/** Ring around the Z axis (sight hoods, barrel bands). */
+export function ring(r: number, tube: number, y: number, z: number, x = 0, arc = Math.PI * 2, seg = 20) {
+  const g = new THREE.TorusGeometry(r, tube, 6, seg, arc);
+  g.translate(x, y, z);
+  return g;
+}
+/** Tube with a real bore (hollow), along Z. */
+export function hollow(rOut: number, rIn: number, z0: number, z1: number, y = 0, x = 0, seg = 20) {
+  return lathe([[rIn, z0], [rOut, z0], [rOut, z1], [rIn, z1], [rIn, z0]], y, x, seg);
+}
+
+/** Picatinny-style rail: base with cross slots, cut as separate teeth. */
+export function rail(z0: number, z1: number, y: number, w = 0.021, x = 0, vertical = false): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = [];
+  const len = Math.abs(z1 - z0), zc = (z0 + z1) / 2;
+  const sec = vertical ? null : section([[-w / 2, 0], [w / 2, 0], [w / 2, 0.003], [w / 2 + 0.0015, 0.0045], [w / 2, 0.006], [-w / 2, 0.006], [-w / 2 - 0.0015, 0.0045], [-w / 2, 0.003]], zc - len / 2, zc + len / 2, { bevel: 0.0004 });
+  if (sec) { sec.translate(x, y, 0); out.push(sec); }
+  const n = Math.floor(len / 0.0052);
+  for (let k = 0; k < n; k++) {
+    const z = Math.min(z0, z1) + 0.0026 + k * 0.0052;
+    out.push(box(w + 0.003, 0.0026, 0.0032, x, y + 0.0072, z, 0.0004));
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------- smooth normals
+/** Area-weighted normals smoothed only across shallow angles: bevels read as rounded edges while
+ *  large flat faces stay flat. Quantised at 10 µm (gun parts are millimetre scale). */
+export function creaseNormals(g: THREE.BufferGeometry, crease = 0.82): THREE.BufferGeometry {
+  const geo = g.index ? g.toNonIndexed() : g;
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  const pos = new Float32Array(geo.attributes.position.array as Float32Array);
+  const on = geo.attributes.normal.array as Float32Array;
+  const n = pos.length / 3, faces = n / 3;
+  const fn = new Float32Array(faces * 3), fa = new Float32Array(faces);
+  for (let f = 0; f < faces; f++) {
+    const i = f * 9;
+    const ux = pos[i + 3] - pos[i], uy = pos[i + 4] - pos[i + 1], uz = pos[i + 5] - pos[i + 2];
+    const vx = pos[i + 6] - pos[i], vy = pos[i + 7] - pos[i + 1], vz = pos[i + 8] - pos[i + 2];
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+    const l = Math.hypot(cx, cy, cz) || 1e-12;
+    // keep the winding consistent with the primitive's own (outward) normals
+    const ox = on[i] + on[i + 3] + on[i + 6], oy = on[i + 1] + on[i + 4] + on[i + 7], oz = on[i + 2] + on[i + 5] + on[i + 8];
+    let sg = 1;
+    if (ox * cx + oy * cy + oz * cz < 0) {
+      sg = -1;
+      for (let c = 0; c < 3; c++) { const t = pos[i + 3 + c]; pos[i + 3 + c] = pos[i + 6 + c]; pos[i + 6 + c] = t; }
+    }
+    fn[f * 3] = (sg * cx) / l; fn[f * 3 + 1] = (sg * cy) / l; fn[f * 3 + 2] = (sg * cz) / l; fa[f] = l;
+  }
+  const map = new Map<string, number[]>();
+  const key = (i: number) => `${Math.round(pos[i * 3] * 1e5)},${Math.round(pos[i * 3 + 1] * 1e5)},${Math.round(pos[i * 3 + 2] * 1e5)}`;
+  for (let i = 0; i < n; i++) { const k = key(i); let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(i); }
+  const nrm = new Float32Array(n * 3);
+  const cos = Math.cos(crease);
+  for (let i = 0; i < n; i++) {
+    const f = (i / 3) | 0;
+    let x = 0, y = 0, z = 0;
+    for (const j of map.get(key(i))!) {
+      const h = (j / 3) | 0;
+      if (fn[h * 3] * fn[f * 3] + fn[h * 3 + 1] * fn[f * 3 + 1] + fn[h * 3 + 2] * fn[f * 3 + 2] < cos) continue;
+      x += fn[h * 3] * fa[h]; y += fn[h * 3 + 1] * fa[h]; z += fn[h * 3 + 2] * fa[h];
+    }
+    const l = Math.hypot(x, y, z) || 1;
+    nrm[i * 3] = x / l; nrm[i * 3 + 1] = y / l; nrm[i * 3 + 2] = z / l;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  return out;
+}
+
+/** Plain normals (lathe / cylinder / torus parts already have good smooth normals). */
+function stripUv(g: THREE.BufferGeometry) {
+  const geo = g.index ? g.toNonIndexed() : g;
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', geo.attributes.position);
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  out.setAttribute('normal', geo.attributes.normal);
+  return out;
+}
+
+// ------------------------------------------------------------------------------------- builder
+export class GunBuilder {
+  readonly root = new THREE.Group();
+  private cur: THREE.Object3D = this.root;
+  private buckets = new Map<THREE.Object3D, Map<FinishKey, THREE.BufferGeometry[]>>();
+  /** extra non-merged meshes (lenses, reticles, emissive parts) */
+  readonly loose: THREE.Mesh[] = [];
+  tris = 0;
+  constructor(readonly tier = 0) {}
+
+  /** Start a moving sub-part (slide, bolt, magazine...) pivoting at `pivot` (weapon space). */
+  part(name: string, pivot: THREE.Vector3Like = { x: 0, y: 0, z: 0 }, parent: THREE.Object3D = this.root) {
+    const g = new THREE.Group();
+    g.name = name;
+    g.position.set(pivot.x, pivot.y, pivot.z);
+    g.userData.rest = g.position.clone();
+    parent.add(g);
+    return g;
+  }
+  /** Add geometry (given in weapon space) to `into` (default: the current part). */
+  add(f: FinishKey, geo: THREE.BufferGeometry | THREE.BufferGeometry[], into: THREE.Object3D = this.cur, smooth = true) {
+    const list = Array.isArray(geo) ? geo : [geo];
+    // geometry is authored in weapon space: express it in the part's local space
+    into.updateWorldMatrix(true, false);
+    this.root.updateWorldMatrix(true, false);
+    const toLocal = new THREE.Matrix4().copy(into.matrixWorld).invert().multiply(this.root.matrixWorld);
+    let b = this.buckets.get(into);
+    if (!b) this.buckets.set(into, (b = new Map()));
+    let arr = b.get(f);
+    if (!arr) b.set(f, (arr = []));
+    for (const g of list) {
+      g.applyMatrix4(toLocal);
+      arr.push(smooth ? creaseNormals(g) : stripUv(g));
+    }
+    return this;
+  }
+  in(o: THREE.Object3D) { this.cur = o; return this; }
+  /** Unmerged mesh with its own material (glass, reticles, glows). */
+  mesh(geo: THREE.BufferGeometry, mat: THREE.Material, into: THREE.Object3D = this.cur) {
+    into.updateWorldMatrix(true, false);
+    const toLocal = new THREE.Matrix4().copy(into.matrixWorld).invert().multiply(this.root.matrixWorld);
+    geo.applyMatrix4(toLocal);
+    const m = new THREE.Mesh(geo, mat);
+    into.add(m);
+    this.loose.push(m);
+    return m;
+  }
+  /** Merge every bucket into one mesh per (part, finish). */
+  build() {
+    for (const [obj, map] of this.buckets) {
+      for (const [f, list] of map) {
+        const merged = mergeGeometries(list, false);
+        if (!merged) continue;
+        this.tris += merged.attributes.position.count / 3;
+        merged.computeBoundingSphere();
+        const m = new THREE.Mesh(merged, finish(f, this.tier));
+        m.name = f;
+        obj.add(m);
+        for (const g of list) g.dispose();
+      }
+    }
+    this.buckets.clear();
+    return this.root;
+  }
+}

@@ -142,6 +142,17 @@ export class Hud {
     this.center = el('div', 'hud-center', this.root);
     this.choices = el('div', 'hud-choices', this.root);
     this.scope = el('div', 'hud-scope', this.root);
+    // duplex reticle with mil-dots; the centre of the SVG is exactly the screen centre (the shot ray)
+    const dots = [-4, -3, -2, -1, 1, 2, 3, 4].map((i) => `<circle cx="${i * 30}" cy="0" r="2.2"/><circle cx="0" cy="${i * 30}" r="2.2"/>`).join('');
+    this.scope.innerHTML = `<div class="hud-scope-lens"></div><svg class="hud-scope-ret" viewBox="-320 -320 640 640" aria-hidden="true">
+      <g fill="#050505" stroke="none">
+        <rect x="-320" y="-3.5" width="186" height="7"/><rect x="134" y="-3.5" width="186" height="7"/>
+        <rect x="-3.5" y="134" width="7" height="186"/><rect x="-3.5" y="-320" width="7" height="186"/>
+        <rect x="-134" y="-0.6" width="268" height="1.2"/><rect x="-0.6" y="-134" width="1.2" height="268"/>
+        ${dots}
+      </g>
+      <circle cx="0" cy="0" r="1.6" fill="#ff2a14"/>
+    </svg>`;
     this.bossBar = el('div', 'hud-boss', this.root);
     el('div', 'hud-boss-name', this.bossBar, 'COLOSSO DA CARNE');
     const bb = el('div', 'hud-boss-track', this.bossBar);

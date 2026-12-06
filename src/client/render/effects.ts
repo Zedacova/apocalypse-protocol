@@ -135,8 +135,10 @@ class DebrisSystem {
   private e = new THREE.Euler();
   private v = new THREE.Vector3();
   private s = new THREE.Vector3();
-  constructor(mat: THREE.Material, private world: World, private max = 300) {
-    this.mesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.5, 0), mat, max);
+  /** called when a piece hits the floor hard enough to be heard */
+  onBounce: ((x: number, y: number, z: number, speed: number) => void) | null = null;
+  constructor(mat: THREE.Material, private world: World, private max = 300, geo: THREE.BufferGeometry = new THREE.DodecahedronGeometry(0.5, 0)) {
+    this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.castShadow = false;
     this.mesh.frustumCulled = false;
@@ -168,6 +170,7 @@ class DebrisSystem {
         c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
         const f = this.world.floorAt(c.x, c.z) + c.sx * 0.35;
         if (c.y < f) {
+          if (this.onBounce && c.vy < -1.2) this.onBounce(c.x, c.y, c.z, -c.vy);
           c.y = f; c.vy *= -0.35; c.vx *= 0.6; c.vz *= 0.6;
           if (Math.abs(c.vy) < 0.5) { c.vy = 0; if (Math.hypot(c.vx, c.vz) < 0.2) c.rest = true; }
         }
@@ -231,6 +234,8 @@ export class Effects {
   readonly alpha: ParticleSystem;
   readonly debris: DebrisSystem;
   readonly gore: DebrisSystem;
+  /** spent casings and shotgun hulls */
+  readonly casings: DebrisSystem;
   readonly blood: DecalPool;
   readonly holes: DecalPool;
   readonly scorch: DecalPool;
@@ -249,6 +254,8 @@ export class Effects {
     const debrisMat = new THREE.MeshStandardMaterial({ map: M.sets.concrete.map, roughness: 0.9 });
     this.debris = new DebrisSystem(debrisMat, world, 300);
     this.gore = new DebrisSystem(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, flatShading: true }), world, 200);
+    // casing: unit-diameter cylinder 2.4 long, lying along X (scaled to the cartridge's diameter)
+    this.casings = new DebrisSystem(new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.85, roughness: 0.32 }), world, 120, new THREE.CylinderGeometry(0.5, 0.5, 2.4, 8).rotateZ(Math.PI / 2));
     this.blood = new DecalPool(M.blood.clone(), 300, true);
     this.holes = new DecalPool(M.bulletHole, 220, false);
     const scorchMat = M.bulletHole.clone();
@@ -262,7 +269,7 @@ export class Effects {
     lg.setAttribute('color', new THREE.BufferAttribute(this.lineCol, 3).setUsage(THREE.DynamicDrawUsage));
     this.lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));
     this.lines.frustumCulled = false;
-    this.group.add(this.add.mesh, this.alpha.mesh, this.debris.mesh, this.gore.mesh, this.blood.mesh, this.holes.mesh, this.scorch.mesh, this.lines);
+    this.group.add(this.casings.mesh, this.add.mesh, this.alpha.mesh, this.debris.mesh, this.gore.mesh, this.blood.mesh, this.holes.mesh, this.scorch.mesh, this.lines);
   }
 
   setFog(color: THREE.Color, density: number) {
@@ -277,6 +284,7 @@ export class Effects {
     this.alpha.update(dt);
     this.debris.update(dt);
     this.gore.update(dt);
+    this.casings.update(dt);
     // lines
     let n = 0;
     const pos = this.linePos, col = this.lineCol;
@@ -431,6 +439,23 @@ export class Effects {
       const a = (i / 20) * Math.PI * 2;
       this.alpha.spawn({ x: x + Math.cos(a) * 0.5, y: this.world.floorAt(x, z) + 0.2, z: z + Math.sin(a) * 0.5, vx: Math.cos(a) * r * 1.5, vy: 0.5, vz: Math.sin(a) * r * 1.5, max: 0.9, size: 0.6, grow: 1.5, r: 0.3, g: 0.28, b: 0.25, a: 0.5, drag: 3 });
     }
+  }
+
+  /** Spent casing (kind 0 pistol, 1 rifle, 2 shotgun hull). */
+  casing(p: THREE.Vector3, v: THREE.Vector3, kind: number) {
+    const d = kind === 2 ? 0.021 : kind === 1 ? 0.011 : 0.0095;
+    const c = kind === 2 ? new THREE.Color(0.55, 0.08, 0.06) : new THREE.Color(0.78, 0.56, 0.24);
+    this.casings.spawn(p.x, p.y, p.z, v.x, v.y, v.z, d, c, 7);
+  }
+  /** Puff of gun smoke at the muzzle right after a shot. */
+  muzzleSmoke(x: number, y: number, z: number, amt = 1) {
+    for (let i = 0; i < 2 + Math.round(amt); i++) {
+      this.alpha.spawn({ x, y, z, vx: (Math.random() - 0.5) * 0.5, vy: 0.3 + Math.random() * 0.3, vz: (Math.random() - 0.5) * 0.5, max: 0.5 + Math.random() * 0.4, size: 0.05 * amt, grow: 0.5 * amt, r: 0.62, g: 0.62, b: 0.62, a: 0.16, drag: 2.5 });
+    }
+  }
+  /** Thin wisp curling off a hot barrel. */
+  wisp(x: number, y: number, z: number, a = 0.1) {
+    this.alpha.spawn({ x, y, z, vx: (Math.random() - 0.5) * 0.08, vy: 0.22 + Math.random() * 0.12, vz: (Math.random() - 0.5) * 0.08, max: 1.2 + Math.random() * 0.5, size: 0.015, grow: 0.16, r: 0.7, g: 0.7, b: 0.72, a, drag: 0.8 });
   }
 
   muzzle(x: number, y: number, z: number, color = [1.6, 1.0, 0.45], size = 0.35) {

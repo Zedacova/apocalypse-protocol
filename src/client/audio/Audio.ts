@@ -21,6 +21,12 @@ const WEAPON_SOUND: Record<string, { body: number; crack: number; len: number; n
   thumper: { body: 60, crack: 400, len: 0.3, noise: 0.5, gain: 0.8 },
 };
 
+/** Handling family of each weapon, used to pick its mechanical (reload / cycling) sounds. */
+const WEAPON_KIND: Record<string, 'pistol' | 'smg' | 'rifle' | 'pump' | 'bolt' | 'lmg' | 'launcher' | 'energy'> = {
+  warden: 'pistol', revenant: 'pistol', wasp: 'smg', stinger: 'smg', deacon: 'rifle', ranger: 'rifle', kestrel: 'rifle',
+  breacher: 'pump', hellhound: 'rifle', longshot: 'bolt', grinder: 'lmg', thumper: 'launcher', plasma: 'energy', arc: 'energy',
+};
+
 export class Audio {
   ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -168,8 +174,34 @@ export class Audio {
     this.noiseBurst('lowpass', 900, 0.7, s.len, s.gain * 0.8, o, t);
     this.tone('sine', s.body * 1.8 * pitch, s.body * 0.4, s.len * 0.8, s.gain * 0.9, o, t);
     if (tier > 0) this.tone('sawtooth', 1200 * pitch, 300, 0.15, 0.08 * tier, o, t);
-    if (weapon === 'breacher') this.mech(0.35, pos);
-    if (weapon === 'longshot') this.mech(0.6, pos);
+    // action noise of the gun itself: a slide / bolt carrier slamming, close to the shooter only
+    const kind = WEAPON_KIND[weapon] ?? 'rifle';
+    if (!pos && kind !== 'pump' && kind !== 'bolt') {
+      const m = this.out(null, 0.35, 0.05);
+      this.noiseBurst('bandpass', kind === 'pistol' ? 2600 : kind === 'lmg' ? 1500 : 2000, 4, 0.03, 0.35, m, t + 0.012);
+      this.noiseBurst('highpass', 4200, 2, 0.02, 0.22, m, t + 0.035);
+    }
+    // low tail rolling off the walls for the heavy guns
+    if (s.gain >= 0.9) this.tone('sine', 55, 38, s.len * 1.6, s.gain * 0.35, this.out(pos, pos ? 0.6 : 0.4, 0.9), t + 0.02, 0.02);
+    // cycling matches the viewmodel: pump back 0.15-0.28 s, forward 0.30-0.43 s; bolt up 0.17, back 0.3, forward 0.5, down 0.68
+    if (kind === 'pump') { this.slideSound(t + 0.16, pos, 1300, 0.08); this.slideSound(t + 0.33, pos, 1700, 0.07, true); }
+    if (kind === 'bolt') {
+      this.click(t + 0.17, pos, 2400, 0.3); this.slideSound(t + 0.3, pos, 1500, 0.1);
+      this.slideSound(t + 0.5, pos, 1900, 0.09, true); this.click(t + 0.68, pos, 2800, 0.35);
+    }
+  }
+
+  /** Short metallic click (catch, detent, latch). */
+  private click(t: number, pos: Vec | null, f = 3000, peak = 0.4) {
+    const o = this.out(pos, 0.45, 0.08);
+    this.noiseBurst('highpass', f, 3, 0.025, peak, o, t);
+    this.tone('square', f * 0.6, f * 0.45, 0.015, peak * 0.15, o, t);
+  }
+  /** Metal sliding over metal, optionally ending in a solid stop. */
+  private slideSound(t: number, pos: Vec | null, f: number, dur: number, slam = false) {
+    const o = this.out(pos, 0.45, 0.08);
+    this.noiseBurst('bandpass', f, 2.5, dur, 0.35, o, t, dur * 0.4);
+    if (slam) { this.noiseBurst('bandpass', f * 0.6, 3, 0.05, 0.55, o, t + dur); this.tone('sine', 260, 140, 0.06, 0.3, o, t + dur); }
   }
 
   mech(delay: number, pos: Vec | null) {
@@ -196,23 +228,88 @@ export class Audio {
     this.tone('square', 90, 60, 0.3, 0.25, o, t);
   }
 
-  empty() { if (!this.ctx) return; this.noiseBurst('highpass', 3000, 3, 0.03, 0.3, this.out(null, 0.6, 0)); }
-
-  reloadSound(duration: number, shell: boolean) {
+  /** Dry fire: the hammer / striker falling on an empty chamber; heavier guns click lower. */
+  empty(weapon = '') {
     if (!this.ctx) return;
-    const o = this.out(null, 0.5, 0.15);
+    const kind = WEAPON_KIND[weapon] ?? 'rifle';
     const t = this.ctx.currentTime;
-    if (shell) {
-      const n = Math.max(1, Math.round((duration - 0.35) / 0.45));
-      for (let k = 0; k < n; k++) this.noiseBurst('bandpass', 1800, 4, 0.05, 0.5, o, t + 0.35 + k * (duration - 0.35) / n);
-      this.mech(duration - 0.05, null);
-      return;
+    if (kind === 'energy') { this.tone('sine', 900, 300, 0.12, 0.18, this.out(null, 0.5, 0)); return; }
+    const f = kind === 'pistol' ? 3400 : kind === 'smg' ? 3000 : kind === 'pump' || kind === 'launcher' ? 1900 : 2400;
+    this.click(t, null, f, 0.42);
+  }
+
+  /**
+   * Reload foley timed to the viewmodel choreography (fractions of the reload duration match
+   * Viewmodel.reloadPose): mag out, mag in, then a slide / charging handle / bolt when empty.
+   */
+  reloadSound(weapon: string, duration: number, shell: boolean, empty = false) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const d = duration;
+    const kind = WEAPON_KIND[weapon] ?? (shell ? 'pump' : 'rifle');
+    const magOut = (at: number, low = false) => { this.click(t + at, null, low ? 2000 : 2700, 0.4); this.slideSound(t + at + 0.03, null, low ? 800 : 1100, 0.09); };
+    const magIn = (at: number) => { this.slideSound(t + at - 0.06, null, 1300, 0.06); this.noiseBurst('bandpass', 1500, 3, 0.05, 0.6, this.out(null, 0.5, 0.1), t + at); this.click(t + at + 0.02, null, 3200, 0.45); };
+    const charge = (at: number, len: number) => { this.slideSound(t + at, null, 1600, len * 0.45); this.slideSound(t + at + len * 0.5, null, 2000, 0.05, true); };
+    const shellIn = (at: number) => { this.slideSound(t + at - 0.04, null, 2200, 0.04); this.tone('triangle', 520, 380, 0.04, 0.2, this.out(null, 0.45, 0.08), t + at); this.click(t + at + 0.02, null, 2000, 0.3); };
+    switch (kind) {
+      case 'pistol': {
+        // magSwap(0.10, 0.68, drop): release ~u0.05, seat ~u0.85; slide release at 0.78
+        const a = 0.1, b = 0.68;
+        magOut(d * (a + (b - a) * 0.06));
+        magIn(d * (a + (b - a) * 0.84));
+        if (empty) this.slideSound(t + d * 0.78, null, 2300, 0.03, true);
+        break;
+      }
+      case 'smg': case 'rifle': {
+        const a = 0.1, b = empty ? 0.62 : 0.8;
+        magOut(d * (a + (b - a) * 0.2));
+        magIn(d * (a + (b - a) * 0.8));
+        if (empty) charge(d * (0.64 + 0.22 * 0.3), d * 0.22 * 0.35);
+        break;
+      }
+      case 'lmg': {
+        this.click(t + d * 0.13, null, 2200, 0.4); this.slideSound(t + d * 0.15, null, 900, 0.08); // cover up
+        magOut(d * (0.2 + 0.44 * 0.2), true);
+        magIn(d * (0.2 + 0.44 * 0.8));
+        this.slideSound(t + d * 0.68, null, 2400, 0.05); // belt laid on the tray
+        this.noiseBurst('bandpass', 900, 3, 0.07, 0.6, this.out(null, 0.5, 0.1), t + d * 0.77); this.click(t + d * 0.78, null, 2600, 0.45); // cover slammed
+        if (empty) charge(d * (0.8 + 0.15 * 0.3), d * 0.15 * 0.35);
+        break;
+      }
+      case 'pump': {
+        const n = Math.max(1, Math.round(d / 0.45));
+        const end = empty ? 0.8 : 0.95;
+        for (let k = 0; k < n; k++) shellIn(d * (0.08 + ((k + 0.55) / n) * (end - 0.08)));
+        if (empty) { this.slideSound(t + d * 0.84, null, 1300, 0.07); this.slideSound(t + d * 0.92, null, 1700, 0.06, true); }
+        break;
+      }
+      case 'bolt': {
+        const a = 0.08, b = empty ? 0.6 : 0.82;
+        magOut(d * (a + (b - a) * 0.2));
+        magIn(d * (a + (b - a) * 0.8));
+        if (empty) {
+          const at = (u: number) => d * (0.64 + 0.28 * u);
+          this.click(t + at(0.1), null, 2400, 0.3); this.slideSound(t + at(0.3), null, 1500, 0.08);
+          this.slideSound(t + at(0.6), null, 1900, 0.07, true); this.click(t + at(0.86), null, 2800, 0.35);
+        }
+        break;
+      }
+      case 'launcher': {
+        this.click(t + d * 0.08, null, 1800, 0.45); // crane open
+        for (let k = 0; k < 6; k++) { const at = d * (0.16 + ((k + 0.55) / 6) * 0.7); shellIn(at); this.click(t + at + 0.08, null, 2600, 0.25); }
+        this.noiseBurst('bandpass', 800, 3, 0.07, 0.55, this.out(null, 0.5, 0.1), t + d * 0.9);
+        break;
+      }
+      case 'energy': {
+        const o = this.out(null, 0.45, 0.15);
+        this.tone('sine', 700, 180, 0.25, 0.25, o, t + d * 0.12); // power-down as the cell leaves
+        this.click(t + d * 0.14, null, 2200, 0.35);
+        magIn(d * (0.1 + 0.62 * 0.72));
+        this.tone('sawtooth', 160, 1400, d * 0.25, 0.08, o, t + d * 0.7, d * 0.2); // charge-up whine
+        this.tone('sine', 1400, 1500, 0.12, 0.12, o, t + d * 0.95);
+        break;
+      }
     }
-    this.noiseBurst('bandpass', 1400, 3, 0.05, 0.45, o, t + duration * 0.2);
-    this.tone('triangle', 300, 200, 0.05, 0.2, o, t + duration * 0.22);
-    this.noiseBurst('bandpass', 2000, 3, 0.05, 0.55, o, t + duration * 0.62);
-    this.noiseBurst('highpass', 2800, 2, 0.06, 0.6, o, t + duration * 0.86);
-    this.noiseBurst('bandpass', 1100, 3, 0.06, 0.4, o, t + duration * 0.92);
   }
 
   switchWeapon() { if (!this.ctx) return; const o = this.out(null, 0.4, 0.1); this.noiseBurst('bandpass', 1600, 3, 0.06, 0.4, o); this.noiseBurst('bandpass', 900, 3, 0.08, 0.3, o, this.ctx.currentTime + 0.15); }

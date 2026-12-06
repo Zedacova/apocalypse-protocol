@@ -76,9 +76,12 @@ export class PlayerViews {
         if (v.weapon) v.weapon.removeFromParent();
         v.weapon = null;
         if (w) {
-          const m = buildWeapon(w.id, this.M, w.tier).group;
+          const wm = buildWeapon(w.id, this.M, w.tier);
+          const m = wm.group;
+          // muzzle along the forearm (-Y), top of the gun toward +Z; the grip point sits in the fist
           m.rotation.set(Math.PI / 2, Math.PI, 0);
-          m.position.set(0, -0.32, 0.05);
+          const fist = new THREE.Vector3(0, -(v.rig.dims.foreArm + 0.065), 0.0);
+          m.position.copy(fist).sub(wm.grip.clone().applyEuler(m.rotation));
           J.elbowR.add(m);
           v.weapon = m;
         }

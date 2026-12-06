@@ -322,7 +322,8 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
     const pr = def.projectile;
     const kind = PROJ_KINDS.indexOf(pr.kind);
     sim.projectiles.push({
-      id: sim.nextId++, kind, owner: p.id, x: m.ox + dx * 0.6, y: m.oy + dy * 0.6 - 0.1, z: m.oz + dz * 0.6,
+      // straight-flying bolts start exactly on the aim ray; lobbed grenades from the launcher's bore below it
+      id: sim.nextId++, kind, owner: p.id, x: m.ox + dx * 0.6, y: m.oy + dy * 0.6 - (pr.gravity > 0 ? 0.1 : 0), z: m.oz + dz * 0.6,
       vx: dx * pr.speed, vy: dy * pr.speed, vz: dz * pr.speed, fuse: pr.fuse ?? 6, damage: def.damage * dmgMult,
       splash: pr.splash * dmgMult, radius: pr.radius * (1 + 0.12 * w.tier), gravity: pr.gravity, age: 0, weapon: w.id,
     });

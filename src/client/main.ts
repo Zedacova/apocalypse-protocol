@@ -269,7 +269,7 @@ class App {
   private renderControls() {
     const rows: [string, string][] = [
       ['W A S D', 'Mover'], ['Mouse', 'Olhar'], ['Botão esquerdo', 'Atirar'], ['Botão direito', 'Mirar'], ['Shift', 'Correr'], ['Ctrl / C', 'Agachar'],
-      ['Espaço', 'Pular'], ['R', 'Recarregar'], ['1 2 3 / Roda / Q', 'Trocar arma'], ['E', 'Interagir / comprar (segure para reanimar)'], ['V', 'Ataque corpo a corpo'],
+      ['Espaço', 'Pular'], ['R', 'Recarregar'], ['1 2 3 / Roda / Q', 'Trocar arma'], ['E', 'Interagir / comprar (segure para reanimar)'], ['V', 'Ataque corpo a corpo'], ['T', 'Inspecionar arma'],
       ['G', 'Granada'], ['F', 'Lanterna'], ['1 2 3', 'Escolher mutação (quando oferecida)'], ['Esc', 'Pausar / menu'],
     ];
     this.ui.innerHTML = `

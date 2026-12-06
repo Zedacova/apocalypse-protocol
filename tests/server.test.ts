@@ -2,6 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol';
 import { startServer } from '../src/server/server';
+import { LEG_R, Part } from '../src/shared/body';
+import { EnemyType } from '../src/shared/enemies';
+import { ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
+import { partCapsule } from '../src/shared/sim/combat';
 
 let srv: ReturnType<typeof startServer>;
 const PORT = 18000 + Math.floor(Math.random() * 1000);
@@ -106,6 +110,64 @@ describe('multiplayer server', () => {
     b.send({ t: 'leave' });
     const after = await a.wait<Extract<ServerMsg, { t: 'snap' }>>((m) => m.t === 'snap' && m.s.players.length === 1, 3000);
     expect(after.s.players[0].id).toBe(startA.you);
+    a.close(); b.close();
+  }, 15000);
+
+  it('validates localized damage on the server and replicates wounds and severed limbs to every client', async () => {
+    const a = new TestClient();
+    const b = new TestClient();
+    await Promise.all([a.open(), b.open()]);
+    a.send({ t: 'create', name: 'Ana', character: 'vega' });
+    const lobby = await a.wait<Extract<ServerMsg, { t: 'lobby' }>>((m) => m.t === 'lobby');
+    b.send({ t: 'join', code: lobby.code, name: 'Beto', character: 'kade' });
+    await a.wait((m) => m.t === 'lobby' && m.players.length === 2);
+    b.send({ t: 'lobby', ready: true });
+    await a.wait((m) => m.t === 'lobby' && m.players.every((p) => p.ready));
+    a.send({ t: 'start' });
+    const start = await a.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    await b.wait((m) => m.t === 'start');
+    a.send({ t: 'loaded' }); b.send({ t: 'loaded' });
+    await a.wait((m) => m.t === 'snap' && m.s.time > 0.1);
+
+    // test fixture: one zombie standing in front of player A
+    const sim = srv.rooms.get(lobby.code)!.sim!;
+    sim.phase = PHASE_ACTIVE; sim.toSpawn = 0; sim.enemies.length = 0;
+    const p = sim.players.get(start.you)!;
+    p.hp = p.maxHp = 1e9; p.ads = true; p.perks.add('steady');
+    p.weapons.push({ id: 'longshot', tier: 0, mag: 99, reserve: 99 });
+    p.slot = p.weapons.length - 1;
+    const e = sim.spawnEnemy(EnemyType.Common)!;
+    for (let ang = 0; ang < Math.PI * 2; ang += 0.2) {
+      const x = p.x + Math.sin(ang) * 4.5, z = p.z + Math.cos(ang) * 4.5;
+      if (sim.world.lineOfSight(p.x, p.y + 1.5, p.z, x, p.y + 0.3, z)) { e.x = x; e.z = z; e.y = sim.world.floorAt(x, z); break; }
+    }
+    e.yaw = Math.atan2(p.x - e.x, p.z - e.z);
+    e.state = ES_CHASE; e.speed = 0; e.runner = false; e.attackCd = 99; e.specialCd = 99; e.hp = e.maxHp = 1e5;
+
+    // forged gore messages from a client are ignored: the client never decides damage
+    b.send({ t: 'sever', id: e.id, pt: Part.ThighR });
+    b.send({ t: 'wound', id: e.id, pt: Part.Head, lv: 3 });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(e.severed).toBe(0);
+
+    // A fires (over the network) at the right thigh: the server resolves the hit region
+    const c = partCapsule(e, Part.ThighR)!;
+    const tx = (c[0] + c[3]) / 2, ty = (c[1] + c[4]) / 2, tz = (c[2] + c[5]) / 2;
+    const ox = p.x, oy = p.y + sim.eyeHeight(p), oz = p.z;
+    const l = Math.hypot(tx - ox, ty - oy, tz - oz);
+    a.send({ t: 'fire', slot: p.slot, ox, oy, oz, dx: (tx - ox) / l, dy: (ty - oy) / l, dz: (tz - oz) / l });
+
+    type Snap = Extract<ServerMsg, { t: 'snap' }>;
+    const hasSever = (m: ServerMsg) => m.t === 'snap' && m.s.ev.some((v) => v.e === 'sever' && v.id === e.id && v.pt === Part.ThighR);
+    const [sa, sb] = await Promise.all([a.wait<Snap>(hasSever), b.wait<Snap>(hasSever)]);
+    for (const s of [sa, sb]) expect(s.s.ev.some((v) => v.e === 'wound' && v.id === e.id && v.pt === Part.ThighR)).toBe(true);
+    // both clients see the same limb state in the authoritative snapshot
+    const limb = (m: ServerMsg) => m.t === 'snap' && m.s.enemies.some((en) => en[0] === e.id && (en[10] & LEG_R) === LEG_R);
+    const [la, lb] = await Promise.all([a.wait<Snap>(limb), b.wait<Snap>(limb)]);
+    const ea = la.s.enemies.find((en) => en[0] === e.id)!, eb = lb.s.enemies.find((en) => en[0] === e.id)!;
+    expect(ea[10]).toBe(eb[10]);
+    expect(ea[11]).toBe(eb[11]);
+    expect(ea[11]).toBeGreaterThan(0);
     a.close(); b.close();
   }, 15000);
 

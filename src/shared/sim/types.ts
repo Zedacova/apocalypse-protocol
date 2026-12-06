@@ -69,6 +69,23 @@ export interface SimEnemy {
   stagger: number;
   dead: boolean;
   anim: number;
+  // ---- localized damage
+  /** remaining health of each body part (see shared/body.ts) */
+  partHp: number[];
+  /** shots received per part */
+  partHits: number[];
+  /** wound level 0..3 per part */
+  wound: number[];
+  /** bitmask of severed parts */
+  severed: number;
+  /** chest / abdomen already took a critical hit (knockdown happens once per part) */
+  critMask: number;
+  /** 1 = head destroyed, 2 = decapitated (both kill) */
+  headGone: number;
+  /** duration of the current knockdown */
+  fallDur: number;
+  /** last part that was hit (death reaction) */
+  lastPart: number;
 }
 
 export interface SimProjectile {

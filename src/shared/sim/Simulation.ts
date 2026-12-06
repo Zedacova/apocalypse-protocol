@@ -15,7 +15,8 @@ import { Rng, hashSeed } from '../rng';
 import { UPGRADES, UPGRADE_IDS, UPGRADE_RARITY_WEIGHT } from '../upgrades';
 import { MAX_GRENADES, MYSTERY_BOX_COST, TIER_COST, WEAPONS, ammoCost, tierMag, tierReserve, type WeaponDef } from '../weapons';
 import { World } from '../world';
-import { updateEnemies } from './ai';
+import { PARTS, PART_COUNT, packWounds } from '../body';
+import { enemyFlags, updateEnemies } from './ai';
 import { doFire, doGrenade, doMelee, killEnemy, updateProjectiles } from './combat';
 import type { SimEnemy, SimPlayer, SimPowerup, SimProjectile } from './types';
 
@@ -585,6 +586,8 @@ export class Simulation {
       speed: Math.min(baseSpeed * (1 + Math.max(0, r - 20) * 0.01), def.runSpeed * 1.25), runner, crawling: false, flags: 0,
       attackCd: 0, specialCd: 2 + this.rng.next() * 3, grounded: true, spawnX: cx, spawnZ: cz, lastProgress: this.time, bestDist: Infinity,
       side: this.rng.chance(0.5) ? 1 : -1, phase: 1, ox: sp.x, oz: sp.z, leapTx: 0, leapTz: 0, invuln: 0, stagger: 0, dead: false, anim: this.rng.int(0, 255),
+      partHp: PARTS.map((d) => d.hp * hp), partHits: new Array(PART_COUNT).fill(0), wound: new Array(PART_COUNT).fill(0),
+      severed: 0, critMask: 0, headGone: 0, fallDur: 0, lastPart: -1,
     };
     if (type === EnemyType.Boss) {
       // boss appears at the center of the largest open room
@@ -775,7 +778,7 @@ export class Simulation {
         choice: p.choices, picks: p.pendingPicks, kills: p.stats.kills, relic: p.relicClaimed, corr: p.corr, ack: p.seq, conn: p.connected,
       });
     }
-    const enemies = this.enemies.map((e) => [e.id, e.type, r3(e.x), r3(e.y), r3(e.z), r3(e.yaw), Math.ceil((e.hp / e.maxHp) * 1000), e.state, e.flags | (e.runner ? 1 : 0) | (e.crawling ? 2 : 0), e.anim]);
+    const enemies = this.enemies.map((e) => [e.id, e.type, r3(e.x), r3(e.y), r3(e.z), r3(e.yaw), Math.ceil((e.hp / e.maxHp) * 1000), e.state, enemyFlags(e), e.anim, e.severed, packWounds(e.wound)]);
     const snap: Snapshot = {
       tick: this.tick, time: r3(this.time), round: this.round, phase: this.phase, phaseT: r3(Math.max(0, this.phaseT)),
       left: this.toSpawn + this.enemies.length, team: this.teamPoints, eco: this.settings.economy,

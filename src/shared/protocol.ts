@@ -73,10 +73,12 @@ export interface PlayerSnap {
   conn: boolean;
 }
 
-/** Packed enemy: [id, type, x, y, z, yaw, hpFrac(0..1000), state, flags, anim] */
+/** Packed enemy: [id, type, x, y, z, yaw, hpFrac(0..1000), state, flags, anim, severedMask, packedWounds] */
 export type EnemySnap = number[];
-export const ES_SPAWN = 0, ES_CHASE = 1, ES_ATTACK = 2, ES_LEAP = 3, ES_STAGGER = 4, ES_VENT = 5, ES_CHARGE = 6, ES_ROAR = 7, ES_THROW = 8, ES_SLAM = 9, ES_IDLE = 10, ES_RETREAT = 11;
-export const EF_RUNNER = 1, EF_CRAWLING = 2, EF_NOARM_L = 4, EF_NOARM_R = 8, EF_PHASE2 = 16, EF_PHASE3 = 32;
+export const ES_SPAWN = 0, ES_CHASE = 1, ES_ATTACK = 2, ES_LEAP = 3, ES_STAGGER = 4, ES_VENT = 5, ES_CHARGE = 6, ES_ROAR = 7, ES_THROW = 8, ES_SLAM = 9, ES_IDLE = 10, ES_RETREAT = 11, ES_FALL = 12;
+export const EF_RUNNER = 1, EF_CRAWLING = 2, EF_NOARM_L = 4, EF_NOARM_R = 8, EF_PHASE2 = 16, EF_PHASE3 = 32, EF_LIMP = 64, EF_WOUNDED = 128;
+/** Knockdown lengths: falls and gets back up / falls and starts crawling. */
+export const FALL_GETUP = 2.1, FALL_CRAWL = 1.1;
 
 export interface BoxSnap { spot: number; state: number; t: number; weapon: string; owner: number; uses: number }
 export const BOX_IDLE = 0, BOX_ROLLING = 1, BOX_OFFER = 2, BOX_MOVING = 3;
@@ -88,8 +90,12 @@ export const PHASE_PREGAME = 0, PHASE_ACTIVE = 1, PHASE_INTERMISSION = 2, PHASE_
 export type GameEvent =
   | { e: 'shot'; p: number; w: string; tier: number; o: number[]; ends: number[] } // ends: x,y,z,kind per pellet
   | { e: 'impact'; x: number; y: number; z: number; nx: number; ny: number; nz: number; k: number }
-  | { e: 'hit'; id: number; p: number; dmg: number; r: number; x: number; y: number; z: number; crit: boolean }
-  | { e: 'kill'; id: number; p: number; r: number; ix: number; iy: number; iz: number; t: number; ex: boolean; pts: number }
+  | { e: 'hit'; id: number; p: number; dmg: number; r: number; x: number; y: number; z: number; crit: boolean; pt: number }
+  /** a projectile wounded a body part: lv = new wound level of the part, big = high-power round (exit wound) */
+  | { e: 'wound'; id: number; pt: number; x: number; y: number; z: number; dx: number; dy: number; dz: number; lv: number; big: boolean; k: number }
+  /** a limb was shot off */
+  | { e: 'sever'; id: number; pt: number; dx: number; dy: number; dz: number; ex: boolean }
+  | { e: 'kill'; id: number; p: number; r: number; ix: number; iy: number; iz: number; t: number; ex: boolean; pts: number; pt: number; cut: number }
   | { e: 'pts'; p: number; n: number }
   | { e: 'hurt'; p: number; dmg: number; fx: number; fz: number }
   | { e: 'attack'; id: number }

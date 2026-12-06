@@ -1,3 +1,4 @@
+import { partCapsule } from '../shared/sim/combat';
 import './styles.css';
 import { CHARACTERS, MAX_PLAYERS, type CharacterId } from '../shared/constants';
 import type { LobbyPlayer, MatchSettings, ServerMsg } from '../shared/protocol';
@@ -41,7 +42,10 @@ class App {
     this.show(this.pendingJoin ? 'join' : 'main');
     // automation hook for tests: ?autostart=SEED starts a solo match immediately
     const auto = params.get('autostart');
-    if (auto) { this.soloSettings.seed = auto; this.startSolo(); }
+    if (auto) {
+      this.soloSettings.seed = auto; this.startSolo();
+      (window as unknown as { __dbg: unknown }).__dbg = { partCapsule };
+    }
     (window as unknown as { __app: App }).__app = this;
   }
 

@@ -329,14 +329,23 @@ export class Game {
           break;
         case 'hit': {
           const src = ev.p >= 0 ? s.players.find((p) => p.id === ev.p) : null;
-          this.enemyViews.onHit(ev.id, ev.r, ev.dmg, ev.x, ev.y, ev.z, src ? src.x : ev.x, src ? src.z : ev.z);
+          this.enemyViews.onHit(ev.id, ev.r, ev.pt ?? -1, ev.dmg, ev.x, ev.z, src ? src.x : ev.x, src ? src.z : ev.z);
           if (ev.p === me) { this.hud.hitmarker(ev.r === 1 || ev.crit, false); audio.hitmarker(ev.r === 1, false); }
           audio.flesh({ x: ev.x, y: ev.y, z: ev.z }, ev.dmg > 600);
           break;
         }
+        case 'wound':
+          this.enemyViews.onWound(ev.id, ev.pt, ev.x, ev.y, ev.z, ev.dx, ev.dy, ev.dz, ev.lv, ev.big, ev.k === 1);
+          break;
+        case 'sever': {
+          this.enemyViews.onSever(ev.id, ev.pt, ev.dx, ev.dy, ev.dz, ev.ex);
+          const p = this.enemyPos(ev.id);
+          if (p) audio.flesh({ x: p.x, y: p.y, z: p.z }, true);
+          break;
+        }
         case 'kill': {
           const force = ev.ex ? 14 : 5;
-          this.enemyViews.onKill(ev.id, ev.r, ev.ix, ev.iy, ev.iz, ev.ex, force);
+          this.enemyViews.onKill(ev.id, ev.r, ev.ix, ev.iy, ev.iz, ev.ex, force, ev.cut ?? 0, ev.pt ?? -1);
           if (ev.p === me) { this.hud.hitmarker(ev.r === 1, true); audio.hitmarker(ev.r === 1, true); }
           if (ev.t === 5) { this.addShake(0.8); this.hud.showBanner('COLOSSO ABATIDO', 'Recompensa liberada', '#ffb02e', 4); }
           break;
@@ -781,7 +790,15 @@ export class Game {
     // flashlight: dim it when a surface is right in front of the lens to avoid blowing out
     {
       const hit = this.world.raycast(cam.position.x, cam.position.y, cam.position.z, fwdV.x, fwdV.y, fwdV.z, 4);
-      const d = hit.kind === -1 ? 4 : hit.t;
+      let d = hit.kind === -1 ? 4 : hit.t;
+      // bodies right in front of the lens count too (a zombie grabbing at the player)
+      for (const ep of this.enemyViews.positions()) {
+        const ex = ep.x - cam.position.x, ey = ep.y + 1.1 - cam.position.y, ez = ep.z - cam.position.z;
+        const along = ex * fwdV.x + ey * fwdV.y + ez * fwdV.z;
+        if (along <= 0 || along > d) continue;
+        const lat = Math.hypot(ex - fwdV.x * along, ey - fwdV.y * along, ez - fwdV.z * along);
+        if (lat < 0.9) d = Math.max(0.3, along - 0.35);
+      }
       const near = Math.min(1, Math.pow(Math.max(0.05, d) / 4, 1.6));
       this.flashNear += (near - this.flashNear) * Math.min(1, dt * 10);
       this.renderer.flashlight.intensity = this.flashlightOn && this.spectate < 0 ? 24 * Math.max(0.06, this.flashNear) : 0;

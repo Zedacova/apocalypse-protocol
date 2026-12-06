@@ -1,7 +1,9 @@
 import { CELL, PLAYER_RADIUS } from '../constants';
 import { ENEMY_DEFS, EnemyType } from '../enemies';
+import { armsLost, feetLost, handsLost, legsLost, ARM_L, ARM_R } from '../body';
 import {
-  ES_ATTACK, ES_CHARGE, ES_CHASE, ES_IDLE, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER, ES_THROW, ES_VENT,
+  EF_CRAWLING, EF_LIMP, EF_NOARM_L, EF_NOARM_R, EF_RUNNER, EF_WOUNDED,
+  ES_ATTACK, ES_CHARGE, ES_CHASE, ES_FALL, ES_IDLE, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER, ES_THROW, ES_VENT,
   PROJ_KINDS, PS_ALIVE,
 } from '../protocol';
 import { destroyProp, explode } from './combat';
@@ -9,6 +11,43 @@ import type { Simulation } from './Simulation';
 import type { SimEnemy, SimPlayer } from './types';
 
 const G = 22;
+
+/**
+ * Condition flags sent to clients. Conditions combine freely (a creature can limp AND miss an arm);
+ * they are derived from the integrity of every limb rather than stored as exclusive states.
+ */
+export function enemyFlags(e: SimEnemy): number {
+  let f = e.flags & ~(EF_RUNNER | EF_CRAWLING | EF_NOARM_L | EF_NOARM_R | EF_LIMP | EF_WOUNDED);
+  if (e.runner) f |= EF_RUNNER;
+  if (e.crawling) f |= EF_CRAWLING;
+  if (e.severed & ARM_L) f |= EF_NOARM_L;
+  if (e.severed & ARM_R) f |= EF_NOARM_R;
+  if (!e.crawling && (legsLost(e.severed) === 1 || feetLost(e.severed) > 0)) f |= EF_LIMP;
+  if (e.hp < e.maxHp * 0.5) f |= EF_WOUNDED;
+  return f;
+}
+
+/** Movement speed after injuries. */
+export function injuredSpeed(e: SimEnemy, base: number): number {
+  const legs = legsLost(e.severed);
+  if (e.crawling || legs >= 2) return Math.min(base * 0.4, e.type === EnemyType.Crawler ? 1.7 : 1.05);
+  if (legs === 1) return Math.min(base * 0.38, 1.25);
+  const feet = feetLost(e.severed);
+  if (feet) base *= feet === 2 ? 0.55 : 0.72;
+  return base;
+}
+
+/** Melee capability after injuries: no arms means it can only lunge and bite. */
+export function attackProfile(e: SimEnemy) {
+  const arms = armsLost(e.severed);
+  const hands = handsLost(e.severed);
+  let dmg = arms === 0 ? 1 : arms === 1 ? 0.75 : 0.55;
+  dmg *= 1 - 0.1 * hands;
+  let reach = arms >= 2 ? 0.7 : 1;
+  let wind = arms >= 2 ? 0.8 : arms === 1 ? 1.15 : 1;
+  if (e.crawling) { reach *= 0.85; dmg *= 0.8; wind *= 1.1; }
+  return { dmg, reach, wind, bite: arms >= 2 };
+}
 
 function setState(e: SimEnemy, s: number) {
   e.state = s;
@@ -71,7 +110,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
     const tAlive = tgt && tgt.state === PS_ALIVE ? tgt : null;
     let desiredX = 0, desiredZ = 0, speed = 0, faceTarget = false;
 
-    if (e.stagger > 0 && e.state !== ES_SPAWN && e.state !== ES_LEAP && e.state !== ES_VENT) {
+    if (e.stagger > 0 && e.state !== ES_SPAWN && e.state !== ES_LEAP && e.state !== ES_VENT && e.state !== ES_FALL) {
       e.stagger -= dt;
       if (e.state !== ES_STAGGER) setState(e, ES_STAGGER);
       if (e.stagger <= 0) setState(e, ES_CHASE);
@@ -109,6 +148,11 @@ export function updateEnemies(sim: Simulation, dt: number) {
       case ES_STAGGER:
         speed = 0;
         break;
+      case ES_FALL:
+        // knocked down: falls, struggles and gets back up (or starts crawling)
+        speed = 0;
+        if (e.stateT >= e.fallDur) setState(e, ES_CHASE);
+        break;
       case ES_ROAR: {
         speed = 0;
         faceTarget = true;
@@ -119,14 +163,15 @@ export function updateEnemies(sim: Simulation, dt: number) {
       }
       case ES_ATTACK: {
         faceTarget = true;
-        const wind = def.windup * windMult;
+        const prof = attackProfile(e);
+        const wind = def.windup * windMult * prof.wind;
         if (e.stateT >= wind && e.anim >= 0) {
           // resolve hit once
           e.anim = -1 - e.anim;
           if (tAlive) {
             const d = Math.hypot(tAlive.x - e.x, tAlive.z - e.z);
-            if (d <= def.reach + PLAYER_RADIUS + 0.35 && Math.abs(tAlive.y - e.y) < 2.2) {
-              sim.damagePlayer(tAlive, def.damage, e.x, e.z);
+            if (d <= def.reach * prof.reach + PLAYER_RADIUS + 0.35 && Math.abs(tAlive.y - e.y) < 2.2) {
+              sim.damagePlayer(tAlive, def.damage * prof.dmg, e.x, e.z);
             }
           }
           if (e.type === EnemyType.Brute) {
@@ -273,10 +318,10 @@ export function updateEnemies(sim: Simulation, dt: number) {
         const dx = tAlive.x - e.x, dz = tAlive.z - e.z;
         const dist = Math.hypot(dx, dz);
         const dy = tAlive.y - e.y;
-        speed = e.speed;
-        if (e.crawling) speed = Math.min(speed, 1.4);
+        speed = injuredSpeed(e, e.speed);
+        const mobile = legsLost(e.severed) === 0 && feetLost(e.severed) === 0 && !e.crawling;
         // attack
-        const reach = def.reach + PLAYER_RADIUS;
+        const reach = def.reach * attackProfile(e).reach + PLAYER_RADIUS;
         if (dist < reach && Math.abs(dy) < 2.0 && e.attackCd <= 0) {
           if (e.type === EnemyType.Boss) { setState(e, ES_SLAM); }
           else { setState(e, ES_ATTACK); sim.events.push({ e: 'attack', id: e.id }); }
@@ -285,7 +330,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
         }
         // specials
         const losCheck = (sim.tick + e.id) % 6 === 0;
-        if (e.type === EnemyType.Leaper && e.specialCd <= 0 && dist > 3.5 && dist < 11 && Math.abs(dy) < 2 && losCheck
+        if (e.type === EnemyType.Leaper && mobile && e.specialCd <= 0 && dist > 3.5 && dist < 11 && Math.abs(dy) < 2 && losCheck
           && sim.world.lineOfSight(e.x, e.y + 1.2, e.z, tAlive.x, tAlive.y + 1.2, tAlive.z)) {
           e.leapTx = tAlive.x - (dx / dist) * 0.8; e.leapTz = tAlive.z - (dz / dist) * 0.8;
           setState(e, ES_LEAP);
@@ -323,7 +368,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
           const fd = f ? f.at(e.x, e.z) : Infinity;
           if (fd < e.bestDist - 0.5) { e.bestDist = fd; e.lastProgress = sim.time; }
         } else { e.lastProgress = sim.time; }
-        if (e.type === EnemyType.Hunter && dist > 3.5 && dist < 16) {
+        if (e.type === EnemyType.Hunter && mobile && dist > 3.5 && dist < 16) {
           const px = -dz / dist, pz = dx / dist;
           const fx = tAlive.x + px * e.side * 3.5, fz = tAlive.z + pz * e.side * 3.5;
           const c = sim.world.cellAt(fx, fz);

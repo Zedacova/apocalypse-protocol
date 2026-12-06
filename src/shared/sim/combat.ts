@@ -1,6 +1,9 @@
 import { CELL, POINTS } from '../constants';
 import { ENEMY_DEFS, EnemyType, roundHealth } from '../enemies';
-import { EF_PHASE2, EF_PHASE3, ES_ROAR, PROJ_KINDS, PS_ALIVE, PS_DOWNED, type ClientMsg } from '../protocol';
+import {
+  PARTS, PART_CORE, PART_COUNT, POSE_PRONE, POSE_QUAD, POSE_STAND, Part, SEVER_MASK, bit, legsLost, localCapsules, partResist, rayCapsule, raySphere, severable,
+} from '../body';
+import { EF_PHASE2, EF_PHASE3, ES_FALL, ES_ROAR, ES_SPAWN, ES_VENT, FALL_CRAWL, FALL_GETUP, PROJ_KINDS, PS_ALIVE, PS_DOWNED, type ClientMsg } from '../protocol';
 import { GRENADE_DAMAGE, GRENADE_FUSE, GRENADE_RADIUS, MELEE_COOLDOWN, MELEE_DAMAGE, MELEE_RANGE, TIER_MULT, WEAPONS, fireInterval } from '../weapons';
 import { HIT_FLOOR, HIT_NONE, HIT_SECRET, type RayHit } from '../world';
 import type { Simulation } from './Simulation';
@@ -10,90 +13,68 @@ export const R_BODY = 0, R_HEAD = 1, R_LEGS = 2, R_CORE = 4;
 
 const tmpHit: RayHit = { t: 0, x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, kind: HIT_NONE, id: -1 };
 
-interface EnemyRayHit { t: number; e: SimEnemy; region: number }
+export interface EnemyRayHit { t: number; e: SimEnemy; region: number; part: number }
 
-function raySphere(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, cx: number, cy: number, cz: number, r: number): number {
-  const lx = ox - cx, ly = oy - cy, lz = oz - cz;
-  const b = lx * dx + ly * dy + lz * dz;
-  const c = lx * lx + ly * ly + lz * lz - r * r;
-  const disc = b * b - c;
-  if (disc < 0) return -1;
-  const t = -b - Math.sqrt(disc);
-  return t >= 0 ? t : c < 0 ? 0 : -1;
+/** Coarse region (hitmarkers, points, stats) of a body part. */
+export function partRegion(part: number): number {
+  if (part === Part.Head) return R_HEAD;
+  if (part === PART_CORE) return R_CORE;
+  if (part >= Part.ThighL) return R_LEGS;
+  return R_BODY;
 }
 
-function rayCylinder(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, cx: number, cz: number, r: number, y0: number, y1: number): number {
-  const lx = ox - cx, lz = oz - cz;
-  const a = dx * dx + dz * dz;
-  if (a < 1e-9) {
-    if (lx * lx + lz * lz > r * r) return -1;
-    if (dy > 0 && oy < y0) return (y0 - oy) / dy;
-    if (dy < 0 && oy > y1) return (y1 - oy) / dy;
-    return oy >= y0 && oy <= y1 ? 0 : -1;
-  }
-  const b = lx * dx + lz * dz;
-  const c = lx * lx + lz * lz - r * r;
-  const disc = b * b - a * c;
-  if (disc < 0) return -1;
-  const s = Math.sqrt(disc);
-  for (const t of [(-b - s) / a, (-b + s) / a]) {
-    if (t < 0) continue;
-    const y = oy + dy * t;
-    if (y >= y0 && y <= y1) return t;
-  }
-  // through the top cap
-  if (dy < 0) {
-    const t = (y1 - oy) / dy;
-    if (t >= 0) {
-      const x = ox + dx * t - cx, z = oz + dz * t - cz;
-      if (x * x + z * z <= r * r) return t;
-    }
-  }
-  return -1;
+/** Pose the authoritative hitboxes are laid out in. */
+export function enemyPose(e: SimEnemy): { pose: number; armsUp: boolean } {
+  if (e.type === EnemyType.Crawler && e.state !== ES_FALL) return { pose: POSE_QUAD, armsUp: false };
+  if (e.crawling || e.state === ES_FALL) return { pose: POSE_PRONE, armsUp: false };
+  return { pose: POSE_STAND, armsUp: e.type === EnemyType.Common && !e.runner };
 }
 
-/** Hitbox layout (head, body cylinder, boss cores). Shared with the client for debug rendering. */
-export function enemyHitShapes(e: SimEnemy) {
-  const def = ENEMY_DEFS[e.type];
-  const fx = Math.sin(e.yaw), fz = Math.cos(e.yaw);
-  let headY = def.headY, headF = 0, bodyH = def.headY - def.headR;
-  if (e.crawling) { headY = 0.45; headF = 0.5; bodyH = 0.55; }
-  if (e.type === EnemyType.Crawler) headF = 0.55;
-  if (e.type === EnemyType.Boss) headF = 0.25;
-  return {
-    head: { x: e.x + fx * headF, y: e.y + headY, z: e.z + fz * headF, r: def.headR * 1.15 },
-    body: { r: def.radius * 0.95, y0: e.y, y1: e.y + bodyH },
-    cores: e.type === EnemyType.Boss
-      ? [{ x: e.x + fx * 0.5, y: e.y + 2.05, z: e.z + fz * 0.5, r: 0.42 }, { x: e.x - fx * 0.52, y: e.y + 2.35, z: e.z - fz * 0.52, r: 0.42 }]
-      : [],
-  };
+const BOSS_CORES = [[0.5, 2.05], [-0.52, 2.35]];
+
+/** World-space capsule of a part (for tests / debug): [ax, ay, az, bx, by, bz, r] or null when severed. */
+export function partCapsule(e: SimEnemy, part: number): number[] | null {
+  if (e.severed & bit(part)) return null;
+  const { pose, armsUp } = enemyPose(e);
+  const c = localCapsules(e.type, pose, armsUp);
+  const cs = Math.cos(e.yaw), sn = Math.sin(e.yaw);
+  const k = part * 7;
+  const w = (x: number, y: number, z: number) => [e.x + x * cs + z * sn, e.y + y, e.z - x * sn + z * cs];
+  return [...w(c[k], c[k + 1], c[k + 2]), ...w(c[k + 3], c[k + 4], c[k + 5]), c[k + 6]];
 }
 
+/** Rays against every body-part capsule (and the boss cores). Severed parts no longer block shots. */
 export function rayEnemies(sim: Simulation, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxT: number): EnemyRayHit[] {
   const out: EnemyRayHit[] = [];
   for (const e of sim.enemies) {
     if (e.dead) continue;
-    // broad phase
-    const def = ENEMY_DEFS[e.type];
-    const lx = e.x - ox, lz = e.z - oz;
-    const along = lx * dx + lz * dz;
-    if (along < -2 || along > maxT + 2) continue;
-    const s = enemyHitShapes(e);
-    let best = Infinity, region = -1;
-    for (const c of s.cores) {
-      const t = raySphere(ox, oy, oz, dx, dy, dz, c.x, c.y, c.z, c.r);
-      if (t >= 0 && t < best) { best = t; region = R_CORE; }
+    const lx0 = e.x - ox, lz0 = e.z - oz;
+    const along = lx0 * dx + lz0 * dz;
+    if (along < -4 || along > maxT + 4) continue;
+    // ray in the creature's local frame (+Z forward)
+    const cs = Math.cos(e.yaw), sn = Math.sin(e.yaw);
+    const wx = ox - e.x, wz = oz - e.z;
+    const rox = wx * cs - wz * sn, roz = wx * sn + wz * cs, roy = oy - e.y;
+    const rdx = dx * cs - dz * sn, rdz = dx * sn + dz * cs;
+    const { pose, armsUp } = enemyPose(e);
+    const c = localCapsules(e.type, pose, armsUp);
+    const B = PART_COUNT * 7;
+    if (raySphere(rox, roy, roz, rdx, dy, rdz, c[B], c[B + 1], c[B + 2], c[B + 3]) < 0) continue;
+    let best = Infinity, part = -1;
+    if (e.type === EnemyType.Boss) {
+      for (const [f, y] of BOSS_CORES) {
+        const t = raySphere(rox, roy, roz, rdx, dy, rdz, 0, y, f, 0.42);
+        if (t >= 0 && t < best) { best = t; part = PART_CORE; }
+      }
     }
-    const th = raySphere(ox, oy, oz, dx, dy, dz, s.head.x, s.head.y, s.head.z, s.head.r);
-    if (th >= 0 && th < best) { best = th; region = R_HEAD; }
-    const tb = rayCylinder(ox, oy, oz, dx, dy, dz, e.x, e.z, s.body.r, s.body.y0, s.body.y1);
-    if (tb >= 0 && tb < best - 0.05) {
-      best = tb;
-      const y = oy + dy * tb;
-      region = y < e.y + (s.body.y1 - s.body.y0) * 0.42 && !e.crawling && e.type !== EnemyType.Crawler ? R_LEGS : R_BODY;
+    for (let p = 0; p < PART_COUNT; p++) {
+      if (e.severed & (1 << p)) continue;
+      const k = p * 7;
+      const t = rayCapsule(rox, roy, roz, rdx, dy, rdz, c[k], c[k + 1], c[k + 2], c[k + 3], c[k + 4], c[k + 5], c[k + 6]);
+      // the head wins close calls (it sits in front of the neck / shoulders)
+      if (t >= 0 && (t < best - (p === Part.Head ? -0.04 : 0))) { best = t; part = p; }
     }
-    if (region >= 0 && best <= maxT) out.push({ t: best, e, region });
-    void def;
+    if (part >= 0 && best <= maxT) out.push({ t: best, e, region: partRegion(part), part });
   }
   out.sort((a, b) => a.t - b.t);
   return out;
@@ -104,19 +85,94 @@ export function playerDamageMult(p: SimPlayer | null): number {
   return (1 + 0.25 * (p.upgrades.dmg ?? 0)) * (p.perks.has('overkill') ? 1.35 : 1);
 }
 
-function regionMult(e: SimEnemy, region: number, headMult: number): number {
-  if (e.type === EnemyType.Boss) return region === R_CORE ? 3 : region === R_HEAD ? 1.5 : 0.6;
-  if (e.type === EnemyType.Brute) return region === R_HEAD ? Math.min(headMult, 2.0) : 0.8;
-  if (region === R_HEAD) return headMult;
-  if (region === R_LEGS) return 0.8;
-  return 1;
+export function partMult(e: SimEnemy, part: number, headMult: number): number {
+  if (e.type === EnemyType.Boss) return part === PART_CORE ? 3 : part === Part.Head ? 1.5 : 0.6;
+  if (part === Part.Head) return e.type === EnemyType.Brute ? Math.min(headMult, 2.0) : headMult;
+  if (part < 0 || part >= PART_COUNT) return 1;
+  const m = PARTS[part].mult;
+  return e.type === EnemyType.Brute ? Math.min(1, m) * 0.8 : m;
+}
+
+/** Knocks the creature down; it gets back up (or keeps crawling) after `dur`. */
+export function knockDown(sim: Simulation, e: SimEnemy, dur: number) {
+  if (e.type === EnemyType.Boss || e.type === EnemyType.Brute) return;
+  if (e.state === ES_SPAWN || e.state === ES_VENT) return;
+  e.state = ES_FALL;
+  e.stateT = 0;
+  e.fallDur = dur;
+  e.stagger = 0;
+  if (e.anim < 0) e.anim = -1 - e.anim;
+  void sim;
+}
+
+/** Removes a limb (and everything attached below it). The creature keeps living. */
+export function severPart(sim: Simulation, e: SimEnemy, part: number, dx: number, dy: number, dz: number, explosive = false) {
+  if (!severable(e.type, part) || (e.severed & bit(part))) return false;
+  const legsBefore = legsLost(e.severed);
+  e.severed |= SEVER_MASK[part];
+  for (let p = 0; p < PART_COUNT; p++) if (SEVER_MASK[part] & bit(p)) e.partHp[p] = Math.min(e.partHp[p], 0);
+  sim.events.push({ e: 'sever', id: e.id, pt: part, dx: +dx.toFixed(2), dy: +dy.toFixed(2), dz: +dz.toFixed(2), ex: explosive });
+  const legs = legsLost(e.severed);
+  if (legs > legsBefore) {
+    if (legs >= 2) {
+      e.crawling = true;
+      if (e.type !== EnemyType.Crawler) knockDown(sim, e, FALL_CRAWL);
+    } else if (e.type !== EnemyType.Crawler) knockDown(sim, e, FALL_GETUP);
+  }
+  return true;
+}
+
+/**
+ * Applies damage to one body part: part health, wound level, dismemberment, decapitation and critical torso hits.
+ * Returns true when the hit is fatal regardless of the creature's remaining health (head destroyed / decapitated).
+ */
+export function woundPart(sim: Simulation, e: SimEnemy, part: number, raw: number, kind: string,
+  hx: number, hy: number, hz: number, dx: number, dy: number, dz: number): boolean {
+  if (part < 0 || part >= PART_COUNT || e.dead || e.invuln > 0) return false;
+  if (e.severed & bit(part)) return false;
+  const pd = raw * (1 - partResist(e.type, part));
+  const max = PARTS[part].hp * e.maxHp;
+  e.partHp[part] -= pd;
+  e.partHits[part]++;
+  const lost = 1 - Math.max(0, e.partHp[part]) / max;
+  const hits = e.partHits[part];
+  const lv = Math.max(e.wound[part], lost >= 0.7 || hits >= 4 ? 3 : lost >= 0.34 || hits >= 2 ? 2 : 1);
+  e.wound[part] = lv;
+  if (kind === 'bullet' || kind === 'melee') {
+    sim.events.push({
+      e: 'wound', id: e.id, pt: part, x: +hx.toFixed(2), y: +hy.toFixed(2), z: +hz.toFixed(2),
+      dx: +dx.toFixed(2), dy: +dy.toFixed(2), dz: +dz.toFixed(2), lv, big: raw > 160 || raw > e.maxHp * 0.45, k: kind === 'melee' ? 1 : 0,
+    });
+  }
+  if (e.partHp[part] > 0 || e.type === EnemyType.Boss) return false;
+  if (part === Part.Head) { e.headGone = 1; return true; }
+  if (part === Part.Neck) { e.headGone = 2; return true; }
+  if (severable(e.type, part)) { severPart(sim, e, part, dx, dy, dz, kind === 'explosive'); return false; }
+  if ((part === Part.Chest || part === Part.Abdomen) && !(e.critMask & bit(part))) {
+    e.critMask |= bit(part);
+    if (!e.crawling) knockDown(sim, e, FALL_GETUP);
+  }
+  return false;
+}
+
+const BLAST_PARTS = [Part.UpperArmL, Part.UpperArmR, Part.ForeArmL, Part.ForeArmR, Part.ThighL, Part.ThighR, Part.ShinL, Part.ShinR, Part.FootL, Part.FootR, Part.HandL, Part.HandR];
+
+/** Blast damage tears at the limbs (low parts take more), which is how explosions leave crawlers behind. */
+function blastWounds(sim: Simulation, e: SimEnemy, dmg: number, dx: number, dz: number) {
+  if (e.type === EnemyType.Boss) return;
+  for (const p of BLAST_PARTS) {
+    if (e.severed & bit(p)) continue;
+    const low = p >= Part.ThighL ? 1.15 : 0.8;
+    woundPart(sim, e, p, dmg * low * sim.rng.range(0.1, 0.75), 'explosive', e.x, e.y, e.z, dx, 0.6, dz);
+  }
+  woundPart(sim, e, Part.Chest, dmg * 0.3, 'explosive', e.x, e.y, e.z, dx, 0.6, dz);
 }
 
 export function damageEnemy(sim: Simulation, e: SimEnemy, dmg: number, p: SimPlayer | null, region: number, kind: string,
-  ix: number, iy: number, iz: number, hx: number, hy: number, hz: number, award = true): boolean {
+  ix: number, iy: number, iz: number, hx: number, hy: number, hz: number, award = true, part = -1, fatal = false): boolean {
   if (e.dead) return false;
   if (e.invuln > 0) {
-    sim.events.push({ e: 'hit', id: e.id, p: p ? p.id : -1, dmg: 0, r: region, x: hx, y: hy, z: hz, crit: false });
+    sim.events.push({ e: 'hit', id: e.id, p: p ? p.id : -1, dmg: 0, r: region, x: hx, y: hy, z: hz, crit: false, pt: part });
     return false;
   }
   let d = dmg;
@@ -124,20 +180,25 @@ export function damageEnemy(sim: Simulation, e: SimEnemy, dmg: number, p: SimPla
   if (p && (kind === 'bullet' || kind === 'melee') && sim.rng.chance(0.1 * (p.upgrades.crit ?? 0))) { d *= 2; crit = true; }
   if (sim.buffs.insta > 0 && e.type !== EnemyType.Boss && e.type !== EnemyType.Brute) d = Math.max(d, e.hp + 1);
   const before = e.hp;
+  if (fatal) d = Math.max(d, e.hp + 1);
   e.hp -= d;
   if (p) p.stats.damage += Math.round(Math.min(before, d));
-  sim.events.push({ e: 'hit', id: e.id, p: p ? p.id : -1, dmg: Math.round(d), r: region, x: hx, y: hy, z: hz, crit });
+  if (part >= 0) e.lastPart = part;
+  sim.events.push({ e: 'hit', id: e.id, p: p ? p.id : -1, dmg: Math.round(d), r: region, x: +hx.toFixed(2), y: +hy.toFixed(2), z: +hz.toFixed(2), crit, pt: part });
   if (e.hp <= 0) {
+    // a heavy round to the head bursts it
+    if (region === R_HEAD && !e.headGone && e.type !== EnemyType.Boss && d >= e.maxHp * 0.5) e.headGone = 1;
     sim.killEnemyBy(e, p, region, ix, iy, iz, kind);
     return true;
   }
   if (p && award) sim.give(p, POINTS.hit, false);
   // reactions
   const def = ENEMY_DEFS[e.type];
-  if (d > e.maxHp * 0.22 && def.knockbackResist < 0.5 && sim.rng.chance(0.6)) e.stagger = 0.3;
-  if (kind === 'explosive' && e.type === EnemyType.Common && !e.crawling && sim.rng.chance(0.35)) {
-    e.crawling = true;
-    e.speed *= 0.4;
+  if (e.state !== ES_FALL && def.knockbackResist < 0.5) {
+    // region-specific reactions: head snaps, leg hits make it stumble, heavy hits stagger
+    if (d > e.maxHp * 0.22 && sim.rng.chance(0.6)) e.stagger = 0.3;
+    else if (region === R_LEGS && d > e.maxHp * 0.12 && sim.rng.chance(0.4)) e.stagger = 0.35;
+    else if (region === R_HEAD && d > e.maxHp * 0.15 && sim.rng.chance(0.5)) e.stagger = 0.22;
   }
   if (e.type === EnemyType.Boss) {
     const f = e.hp / e.maxHp;
@@ -171,7 +232,18 @@ export function killEnemy(sim: Simulation, e: SimEnemy, p: SimPlayer | null, reg
     if (p.upgrades.vamp && p.state === PS_ALIVE) p.hp = Math.min(p.maxHp, p.hp + 6 * p.upgrades.vamp);
   }
   const explosive = kind === 'explosive' || kind === 'nuke';
-  sim.events.push({ e: 'kill', id: e.id, p: p ? p.id : -1, r: region, ix, iy, iz, t: e.type, ex: explosive, pts });
+  // what the corpse loses at death (limbs already shot off stay off)
+  let cut = 0;
+  if (e.headGone === 1) cut |= bit(Part.Head);
+  else if (e.headGone === 2) cut |= bit(Part.Neck);
+  else if (region === R_HEAD && e.type !== EnemyType.Boss) cut |= sim.rng.chance(0.55) ? bit(Part.Head) : sim.rng.chance(0.4) ? bit(Part.Neck) : 0;
+  if (explosive && e.type !== EnemyType.Boss) {
+    for (const q of [Part.UpperArmL, Part.UpperArmR, Part.ThighL, Part.ThighR]) {
+      if (severable(e.type, q) && sim.rng.chance(q >= Part.ThighL ? 0.4 : 0.5)) cut |= bit(q);
+    }
+    if (sim.rng.chance(0.25)) cut |= bit(Part.Neck);
+  }
+  sim.events.push({ e: 'kill', id: e.id, p: p ? p.id : -1, r: region, ix: +ix.toFixed(2), iy: +iy.toFixed(2), iz: +iz.toFixed(2), t: e.type, ex: explosive, pts, pt: e.lastPart ?? -1, cut });
   if (e.type === EnemyType.Boss) {
     sim.bossAlive = false;
     for (const q of sim.players.values()) {
@@ -258,7 +330,8 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
   }
 
   const ends: number[] = [];
-  const hitEnemies = new Map<SimEnemy, { dmg: number; region: number; x: number; y: number; z: number }>();
+  // per-enemy aggregate (one damage / points / hitmarker per shot), while every pellet wounds its own body part
+  const hitEnemies = new Map<SimEnemy, { dmg: number; region: number; part: number; x: number; y: number; z: number; fatal: boolean }>();
   let anyHit = false;
   for (let k = 0; k < def.pellets; k++) {
     const [px, py, pz] = perturb(sim, dx, dy, dz, spread);
@@ -271,11 +344,15 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
     for (const h of hits) {
       const dist = h.t;
       const rangeMult = dist <= def.range ? 1 : Math.max(0.55, 1 - ((dist - def.range) / Math.max(1, def.maxRange - def.range)) * 0.45);
-      const dmg = def.damage * dmgMult * regionMult(h.e, h.region, def.headMult) * rangeMult * falloffMult;
+      const raw = def.damage * dmgMult * rangeMult * falloffMult;
+      const dmg = raw * partMult(h.e, h.part, def.headMult);
       const hx = m.ox + px * h.t, hy = m.oy + py * h.t, hz = m.oz + pz * h.t;
+      const fatal = woundPart(sim, h.e, h.part, raw, 'bullet', hx, hy, hz, px, py, pz);
       const agg = hitEnemies.get(h.e);
-      if (agg) { agg.dmg += dmg; if (h.region === R_HEAD) agg.region = R_HEAD; }
-      else hitEnemies.set(h.e, { dmg, region: h.region, x: hx, y: hy, z: hz });
+      if (agg) {
+        agg.dmg += dmg; agg.fatal ||= fatal;
+        if (h.region === R_HEAD) { agg.region = R_HEAD; agg.part = h.part; }
+      } else hitEnemies.set(h.e, { dmg, region: h.region, part: h.part, x: hx, y: hy, z: hz, fatal });
       anyHit = true;
       if (pierce-- <= 0) { endT = h.t; endKind = 1; break; }
       falloffMult *= 0.75;
@@ -290,7 +367,7 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
   sim.events.push({ e: 'shot', p: p.id, w: w.id, tier: w.tier, o: [+m.ox.toFixed(2), +m.oy.toFixed(2), +m.oz.toFixed(2)], ends });
 
   for (const [e, h] of hitEnemies) {
-    const killed = damageEnemy(sim, e, h.dmg, p, h.region, 'bullet', dx, dy, dz, h.x, h.y, h.z, true);
+    const killed = damageEnemy(sim, e, h.dmg, p, h.region, 'bullet', dx, dy, dz, h.x, h.y, h.z, true, h.part, h.fatal);
     if (def.chain) {
       chainArc(sim, p, e, h.x, h.y, h.z, def.chain.targets + w.tier, def.chain.radius, h.dmg * def.chain.falloff, def.chain.falloff, [m.ox, m.oy - 0.15, m.oz]);
     } else if (!killed && p.upgrades.static && sim.rng.chance(0.12 * p.upgrades.static)) {
@@ -317,7 +394,7 @@ function chainArc(sim: Simulation, p: SimPlayer, first: SimEnemy, x: number, y: 
     hit.add(best);
     const ny = best.y + Math.min(1.2, ENEMY_DEFS[best.type].height * 0.6);
     pts.push(+best.x.toFixed(2), +ny.toFixed(2), +best.z.toFixed(2));
-    damageEnemy(sim, best, d, p, R_BODY, 'electric', best.x - cx, 0, best.z - cz, best.x, ny, best.z, true);
+    damageEnemy(sim, best, d, p, R_BODY, 'electric', best.x - cx, 0, best.z - cz, best.x, ny, best.z, true, Part.Chest);
     cx = best.x; cy = ny; cz = best.z;
     d *= falloff;
   }
@@ -355,8 +432,13 @@ export function doMelee(sim: Simulation, p: SimPlayer, dx: number, dz: number) {
   }
   sim.events.push({ e: 'melee', p: p.id, hit: !!best });
   if (best) {
-    const def = ENEMY_DEFS[best.type];
-    damageEnemy(sim, best, MELEE_DAMAGE * playerDamageMult(p), p, R_BODY, 'melee', fx, 0.2, fz, best.x, best.y + def.height * 0.6, best.z, true);
+    const raw = MELEE_DAMAGE * playerDamageMult(p);
+    // the blade lands where the creature's torso / head is in front of the player
+    const part = best.crawling || best.state === ES_FALL ? Part.Head : sim.rng.chance(0.5) ? Part.Chest : sim.rng.chance(0.5) ? Part.Abdomen : (sim.rng.chance(0.5) ? Part.UpperArmL : Part.UpperArmR);
+    const cap = partCapsule(best, part) ?? partCapsule(best, Part.Chest);
+    const hx = cap ? (cap[0] + cap[3]) / 2 : best.x, hy = cap ? (cap[1] + cap[4]) / 2 : best.y + 1, hz = cap ? (cap[2] + cap[5]) / 2 : best.z;
+    const fatal = woundPart(sim, best, part, raw, 'melee', hx, hy, hz, fx, 0.1, fz);
+    damageEnemy(sim, best, raw * (part === Part.Head ? 1.5 : 1), p, partRegion(part), 'melee', fx, 0.2, fz, hx, hy, hz, true, part, fatal);
     return;
   }
   // secret walls can be smashed
@@ -398,6 +480,8 @@ export function explode(sim: Simulation, x: number, y: number, z: number, radius
       if (!sim.world.lineOfSight(x, y + 0.15, z, e.x, ey, e.z)) continue;
       const f = 1 - Math.max(0, d / radius) * 0.6;
       const mult = e.type === EnemyType.Boss ? 0.6 : 1;
+      const ex = e.x - x, ez = e.z - z, el = Math.hypot(ex, ez) || 1;
+      blastWounds(sim, e, dmg * f * mult, ex / el, ez / el);
       damageEnemy(sim, e, dmg * f * mult, owner, R_BODY, kind === 'blast' ? 'blast' : 'explosive', e.x - x, 0.6, e.z - z, e.x, ey, e.z, true);
     }
     if (selfDamage && owner && owner.state === PS_ALIVE) {
@@ -456,7 +540,8 @@ export function updateProjectiles(sim: Simulation, dt: number) {
         if (eh.length) {
           const hit = eh[0];
           const hx = q.x + dx * hit.t, hy = q.y + dy * hit.t, hz = q.z + dz * hit.t;
-          damageEnemy(sim, hit.e, q.damage * (hit.region === R_HEAD ? 1.5 : 1), owner, hit.region, 'bullet', dx, dy, dz, hx, hy, hz, true);
+          const fatal = woundPart(sim, hit.e, hit.part, q.damage, 'bullet', hx, hy, hz, dx, dy, dz);
+          damageEnemy(sim, hit.e, q.damage * (hit.region === R_HEAD ? 1.5 : 1), owner, hit.region, 'bullet', dx, dy, dz, hx, hy, hz, true, hit.part, fatal);
           explode(sim, hx, hy, hz, q.radius, q.splash, owner, 'explosive', kind === 'grenade');
           done = true;
           break;

@@ -81,9 +81,15 @@ describe('multiplayer server', () => {
     // the match clock waits for every client to finish loading
     await new Promise((r) => setTimeout(r, 300));
     expect(b.msgs.filter((m) => m.t === 'snap').every((m) => m.t === 'snap' && m.s.time === 0)).toBe(true);
+    // ...and tells the clients how many players are still loading
+    expect((b.msgs.filter((m) => m.t === 'snap').at(-1) as Extract<ServerMsg, { t: 'snap' }>).wait).toBe(2);
     a.send({ t: 'loaded' });
+    await b.wait((m) => m.t === 'snap' && m.wait === 1);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(b.msgs.filter((m) => m.t === 'snap').every((m) => m.t === 'snap' && m.s.time === 0)).toBe(true);
     b.send({ t: 'loaded' });
-    await b.wait((m) => m.t === 'snap' && m.s.time > 0.2);
+    const go = await b.wait<Extract<ServerMsg, { t: 'snap' }>>((m) => m.t === 'snap' && m.s.time > 0.2);
+    expect(go.wait).toBeUndefined();
 
     // a third client cannot join a match in progress
     const c = new TestClient();

@@ -25,7 +25,8 @@ export class Room {
   private loaded = new Set<number>();
   private loadWait = 0;
   /** Seconds the server waits for slow clients to finish building the map before the match clock runs. */
-  static LOAD_TIMEOUT = 30;
+  /** seconds the match clock waits for slow clients (first frame / shader compile on weak GPUs) */
+  static LOAD_TIMEOUT = 45;
   onEmpty: (() => void) | null = null;
 
   constructor(code: string) {
@@ -118,13 +119,14 @@ export class Room {
     const sim = this.sim;
     if (!sim) return;
     // hold the match clock until every client has built the map (or the timeout passes)
-    const waiting = this.loadWait < Room.LOAD_TIMEOUT && [...this.clients.keys()].some((id) => !this.loaded.has(id));
+    const loading = this.loadWait < Room.LOAD_TIMEOUT ? [...this.clients.keys()].filter((id) => !this.loaded.has(id)).length : 0;
+    const waiting = loading > 0;
     if (waiting) this.loadWait += TICK_DT;
     else sim.step(TICK_DT);
     this.snapAcc += TICK_DT;
     if (this.snapAcc >= 1 / SNAPSHOT_RATE - 1e-6) {
       this.snapAcc = 0;
-      const data = JSON.stringify({ t: 'snap', s: sim.snapshot() } satisfies ServerMsg);
+      const data = JSON.stringify((waiting ? { t: 'snap', s: sim.snapshot(), wait: loading } : { t: 'snap', s: sim.snapshot() }) satisfies ServerMsg);
       for (const c of this.clients.values()) if (c.ws.readyState === 1) c.ws.send(data);
     }
     if (sim.over) {

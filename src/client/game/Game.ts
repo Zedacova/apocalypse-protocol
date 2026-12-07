@@ -174,7 +174,10 @@ export class Game {
   }
 
   start() {
-    this.t.send({ t: 'loaded' });
+    // 'loaded' is sent from frame() once the first frames are on screen: building the scene is quick,
+    // but the first render compiles every shader and can take seconds on weak GPUs
+    this.loadedSent = false;
+    this.framesDrawn = 0;
     this.running = true;
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -215,7 +218,7 @@ export class Game {
   // ------------------------------------------------------------------ network
   /** Routed in by the app for every in-match server message. */
   receive(m: ServerMsg) {
-    if (m.t === 'snap') this.onSnapshot(m.s);
+    if (m.t === 'snap') { this.othersLoading = m.wait ?? 0; this.onSnapshot(m.s); }
     else if (m.t === 'error') this.hud.message(m.msg, '#ff6a5a');
     else if (m.t === 'left') this.o.onDisconnect(m.reason);
   }
@@ -643,7 +646,18 @@ export class Game {
       console.error(err);
     }
     this.input.endFrame();
+    if (!this.loadedSent && ++this.framesDrawn >= Game.FRAMES_BEFORE_READY) {
+      this.loadedSent = true;
+      this.t.send({ t: 'loaded' });
+    }
   };
+
+  /** frames that must be drawn before telling the server this client is ready */
+  static readonly FRAMES_BEFORE_READY = 3;
+  private loadedSent = false;
+  private framesDrawn = 0;
+  /** players the server is still waiting for (match clock on hold) */
+  private othersLoading = 0;
 
   private step(dt: number) {
     const s = this.latest;
@@ -847,6 +861,7 @@ export class Game {
         canAfford: prompt ? prompt.afford : true, holdProgress,
         spread: def ? (((this.ads > 0.5 ? def.adsSpread : def.spread) * (this.ctrl.sprinting ? 1.6 : 1) * (me?.perks.includes('steady') ? 0.45 : 1)) * 900 + this.spreadKick * 14 + this.ctrl.speed * 1.2) : 4,
         ads: this.ads, scoped, spectating: spectName, fps: this.fps, showFps: this.prefs.showFps, ping: 'rtt' in this.t ? (this.t as unknown as { rtt: number }).rtt : 0,
+        loading: this.othersLoading,
       };
       this.hud.update(dt, s, me, this.myId, L);
     }

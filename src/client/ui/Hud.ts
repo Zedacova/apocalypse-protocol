@@ -48,6 +48,8 @@ export interface HudLocal {
   fps: number;
   showFps: boolean;
   ping: number;
+  /** players the server is still waiting for before the match clock starts */
+  loading: number;
 }
 
 /** Minimal modern DOM HUD. */
@@ -260,7 +262,7 @@ export class Hud {
     if (boss) this.bossFill.style.width = boss[6] / 10 + '%';
     // center phase timer
     let centerText = '';
-    if (s.phase === 0) centerText = `A infecção chega em ${Math.ceil(s.phaseT)}`;
+    if (s.phase === 0) centerText = L.loading > 0 ? `Aguardando ${L.loading === 1 ? '1 jogador carregar' : L.loading + ' jogadores carregarem'}…` : `A infecção chega em ${Math.ceil(s.phaseT)}`;
     else if (s.phase === 2) centerText = `Próxima rodada em ${Math.ceil(s.phaseT)}`;
     if (L.spectating) centerText = `Espectando ${L.spectating} — você volta na próxima rodada`;
     if (me && me.st === PS_DOWNED) centerText = me.rv > 0 ? 'SENDO REANIMADO...' : `INCAPACITADO — sangrando: ${Math.ceil(me.bleed)}s`;

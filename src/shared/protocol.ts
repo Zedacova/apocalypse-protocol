@@ -172,6 +172,7 @@ export type ServerMsg =
   | { t: 'lobby'; code: string; host: number; you: number; players: LobbyPlayer[]; settings: MatchSettings }
   | { t: 'error'; msg: string }
   | { t: 'start'; settings: MatchSettings; you: number; players: PlayerInfo[] }
-  | { t: 'snap'; s: Snapshot }
+  /** `wait`: players still loading the map (the match clock is on hold while > 0) */
+  | { t: 'snap'; s: Snapshot; wait?: number }
   | { t: 'pong'; time: number }
   | { t: 'left'; reason: string };

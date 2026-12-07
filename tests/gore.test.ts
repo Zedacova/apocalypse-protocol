@@ -101,9 +101,10 @@ describe('localized damage', () => {
   });
 
   it('wounds worsen progressively with repeated hits on the same spot and are synced in the snapshot', () => {
-    const { sim, p } = setup();
+    // round 3: one pistol round takes roughly a quarter of the chest's integrity
+    const { sim, p } = setup(3);
     const e = enemyInFront(sim, p);
-    e.hp = 1e6; // part health stays the round-1 value
+    e.hp = 1e6; // part health stays the spawn value
     const levels: number[] = [];
     for (let k = 0; k < 3; k++) {
       const w = shoot(sim, p, e, Part.Chest).find((q) => q.e === 'wound') as Extract<GameEvent, { e: 'wound' }>;

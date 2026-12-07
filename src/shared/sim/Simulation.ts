@@ -2,7 +2,8 @@ import {
   BASE_HP, BLEEDOUT_TIME, CELL, CHARACTER_IDS, CROUCH_EYE_HEIGHT, DOWNED_EYE_HEIGHT, DOWNED_SPEED, EYE_HEIGHT, INTERACT_RANGE,
   MAX_ALIVE_ENEMIES, MAX_WEAPONS, POINTS, REVIVE_RANGE, REVIVE_TIME, ROGUELITE_EVERY, SPRINT_SPEED,
 } from '../constants';
-import { ENEMY_DEFS, EnemyType, isBossRound, roundEnemyCount, roundHealth, runnerChance, spawnInterval } from '../enemies';
+import { DIFFICULTY, GAITS, HORDE, SPEED, lateSpeedMult, pickGait } from '../balance';
+import { ENEMY_DEFS, EnemyType, enemyHealth, isBossRound, roundEnemyCount, spawnInterval } from '../enemies';
 import { generateMap, type MapData } from '../mapgen';
 import { FlowField } from '../nav';
 import { PERKS } from '../perks';
@@ -404,7 +405,7 @@ export class Simulation {
   damagePlayer(p: SimPlayer, dmg: number, fx: number, fz: number) {
     if (p.state !== PS_ALIVE || this.over) return;
     let d = dmg * Math.pow(0.88, p.upgrades.armor ?? 0);
-    if (this.settings.difficulty === 'hard') d *= 1.3;
+    d *= DIFFICULTY[this.settings.difficulty].damage;
     p.hp -= d;
     p.lastDamage = this.time;
     this.events.push({ e: 'hurt', p: p.id, dmg: Math.round(d), fx, fz });
@@ -483,7 +484,7 @@ export class Simulation {
     if (this.phase !== PHASE_ACTIVE) return;
     // spawning
     const alive = this.enemies.length;
-    const cap = Math.min(MAX_ALIVE_ENEMIES, 20 + this.players.size * 2);
+    const cap = Math.min(MAX_ALIVE_ENEMIES, HORDE.aliveBase + this.players.size * HORDE.alivePerPlayer);
     this.spawnTimer -= dt;
     if (this.toSpawn > 0 && alive < cap && this.spawnTimer <= 0) {
       if (this.spawnEnemy(this.pickSpawnType())) {
@@ -499,7 +500,7 @@ export class Simulation {
     // anti-stall: if the last few enemies linger, make them sprint
     if (this.toSpawn <= 0 && this.enemies.length <= 3) {
       this.roundStallTimer += dt;
-      if (this.roundStallTimer > 45) for (const e of this.enemies) { e.runner = true; e.speed = Math.max(e.speed, 5); }
+      if (this.roundStallTimer > SPEED.stallTime) for (const e of this.enemies) { e.runner = true; e.speed = Math.max(e.speed, SPEED.stallSpeed); }
     } else this.roundStallTimer = 0;
   }
 
@@ -557,7 +558,7 @@ export class Simulation {
     return this.rng.weighted(types, (t) => {
       const d = ENEMY_DEFS[t];
       if (r < d.introRound) return 0;
-      if (t === EnemyType.Brute && alive(EnemyType.Brute) >= 1 + Math.floor((r - 10) / 8)) return 0;
+      if (t === EnemyType.Brute && alive(EnemyType.Brute) >= HORDE.bruteMaxBase + Math.floor((r - d.introRound) / HORDE.bruteEvery)) return 0;
       if (t === EnemyType.Common) return d.weight;
       return d.weight * Math.min(1.6, 0.6 + (r - d.introRound) * 0.08);
     });
@@ -568,22 +569,21 @@ export class Simulation {
     if (!sp) return null;
     const def = ENEMY_DEFS[type];
     const r = this.round;
-    let hp = roundHealth(r) * def.hpMult;
-    if (type === EnemyType.Brute) hp = roundHealth(r) * 4 + 1500;
-    if (type === EnemyType.Boss) {
-      hp = 26000 * (1 + 0.6 * (this.players.size - 1)) * (1 + 0.5 * this.bossCount);
-      this.bossCount++;
-    }
-    if (this.settings.difficulty === 'hard') hp *= 1.35;
-    const runner = type === EnemyType.Common ? this.rng.chance(runnerChance(r)) : true;
-    const baseSpeed = type === EnemyType.Common
-      ? (runner ? def.runSpeed * this.rng.range(0.85, 1.12) : def.walkSpeed * this.rng.range(0.85, 1.3))
-      : def.runSpeed * this.rng.range(0.92, 1.08);
+    // every number comes from balance.ts, applied exactly once here
+    const hp = enemyHealth(type, r, this.settings.difficulty, this.players.size, this.bossCount);
+    if (type === EnemyType.Boss) this.bossCount++;
+    let speed: number, runner = true;
+    if (type === EnemyType.Common) {
+      const g = GAITS[pickGait(r, this.rng.next())];
+      speed = this.rng.range(g.min, g.max);
+      runner = g !== GAITS.walker;
+    } else speed = this.rng.range(def.speedMin, def.speedMax);
+    speed = Math.min(SPEED.cap, speed * lateSpeedMult(r) * DIFFICULTY[this.settings.difficulty].speed);
     const cx = (sp.cell % this.map.w + 0.5) * CELL, cz = (Math.floor(sp.cell / this.map.w) + 0.5) * CELL;
     const e: SimEnemy = {
       id: this.nextId++, type, x: sp.x + sp.nx * 0.2, y: this.world.floorAt(cx, cz), z: sp.z + sp.nz * 0.2,
       vx: 0, vy: 0, vz: 0, yaw: Math.atan2(sp.nx, sp.nz), hp, maxHp: hp, state: ES_SPAWN, stateT: 0, target: -1,
-      speed: Math.min(baseSpeed * (1 + Math.max(0, r - 20) * 0.01), def.runSpeed * 1.25), runner, crawling: false, flags: 0,
+      speed, runner, crawling: false, flags: 0,
       attackCd: 0, specialCd: 2 + this.rng.next() * 3, grounded: true, spawnX: cx, spawnZ: cz, lastProgress: this.time, bestDist: Infinity,
       side: this.rng.chance(0.5) ? 1 : -1, phase: 1, ox: sp.x, oz: sp.z, leapTx: 0, leapTz: 0, invuln: 0, stagger: 0, dead: false, anim: this.rng.int(0, 255),
       partHp: PARTS.map((d) => d.hp * hp), partHits: new Array(PART_COUNT).fill(0), wound: new Array(PART_COUNT).fill(0),

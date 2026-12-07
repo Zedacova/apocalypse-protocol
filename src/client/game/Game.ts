@@ -738,6 +738,7 @@ export class Game {
     // ---------------- world views
     const interp = this.interpolated();
     if (interp) {
+      if (this.latest) this.enemyViews.round = this.latest.round;
       this.enemyViews.sync(interp.enemies, dt, cam.position);
       this.playerViews.update(interp.players, this.myId, dt, this.spectate);
     }

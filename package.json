@@ -9,7 +9,8 @@
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc --noEmit && vite build && node scripts/copy-site.mjs",
     "start": "tsx src/server/server.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "balance": "tsx scripts/balance-table.ts"
   },
   "dependencies": {
     "three": "^0.187.0",

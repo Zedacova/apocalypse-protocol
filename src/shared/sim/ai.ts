@@ -1,4 +1,5 @@
 import { CELL, PLAYER_RADIUS } from '../constants';
+import { GAITS, SPEED, aggression } from '../balance';
 import { ENEMY_DEFS, EnemyType } from '../enemies';
 import { armsLost, feetLost, handsLost, legsLost, ARM_L, ARM_R } from '../body';
 import {
@@ -81,8 +82,9 @@ function chooseTarget(sim: Simulation, e: SimEnemy): SimPlayer | null {
 
 export function updateEnemies(sim: Simulation, dt: number) {
   const round = sim.round;
-  const aggro = Math.max(0.55, 1 - round * 0.015);
-  const windMult = Math.max(0.7, 1 - round * 0.01);
+  const agg = aggression(round);
+  const aggro = agg.cooldown;
+  const windMult = agg.windup;
   // spatial buckets for separation
   const buckets = new Map<number, SimEnemy[]>();
   for (const e of sim.enemies) {
@@ -420,7 +422,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
     }
     const sepK = e.type === EnemyType.Boss ? 0.5 : 3.5;
     tvx += sx * sepK; tvz += sz * sepK;
-    const accel = e.type === EnemyType.Boss ? 3 : 9;
+    const accel = e.type === EnemyType.Boss || e.type === EnemyType.Brute ? SPEED.heavyAccel : SPEED.accel;
     const k = Math.min(1, accel * dt);
     e.vx += (tvx - e.vx) * k;
     e.vz += (tvz - e.vz) * k;
@@ -444,7 +446,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
     if (e.y > fl + 0.05) { e.vy -= G * dt; e.y = Math.max(fl, e.y + e.vy * dt); }
     else { e.y = fl; e.vy = 0; }
     // facing
-    const turn = (e.type === EnemyType.Boss ? 2.2 : 7) * dt;
+    const turn = (e.type === EnemyType.Boss ? SPEED.bossTurnRate : SPEED.turnRate) * dt;
     if (faceTarget && tAlive) e.yaw = angleTo(e.yaw, Math.atan2(tAlive.x - e.x, tAlive.z - e.z), turn);
     else if (Math.hypot(e.vx, e.vz) > 0.3) e.yaw = angleTo(e.yaw, Math.atan2(e.vx, e.vz), turn);
   }
@@ -486,7 +488,7 @@ function bossSpecial(sim: Simulation, e: SimEnemy, t: SimPlayer, dist: number) {
       const n = 3 + sim.players.size;
       for (let i = 0; i < n; i++) {
         const m = sim.spawnEnemy(EnemyType.Common, { x: e.x, z: e.z });
-        if (m) { m.runner = true; m.speed = ENEMY_DEFS[EnemyType.Common].runSpeed; }
+        if (m) { m.runner = true; m.speed = (GAITS.runner.min + GAITS.runner.max) / 2; }
       }
       break;
     }

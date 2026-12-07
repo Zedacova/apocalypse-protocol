@@ -88,7 +88,7 @@ export function playerDamageMult(p: SimPlayer | null): number {
 
 export function partMult(e: SimEnemy, part: number, headMult: number): number {
   if (e.type === EnemyType.Boss) return part === PART_CORE ? 3 : part === Part.Head ? 1.5 : 0.6;
-  if (part === Part.Head) return e.type === EnemyType.Brute ? Math.min(headMult, 2.0) : headMult;
+  if (part === Part.Head) return Math.min(headMult, ENEMY_DEFS[e.type].headMultCap);
   if (part < 0 || part >= PART_COUNT) return 1;
   const m = PARTS[part].mult;
   return e.type === EnemyType.Brute ? Math.min(1, m) * 0.8 : m;

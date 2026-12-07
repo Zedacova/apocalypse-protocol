@@ -130,7 +130,7 @@ class App {
       <div class="panel">
         <h2>Partida Solo</h2>
         <label class="field"><span>Semente do mapa</span><div class="row"><input id="seed" maxlength="24" value="${esc(s.seed)}"><button class="btn small" id="rnd">Aleatória</button></div></label>
-        <label class="field"><span>Dificuldade</span><select id="diff"><option value="normal">Normal</option><option value="hard" ${s.difficulty === 'hard' ? 'selected' : ''}>Difícil (+30% dano recebido, inimigos mais rápidos)</option></select></label>
+        <label class="field"><span>Dificuldade</span><select id="diff"><option value="normal">Normal</option><option value="hard" ${s.difficulty === 'hard' ? 'selected' : ''}>Difícil (zumbis 8% mais rápidos e 15% mais resistentes, +30% de dano recebido)</option></select></label>
         <p class="muted">A mesma semente sempre gera o mesmo mapa. Compartilhe para desafiar amigos.</p>
         <div class="row"><button class="btn" id="back">Voltar</button><button class="btn primary" id="go">Começar</button></div>
       </div>`;

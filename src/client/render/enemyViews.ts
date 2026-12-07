@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { aggression } from '../../shared/balance';
 import { Build, PART_COUNT, Part, bodyBuild, enemyDims, SEVER_MASK, bit, legsLost, woundLevel } from '../../shared/body';
 import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
 import type { MapData } from '../../shared/mapgen';
@@ -241,6 +242,8 @@ export class EnemyViews {
   // ------------------------------------------------------------------ sync
 
   /** Synchronise with interpolated snapshot entries. */
+  /** current round: attack wind-ups shorten with it (same table the simulation uses) */
+  round = 1;
   sync(list: number[][], dt: number, cam: THREE.Vector3) {
     for (const v of this.views.values()) v.seen = false;
     this.splatBudget = Math.min(4, this.splatBudget + dt * 3);
@@ -697,7 +700,7 @@ export class EnemyViews {
         break;
       }
       case ES_ATTACK: {
-        const wind = def.windup;
+        const wind = def.windup * aggression(this.round).windup;
         const k = Math.min(1, t / wind);
         const s = t > wind ? Math.min(1, (t - wind) / 0.2) : 0;
         if (v.type === EnemyType.Crawler) {

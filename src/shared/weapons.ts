@@ -58,9 +58,9 @@ export const RARITY_LABEL: Record<Rarity, string> = {
 export const WEAPONS: Record<string, WeaponDef> = {
   warden: {
     id: 'warden', name: 'Warden M9', category: 'pistol', rarity: 'common', boxWeight: 0,
-    damage: 34, pellets: 1, rpm: 420, auto: false, spread: 0.014, adsSpread: 0.003,
+    damage: 48, pellets: 1, rpm: 420, auto: false, spread: 0.014, adsSpread: 0.003,
     recoil: 1.6, recoilH: 0.4, mag: 8, reserve: 64, reload: 1.45, range: 18, maxRange: 60,
-    headMult: 3.0, pierce: 0, moveMult: 1.0, adsFov: 0.85, tierNames: ['Warden Mk I', 'Warden Mk II', 'Duas Viúvas'],
+    headMult: 3.5, pierce: 0, moveMult: 1.0, adsFov: 0.85, tierNames: ['Warden Mk I', 'Warden Mk II', 'Duas Viúvas'],
   },
   revenant: {
     id: 'revenant', name: 'Revenant .50', category: 'pistol', rarity: 'rare', boxWeight: 9,
@@ -70,16 +70,16 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   wasp: {
     id: 'wasp', name: 'Wasp SMG', category: 'smg', rarity: 'common', boxWeight: 10,
-    damage: 30, pellets: 1, rpm: 860, auto: true, spread: 0.034, adsSpread: 0.012,
+    damage: 36, pellets: 1, rpm: 860, auto: true, spread: 0.034, adsSpread: 0.012,
     recoil: 0.85, recoilH: 0.55, mag: 32, reserve: 192, reload: 1.9, range: 14, maxRange: 45,
-    headMult: 2.2, pierce: 0, moveMult: 1.0, adsFov: 0.85, wallCost: 1000,
+    headMult: 2.4, pierce: 0, moveMult: 1.0, adsFov: 0.85, wallCost: 1000,
     tierNames: ['Wasp Mk I', 'Wasp Mk II', 'Enxame Rubro'],
   },
   stinger: {
     id: 'stinger', name: 'Stinger MP', category: 'smg', rarity: 'rare', boxWeight: 10,
-    damage: 38, pellets: 1, rpm: 720, auto: true, spread: 0.03, adsSpread: 0.01,
+    damage: 42, pellets: 1, rpm: 720, auto: true, spread: 0.03, adsSpread: 0.01,
     recoil: 0.95, recoilH: 0.45, mag: 40, reserve: 240, reload: 2.1, range: 16, maxRange: 50,
-    headMult: 2.3, pierce: 0, moveMult: 1.0, adsFov: 0.85, wallCost: 1250,
+    headMult: 2.5, pierce: 0, moveMult: 1.0, adsFov: 0.85, wallCost: 1250,
     tierNames: ['Stinger Mk I', 'Stinger Mk II', 'Ferrão do Abismo'],
   },
   deacon: {
@@ -91,7 +91,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   ranger: {
     id: 'ranger', name: 'AR-7 Ranger', category: 'ar', rarity: 'common', boxWeight: 11,
-    damage: 48, pellets: 1, rpm: 620, auto: true, spread: 0.028, adsSpread: 0.006,
+    damage: 52, pellets: 1, rpm: 620, auto: true, spread: 0.028, adsSpread: 0.006,
     recoil: 1.15, recoilH: 0.5, mag: 30, reserve: 180, reload: 2.25, range: 30, maxRange: 80,
     headMult: 2.5, pierce: 0, moveMult: 0.93, adsFov: 0.78, wallCost: 1400,
     tierNames: ['Ranger Mk I', 'Ranger Mk II', 'Patrulheiro Fantasma'],
@@ -105,7 +105,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   breacher: {
     id: 'breacher', name: 'Breacher 12', category: 'shotgun', rarity: 'common', boxWeight: 10,
-    damage: 34, pellets: 8, rpm: 75, auto: false, spread: 0.085, adsSpread: 0.065,
+    damage: 42, pellets: 8, rpm: 75, auto: false, spread: 0.085, adsSpread: 0.065,
     recoil: 6, recoilH: 1.5, mag: 6, reserve: 48, reload: 0.45, shellReload: 0.45, range: 7, maxRange: 25,
     headMult: 1.6, pierce: 0, moveMult: 0.95, adsFov: 0.9, wallCost: 1500,
     tierNames: ['Breacher Mk I', 'Breacher Mk II', 'Rompe-Túmulos'],

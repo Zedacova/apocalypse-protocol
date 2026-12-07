@@ -77,6 +77,16 @@ renascimento) entrega a arma inicial do personagem via `startingWeapon`. Os mode
 `render/pistolModels.ts`. A recarga é por soltar o carregador nas semiautomáticas e por puxá-lo com a mão,
 com tapa na base, na Lancet; com a arma vazia, o ferrolho é puxado na serrilha traseira.
 
+## Expansão do arsenal
+
+22 armas em 11 famílias: Bazuca, Metralhadoras pesadas (Bulwark, Ravager), Rifles de precisão (Huntsman,
+Bastion, Requiem), Shotguns (Trench, Ferryman, Vanguard, Deadwood), Rifles (Garrison, Talon), Repetidores
+(Frontier, Pilgrim, Goldcrest), AK-47, Parafal, Submetralhadoras (Viper, Hush, Tempest), SCAR-H e Thompson.
+Todas saem da Caixa Misteriosa (peso por raridade); as 8 raras de uso comum também são vendidas nas
+paredes, até 3 por mapa. A bazuca dispara foguetes com dano em área e munição curta. Detalhes de
+obtenção, balanceamento, modelos (com LOD) e animações por mecanismo em
+[`docs/ARSENAL_EXPANSAO.md`](docs/ARSENAL_EXPANSAO.md).
+
 ## Arquitetura
 
 ```

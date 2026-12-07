@@ -15,6 +15,7 @@ export class Pickups {
   private proj = new Map<number, { g: THREE.Object3D; kind: string; light: DynLight | null; px: number; py: number; pz: number; tx: number; ty: number; tz: number }>();
   private time = 0;
   private glowMat: (c: number) => THREE.MeshBasicMaterial;
+  private aim = new THREE.Vector3();
 
   constructor(private M: Materials, private fx: Effects) {
     const cache = new Map<number, THREE.MeshBasicMaterial>();
@@ -117,6 +118,7 @@ export class Pickups {
       const g = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 0), this.M.concreteProp);
       return { g, light: null };
     }
+    if (kind === 'rocket') return { g: this.buildRocket(), light: { x: 0, y: 0, z: 0, color: new THREE.Color(0xff8a3a), intensity: 4, range: 5 } };
     const g = new THREE.Group();
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), kind === 'grenade' ? this.M.darkMetal : this.M.rust);
     body.scale.y = 1.25;
@@ -126,6 +128,45 @@ export class Pickups {
     blink.position.set(0, 0.06, 0.05);
     g.add(body, pin, blink);
     return { g, light: { x: 0, y: 0, z: 0, color: new THREE.Color(0xff3020), intensity: 0, range: 3 } };
+  }
+
+  /** 84 mm HE round in flight: turned warhead, tail boom, four swept fins and the motor glow; nose along -Z. */
+  private rocketGeo: { body: THREE.BufferGeometry; band: THREE.BufferGeometry; fin: THREE.BufferGeometry; nozzle: THREE.BufferGeometry } | null = null;
+  private rocketMat: { olive: THREE.Material; band: THREE.Material; steel: THREE.Material; flame: THREE.Material } | null = null;
+  private buildRocket(): THREE.Object3D {
+    if (!this.rocketGeo) {
+      const lathe = (pts: [number, number][], seg = 18) => {
+        const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+        g.rotateX(-Math.PI / 2); // lathe axis Y -> nose toward -Z
+        return g;
+      };
+      // radius, length from the tail (the lathe sweeps +Y, which becomes -Z: toward the nose)
+      const body = lathe([[0.0001, 0.0], [0.016, 0.0], [0.016, 0.16], [0.03, 0.2], [0.042, 0.25], [0.042, 0.4], [0.04, 0.46], [0.03, 0.52], [0.016, 0.57], [0.006, 0.6], [0.0001, 0.605]]);
+      const band = lathe([[0.0425, 0.39], [0.0425, 0.415]]);
+      const nozzle = lathe([[0.012, -0.02], [0.017, 0.0], [0.0001, 0.0]], 12);
+      const fs = new THREE.Shape(); fs.moveTo(0.016, 0.0); fs.lineTo(0.052, -0.01); fs.lineTo(0.05, 0.05); fs.lineTo(0.016, 0.11); fs.closePath();
+      const fin = new THREE.ExtrudeGeometry(fs, { depth: 0.003, bevelEnabled: false });
+      fin.translate(0, 0, -0.0015); fin.rotateX(-Math.PI / 2); // in the x / -z plane, swept back toward the tail
+      this.rocketGeo = { body, band, fin, nozzle };
+      this.rocketMat = {
+        olive: new THREE.MeshStandardMaterial({ color: 0x4a4d34, roughness: 0.65, metalness: 0.2 }),
+        band: new THREE.MeshStandardMaterial({ color: 0xb8952c, roughness: 0.6, metalness: 0.1 }),
+        steel: new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.45, metalness: 0.8 }),
+        flame: this.glowMat(0xff9a40),
+      };
+    }
+    const G = this.rocketGeo, Mt = this.rocketMat!;
+    const g = new THREE.Group();
+    const inner = new THREE.Group();
+    inner.position.z = 0.3; // centre of mass at the group origin
+    inner.add(new THREE.Mesh(G.body, Mt.olive), new THREE.Mesh(G.band, Mt.band), new THREE.Mesh(G.nozzle, Mt.steel));
+    for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(G.fin, Mt.steel); f.rotation.z = (i * Math.PI) / 2 + Math.PI / 4; inner.add(f); }
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.16, 8, 1, true), Mt.flame);
+    flame.rotation.x = -Math.PI / 2; flame.position.z = 0.1;
+    inner.add(flame);
+    g.add(inner);
+    g.userData.flame = flame;
+    return g;
   }
 
   /** Apply the latest authoritative lists. */
@@ -185,8 +226,20 @@ export class Pickups {
       v.g.position.x += (v.tx - v.g.position.x) * k;
       v.g.position.y += (v.ty - v.g.position.y) * k;
       v.g.position.z += (v.tz - v.g.position.z) * k;
-      v.g.rotation.x += dt * 8; v.g.rotation.z += dt * 5;
       const p = v.g.position;
+      if (v.kind === 'rocket') {
+        // nose along the flight path, slow roll from the canted fins, flickering motor and a smoke trail
+        const dx = v.tx - v.px, dy = v.ty - v.py, dz = v.tz - v.pz;
+        if (dx * dx + dy * dy + dz * dz > 1e-6) { this.aim.set(p.x + dx, p.y + dy, p.z + dz); v.g.lookAt(this.aim); v.g.rotateY(Math.PI); }
+        const inner = v.g.children[0]; inner.rotation.z += dt * 9;
+        const flame = v.g.userData.flame as THREE.Object3D; flame.scale.set(1, 0.7 + Math.random() * 0.6, 1);
+        if (v.light) { v.light.x = p.x; v.light.y = p.y; v.light.z = p.z; v.light.intensity = 3 + Math.random() * 2; this.lights.push(v.light); }
+        const back = new THREE.Vector3(0, 0, 0.42).applyQuaternion(v.g.quaternion);
+        this.fx.alpha.spawn({ x: p.x + back.x, y: p.y + back.y, z: p.z + back.z, vx: (Math.random() - 0.5) * 0.4, vy: 0.3, vz: (Math.random() - 0.5) * 0.4, max: 1.4 + Math.random() * 0.8, size: 0.18, grow: 1.4, r: 0.42, g: 0.4, b: 0.38, a: 0.45, drag: 1.5 });
+        if (Math.random() < 0.6) this.fx.add.spawn({ x: p.x + back.x, y: p.y + back.y, z: p.z + back.z, max: 0.12, size: 0.14, grow: -0.5, r: 1.6, g: 0.8, b: 0.3, a: 1 });
+        continue;
+      }
+      v.g.rotation.x += dt * 8; v.g.rotation.z += dt * 5;
       if (v.light) {
         v.light.x = p.x; v.light.y = p.y; v.light.z = p.z;
         if (v.kind !== 'plasma') v.light.intensity = Math.sin(this.time * 18) > 0.3 ? 3 : 0;

@@ -286,7 +286,8 @@ export class Game {
         const rounds = w && def ? Math.max(0, Math.min(tierMag(def, w.tier, 1 + 0.3 * (me.up.ammo ?? 0)) - this.displayMag(me), w.reserve)) : 0;
         this.vm.reload(me.rl, !!def?.shellReload, rounds);
         // revolver foley is cued frame by frame by the viewmodel choreography instead
-        if (!isRevolver(w?.id)) audio.reloadSound(w?.id ?? '', me.rl, !!def?.shellReload, this.displayMag(me) <= 0);
+        // (as is the foley of the long guns whose mechanisms the viewmodel animates step by step)
+        if (!isRevolver(w?.id) && !this.vm.cuedReload) audio.reloadSound(w?.id ?? '', me.rl, !!def?.shellReload, this.displayMag(me) <= 0);
       } else if (me.rl <= 0 && this.prevRl > 0) this.vm.cancelReload();
       this.prevRl = me.rl;
     }
@@ -346,6 +347,10 @@ export class Game {
             }
             audio.shot(ev.w, ev.tier, { x: ox, y: oy, z: oz });
             if (!def?.suppressed) this.fx.muzzle(ox, oy, oz);
+            if (shooter && def?.projectile?.kind === 'rocket') {
+              const bx = Math.sin(shooter.yaw), bz = Math.cos(shooter.yaw);
+              this.fx.backBlast(ox + bx * 1.5, oy, oz + bz * 1.5, bx, 0, bz);
+            }
             this.lights.flash(ox, oy, oz, 0xffb060, def?.suppressed ? 1.2 : 6, 7, 0.06);
           }
           for (let k = 0; k + 3 < ev.ends.length + 1; k += 4) {
@@ -833,7 +838,7 @@ export class Game {
     // spent casings and barrel smoke from the (screen-matched) ejection port / muzzle
     this.vm.setFovRatio(Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) / Math.tan(THREE.MathUtils.degToRad(this.renderer.vmCamera.fov) / 2));
     const ejected = this.vm.takeEjects();
-    for (const c of this.vm.takeCues()) audio.revolverCue(def?.id ?? '', c);
+    for (const c of this.vm.takeCues()) { if (isRevolver(def?.id)) audio.revolverCue(def?.id ?? '', c); else audio.mechCue(def?.id ?? '', c); }
     // a survivor's own sidearm enters the arsenal record the first time they play with it
     if (me && def && def.id === startingWeapon(this.character) && ARSENAL_IDS.includes(def.id) && !this.arsenalSeen.has(def.id)) { this.arsenalSeen.add(def.id); recordObtained(def.id, Date.now(), 'character'); }
     if (ejected > 0 && def && !scoped) {
@@ -1029,6 +1034,12 @@ export class Game {
       this.fx.muzzleSmoke(mp.x, mp.y, mp.z, def.pellets > 1 ? 1.6 : def.projectile ? 2 : def.category === 'sniper' ? 1.4 : 1);
       this.barrelHeat = Math.min(1.5, this.barrelHeat + (def.pellets > 1 ? 0.25 : def.category === 'sniper' || def.projectile ? 0.4 : 0.05 + def.recoil * 0.02));
     } else this.fx.energy(mp.x, mp.y, mp.z, def.chain ? [0.6, 0.9, 2.2] : [0.4, 2, 0.9], 0.3, 0.2);
-    this.lights.flash(mp.x, mp.y, mp.z, def.chain ? 0x80b0ff : def.projectile ? 0x50ff90 : tc ? TIER_COLOR[w.tier] : 0xffb060, def.suppressed ? 1.5 : 8, 8, 0.05);
+    if (def.projectile?.kind === 'rocket') {
+      // the open venturi vents behind the shoulder
+      const cp = Math.cos(this.ctrl.pitch), bx = Math.sin(this.ctrl.yaw) * cp, by = -Math.sin(this.ctrl.pitch), bz = Math.cos(this.ctrl.yaw) * cp;
+      this.fx.backBlast(this.ctrl.x + bx * 0.9, this.ctrl.y + this.ctrl.eye - 0.1 + by * 0.9, this.ctrl.z + bz * 0.9, bx, by, bz);
+      this.lights.flash(this.ctrl.x + bx * 1.2, this.ctrl.y + this.ctrl.eye, this.ctrl.z + bz * 1.2, 0xff9040, 10, 7, 0.09);
+    }
+    this.lights.flash(mp.x, mp.y, mp.z, def.chain ? 0x80b0ff : energyGun ? 0x50ff90 : tc ? TIER_COLOR[w.tier] : 0xffb060, def.suppressed ? 1.5 : 8, 8, 0.05);
   }
 }

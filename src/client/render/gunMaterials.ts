@@ -68,6 +68,8 @@ export interface GunFinish {
   opacity?: number;
   /** wood grain: streaks along the weapon-local Y axis (grips) — strength 0..1 */
   vein?: number;
+  /** wood grain running along the weapon (stocks and forends) instead of along a grip */
+  veinAlongZ?: boolean;
   /** cut checkering (diamond knurl on the side faces) — strength 0..1 */
   checker?: number;
   /** hand-cut scroll engraving on the side faces — strength 0..1 */
@@ -128,6 +130,7 @@ export function gunMaterial(key: string, f: GunFinish, tier = 0): THREE.MeshStan
     gPitch: { value: f.pitch ?? 1 },
     gPanel: { value: new THREE.Vector4(...(f.panel ? f.panel.slice(0, 4) : [0, 0, 0, 0])) },
     gPanelA: { value: f.panel?.[4] ?? 0 },
+    gVeinZ: { value: f.veinAlongZ ? 1 : 0 },
   };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
@@ -139,7 +142,7 @@ export function gunMaterial(key: string, f: GunFinish, tier = 0): THREE.MeshStan
         varying vec3 vGP; varying vec3 vGN;
         uniform sampler2D gGrain; uniform vec3 gWearCol; uniform vec4 gParams; uniform float gScale;
         uniform float camoTime; uniform vec3 camoColor; uniform float camoTier;
-        uniform vec4 gExtra; uniform float gPitch; uniform vec4 gPanel; uniform float gPanelA;
+        uniform vec4 gExtra; uniform float gPitch; uniform vec4 gPanel; uniform float gPanelA; uniform float gVeinZ;
         float gBump = 0.0;
         vec4 gTri(vec3 p, vec3 n, float s) {
           vec3 w = pow(abs(n), vec3(4.0)); w /= (w.x + w.y + w.z + 1e-4);
@@ -170,11 +173,18 @@ export function gunMaterial(key: string, f: GunFinish, tier = 0): THREE.MeshStan
           // wood grain: long streaks along the grip with early/late wood bands and open pores
           if (gExtra.x > 0.0) {
             float warp = big.r * 1.6 + fine.b * 0.5;
-            float band = sin((vGP.z * 0.8 + vGP.x * 1.3) * 900.0 + warp * 3.0 + vGP.y * 40.0);
-            float late = smoothstep(0.2, 0.95, band * 0.5 + 0.5);
-            diffuseColor.rgb *= 1.0 - gExtra.x * (0.26 * late + 0.2 * smoothstep(0.55, 0.9, fine.r));
-            roughnessFactor = mix(roughnessFactor, roughnessFactor + 0.18, gExtra.x * late);
-            gBump += gExtra.x * late * 0.15;
+            // grips: rings cross the grip; stocks / forends: long streaks run down the length of the gun
+            float ph = gVeinZ > 0.5
+              ? (vGP.y + vGP.x * 0.3) * 1700.0 + sin(vGP.z * 7.0 + vGP.y * 31.0) * 7.0 + sin(vGP.z * 23.0 - vGP.y * 57.0) * 2.4 + big.r * 3.0
+              : (vGP.z * 0.8 + vGP.x * 1.3) * 900.0 + warp * 3.0 + vGP.y * 40.0;
+            float aa = 1.0 - smoothstep(0.6, 1.7, fwidth(ph));
+            float band = sin(ph);
+            float late = smoothstep(0.2, 0.95, band * 0.5 + 0.5) * aa + 0.35 * (1.0 - aa);
+            // long gun furniture: finer, softer lines whose strength drifts along the stock (figure)
+            float vk = gVeinZ > 0.5 ? 0.5 * (0.55 + 0.45 * sin(vGP.z * 11.0 + vGP.y * 23.0)) : 1.0;
+            diffuseColor.rgb *= 1.0 - gExtra.x * (0.26 * late * vk + 0.2 * smoothstep(0.55, 0.9, fine.r));
+            roughnessFactor = mix(roughnessFactor, roughnessFactor + 0.18, gExtra.x * late * vk);
+            gBump += gExtra.x * late * 0.15 * vk;
           }
           // checkering: two crossing sets of V grooves leave rows of small pyramids
           if (gExtra.y > 0.0) {

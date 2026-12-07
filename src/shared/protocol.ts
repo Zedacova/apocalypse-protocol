@@ -166,7 +166,7 @@ export interface Snapshot {
 }
 
 export const POWERUP_KINDS = ['ammo', 'double', 'insta', 'nuke', 'cash'] as const;
-export const PROJ_KINDS = ['plasma', 'grenade', 'frag', 'rock'] as const;
+export const PROJ_KINDS = ['plasma', 'grenade', 'frag', 'rock', 'rocket'] as const;
 
 export type ServerMsg =
   | { t: 'lobby'; code: string; host: number; you: number; players: LobbyPlayer[]; settings: MatchSettings }

@@ -134,6 +134,13 @@ const ROOM_NAMES: Record<RoomType, string[]> = {
 const WALLBUY_POOL = ['ranger', 'breacher', 'stinger', 'kestrel', 'deacon', 'wasp', 'marshal'];
 /** Wall weapons every map carries at least once (the Marshal pistol is the wall-only sidearm upgrade). */
 const WALLBUY_GUARANTEED = ['marshal'];
+/**
+ * Arsenal expansion weapons sold on walls (the rares that carry a `wallCost`). Each map hangs up to
+ * WALLBUY_EXPANSION_SLOTS of them in place of repeated / surplus classic entries, chosen by a
+ * separate random stream so the layout drawn from the map seed stays exactly the same.
+ */
+export const WALLBUY_EXPANSION = ['trench', 'ferryman', 'frontier', 'garrison', 'thompson', 'parafal', 'scar', 'viper'];
+export const WALLBUY_EXPANSION_SLOTS = 3;
 const MAP_W = 68;
 const MAP_H = 68;
 
@@ -551,6 +558,21 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
       if (dup >= 0) rest.splice(dup, 1);
     }
     const pool = [...WALLBUY_GUARANTEED, ...rest];
+    {
+      // expansion wall weapons: a few per map, replacing repeated classics first, then the classics at
+      // the end of the shuffled order (which are the first to miss out when rooms run short)
+      const side = new Rng((seed ^ 0x5a17b0f3) >>> 0);
+      const extra = side.shuffle([...WALLBUY_EXPANSION]).slice(0, WALLBUY_EXPANSION_SLOTS);
+      const g0 = WALLBUY_GUARANTEED.length;
+      for (const w of extra) {
+        let i = pool.findIndex((x, j) => j >= g0 && pool.indexOf(x) !== j);
+        if (i < 0) for (let j = pool.length - 1; j >= g0 && i < 0; j--) if (!WALLBUY_EXPANSION.includes(pool[j])) i = j;
+        if (i < g0) break;
+        pool[i] = w;
+      }
+      const tail = side.shuffle(pool.slice(g0));
+      pool.splice(g0, tail.length, ...tail);
+    }
     const rs = rng.shuffle(featureRooms.filter((r) => r.type !== 'start'));
     let k = 0;
     for (const r of rs) {

@@ -5,9 +5,9 @@ import type { Materials } from './materials';
 import { resetPose, type Rig } from './rig';
 import { buildSurvivor } from './survivorModel';
 import { labelTex } from './textures';
-import { buildWeapon } from './weaponModels';
+import { buildWorldWeapon } from './weaponModels';
 
-interface PView { rig: Rig; root: THREE.Group; weapon: THREE.Group | null; weaponKey: string; tag: THREE.Sprite; bar: THREE.Sprite; phase: number; lx: number; lz: number; speed: number }
+interface PView { rig: Rig; root: THREE.Group; weapon: THREE.Object3D | null; weaponKey: string; tag: THREE.Sprite; bar: THREE.Sprite; phase: number; lx: number; lz: number; speed: number }
 
 /** Third-person survivor models for teammates. */
 export class PlayerViews {
@@ -76,7 +76,7 @@ export class PlayerViews {
         if (v.weapon) v.weapon.removeFromParent();
         v.weapon = null;
         if (w) {
-          const wm = buildWeapon(w.id, this.M, w.tier);
+          const wm = buildWorldWeapon(w.id, this.M, w.tier);
           const m = wm.group;
           // muzzle along the forearm (-Y), top of the gun toward +Z; the grip point sits in the fist
           m.rotation.set(Math.PI / 2, Math.PI, 0);

@@ -453,6 +453,21 @@ export class Effects {
       this.alpha.spawn({ x, y, z, vx: (Math.random() - 0.5) * 0.5, vy: 0.3 + Math.random() * 0.3, vz: (Math.random() - 0.5) * 0.5, max: 0.5 + Math.random() * 0.4, size: 0.05 * amt, grow: 0.5 * amt, r: 0.62, g: 0.62, b: 0.62, a: 0.16, drag: 2.5 });
     }
   }
+  /** Recoilless back-blast: a cone of flame and a big dust / propellant cloud thrown out behind the tube (d = backward). */
+  backBlast(x: number, y: number, z: number, dx: number, dy: number, dz: number) {
+    for (let i = 0; i < 10; i++) {
+      const sp = 4 + Math.random() * 6;
+      this.add.spawn({ x, y, z, vx: dx * sp + (Math.random() - 0.5) * 2, vy: dy * sp + (Math.random() - 0.5) * 2, vz: dz * sp + (Math.random() - 0.5) * 2, max: 0.08 + Math.random() * 0.08, size: 0.35 + Math.random() * 0.3, grow: 3, r: 1.7, g: 0.85, b: 0.35, drag: 6 });
+    }
+    for (let i = 0; i < 22; i++) {
+      const sp = 1.5 + Math.random() * 5;
+      this.alpha.spawn({
+        x: x + dx * 0.3, y: y + dy * 0.3, z: z + dz * 0.3,
+        vx: dx * sp + (Math.random() - 0.5) * 2.4, vy: dy * sp + Math.random() * 0.9, vz: dz * sp + (Math.random() - 0.5) * 2.4,
+        max: 1.4 + Math.random() * 1.6, size: 0.3, grow: 1.8, r: 0.46, g: 0.42, b: 0.36, a: 0.42, drag: 2.6, spin: (Math.random() - 0.5),
+      });
+    }
+  }
   /** Thin wisp curling off a hot barrel. */
   wisp(x: number, y: number, z: number, a = 0.1) {
     this.alpha.spawn({ x, y, z, vx: (Math.random() - 0.5) * 0.08, vy: 0.22 + Math.random() * 0.12, vz: (Math.random() - 0.5) * 0.08, max: 1.2 + Math.random() * 0.5, size: 0.015, grow: 0.16, r: 0.7, g: 0.7, b: 0.72, a, drag: 0.8 });

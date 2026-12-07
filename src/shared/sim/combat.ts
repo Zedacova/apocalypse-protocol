@@ -550,7 +550,7 @@ export function updateProjectiles(sim: Simulation, dt: number) {
           const hx = q.x + dx * hit.t, hy = q.y + dy * hit.t, hz = q.z + dz * hit.t;
           const fatal = woundPart(sim, hit.e, hit.part, q.damage, 'bullet', hx, hy, hz, dx, dy, dz);
           damageEnemy(sim, hit.e, q.damage * (hit.region === R_HEAD ? 1.5 : 1), owner, hit.region, 'bullet', dx, dy, dz, hx, hy, hz, true, hit.part, fatal);
-          explode(sim, hx, hy, hz, q.radius, q.splash, owner, 'explosive', kind === 'grenade');
+          explode(sim, hx, hy, hz, q.radius, q.splash, owner, 'explosive', kind === 'grenade' || kind === 'rocket');
           done = true;
           break;
         }
@@ -566,7 +566,7 @@ export function updateProjectiles(sim: Simulation, dt: number) {
           if (wh.kind === HIT_FLOOR && Math.abs(q.vy) < 1.2) { q.vy = 0; q.gravity = 0; q.vx *= 0.7; q.vz *= 0.7; }
         } else {
           const ex = wh.x + wh.nx * 0.15, ey = wh.y + wh.ny * 0.15, ez = wh.z + wh.nz * 0.15;
-          explode(sim, ex, ey, ez, q.radius, q.splash, owner, kind === 'rock' ? 'rock' : 'explosive', kind === 'grenade');
+          explode(sim, ex, ey, ez, q.radius, q.splash, owner, kind === 'rock' ? 'rock' : 'explosive', kind === 'grenade' || kind === 'rocket');
           done = true;
         }
       } else {

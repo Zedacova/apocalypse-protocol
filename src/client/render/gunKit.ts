@@ -11,6 +11,14 @@ import { finish, gunMaterial, type FinishKey, type GunFinish } from './gunMateri
 
 export type P = [number, number] | [number, number, number]; // [z, y, cornerRadius?]
 
+let detail = 1;
+/**
+ * Segment scale used while a distant (low-detail) version of a model is being built: revolutions,
+ * rounded corners, bevels and lofts are generated with proportionally fewer segments.
+ */
+export function setDetail(d: number) { detail = d; }
+const segs = (n: number, min: number) => Math.max(min, Math.round(n * detail));
+
 /** Closed path through side-profile points [z, y], rounding the corners that carry a radius. */
 function path(target: THREE.Shape | THREE.Path, pts: P[]) {
   const n = pts.length;
@@ -46,7 +54,7 @@ export function profile(pts: P[], width: number, o: ProfileOpts = {}) {
   const b = Math.min(o.bevel ?? 0.0018, width * 0.3);
   const depth = Math.max(0.0002, width - 2 * b);
   const g = new THREE.ExtrudeGeometry(shape, {
-    depth, bevelEnabled: b > 0, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 2, curveSegments: o.curve ?? 4,
+    depth, bevelEnabled: b > 0, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: detail < 1 ? 1 : 2, curveSegments: segs(o.curve ?? 4, 1),
   });
   g.translate(0, 0, -depth / 2);
   g.rotateY(Math.PI / 2);
@@ -84,9 +92,16 @@ function flip(g: THREE.BufferGeometry) {
   }
 }
 
-/** Solid of revolution around the Z axis from [radius, z] pairs, centred at (x, y). */
+/**
+ * Solid of revolution around the Z axis from [radius, z] pairs, centred at (x, y). Three's lathe
+ * faces outward only when the profile advances towards +z, so a profile written muzzle-wards (-z)
+ * is flipped: the sign of its swept area ∫r·dz tells which way it runs.
+ */
 export function lathe(pts: [number, number][], y = 0, x = 0, seg = 18) {
-  const g = new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), seg);
+  let area = 0;
+  for (let i = 1; i < pts.length; i++) area += (pts[i][1] - pts[i - 1][1]) * (pts[i][0] + pts[i - 1][0]);
+  const prof = area < 0 ? [...pts].reverse() : pts;
+  const g = new THREE.LatheGeometry(prof.map(([r, z]) => new THREE.Vector2(r, z)), segs(seg, 6));
   g.rotateX(Math.PI / 2); // lathe axis Y -> Z (y=z_profile becomes -z?)
   // LatheGeometry builds around +Y; after rotateX(90°) +Y maps to +Z
   g.translate(x, y, 0);
@@ -140,10 +155,19 @@ export function rail(z0: number, z1: number, y: number, w = 0.021, x = 0, vertic
   const len = Math.abs(z1 - z0), zc = (z0 + z1) / 2;
   const sec = vertical ? null : section([[-w / 2, 0], [w / 2, 0], [w / 2, 0.003], [w / 2 + 0.0015, 0.0045], [w / 2, 0.006], [-w / 2, 0.006], [-w / 2 - 0.0015, 0.0045], [-w / 2, 0.003]], zc - len / 2, zc + len / 2, { bevel: 0.0004 });
   if (sec) { sec.translate(x, y, 0); out.push(sec); }
+  // the cross-slot teeth as one comb-shaped extrusion (one outline for the whole row instead of a
+  // rounded box per tooth: same silhouette, about a third of the triangles)
   const n = Math.floor(len / 0.0052);
-  for (let k = 0; k < n; k++) {
-    const z = Math.min(z0, z1) + 0.0026 + k * 0.0052;
-    out.push(box(w + 0.003, 0.0026, 0.0032, x, y + 0.0072, z, 0.0004));
+  if (n > 0) {
+    const zs = Math.min(z0, z1), base = y + 0.0055, top = y + 0.0085;
+    const pts: P[] = [[zs + 0.0042 + (n - 1) * 0.0052, base]];
+    for (let k = n - 1; k >= 0; k--) {
+      const zc = zs + 0.0026 + k * 0.0052;
+      pts.push([zc + 0.0016, top], [zc - 0.0016, top]);
+      if (k > 0) pts.push([zc - 0.0016, base + 0.0004], [zc - 0.0036, base + 0.0004]);
+    }
+    pts.push([zs + 0.001, base]);
+    out.push(profile(pts, w + 0.003, { x, bevel: 0.0004, curve: 1 }));
   }
   return out;
 }
@@ -215,7 +239,11 @@ export class GunBuilder {
   /** extra non-merged meshes (lenses, reticles, emissive parts) */
   readonly loose: THREE.Mesh[] = [];
   tris = 0;
-  constructor(readonly tier = 0) {}
+  /**
+   * @param minSize level of detail: pieces whose bounding sphere is smaller than this (screws, pins,
+   * rivets, small sight blades...) are left out of the distant version of the model.
+   */
+  constructor(readonly tier = 0, readonly minSize = 0) {}
 
   /** Start a moving sub-part (slide, bolt, magazine...) pivoting at `pivot` (weapon space). */
   part(name: string, pivot: THREE.Vector3Like = { x: 0, y: 0, z: 0 }, parent: THREE.Object3D = this.root) {
@@ -240,6 +268,10 @@ export class GunBuilder {
     let arr = b.get(f);
     if (!arr) b.set(f, (arr = []));
     for (const g of list) {
+      if (this.minSize > 0) {
+        g.computeBoundingSphere();
+        if (g.boundingSphere!.radius < this.minSize) { g.dispose(); continue; }
+      }
       g.applyMatrix4(toLocal);
       arr.push(smooth ? creaseNormals(g) : stripUv(g));
     }
@@ -260,6 +292,7 @@ export class GunBuilder {
   build() {
     for (const [obj, map] of this.buckets) {
       for (const [f, list] of map) {
+        if (!list.length) continue;
         const merged = mergeGeometries(list, false);
         if (!merged) continue;
         this.tris += merged.attributes.position.count / 3;
@@ -290,6 +323,7 @@ export interface LoftRing { c: [number, number, number]; a: number; b: number; n
  * smoothly bending solid instead of stacked blocks. Ends are closed with domed caps.
  */
 export function loft(rings: LoftRing[], seg = 20, capDome = 0.6): THREE.BufferGeometry {
+  seg = segs(seg, 8);
   const pos: number[] = [];
   const idx: number[] = [];
   const n = rings.length;

@@ -1,5 +1,5 @@
 import { CHARACTER_IDS } from '../shared/constants';
-import { PISTOL_IDS, REVOLVER_IDS, WEAPONS, startingWeapon } from '../shared/weapons';
+import { EXPANSION_IDS, PISTOL_IDS, REVOLVER_IDS, WEAPONS, startingWeapon } from '../shared/weapons';
 
 /**
  * Collection record of the sidearm line (revolvers and pistols, kept in localStorage, per browser):
@@ -13,7 +13,7 @@ export interface ArsenalEntry { first: number; last: number; count: number; sour
 export type Arsenal = Partial<Record<string, ArsenalEntry>>;
 
 const KEY = 'apocalypse-protocol.arsenal.v1';
-export const ARSENAL_IDS: readonly string[] = [...REVOLVER_IDS, ...PISTOL_IDS];
+export const ARSENAL_IDS: readonly string[] = [...REVOLVER_IDS, ...PISTOL_IDS, ...EXPANSION_IDS];
 
 /** Where a weapon can come from, first one being the default (rules in shared/weapons.ts). */
 export function arsenalSources(id: string): ArsenalSource[] {

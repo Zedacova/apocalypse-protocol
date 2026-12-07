@@ -40,7 +40,8 @@ describe('weapon models', () => {
 describe('sight picture', () => {
   // the eye sits on the sight line, `relief` behind the rear sight; cast rays from it like the ADS camera does
   const opaque = (o: THREE.Object3D) => {
-    for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p.name === 'reticle') return false;
+    // hidden parts (a stripper clip that only exists in the loading hand) cannot block the view
+    for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p.name === 'reticle' || !p.visible) return false;
     const m = (o as THREE.Mesh).material as THREE.Material;
     return !m.transparent && (m as THREE.MeshBasicMaterial).opacity !== 0;
   };

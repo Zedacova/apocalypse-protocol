@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CHARACTERS, type CharacterId } from '../../shared/constants';
-import { TIER_COLOR } from '../../shared/weapons';
+import { TIER_COLOR, WEAPONS, actionCycle } from '../../shared/weapons';
 import type { Materials } from './materials';
 import { rbox } from './rig';
 import { Facets } from './lowpoly';
@@ -44,6 +44,11 @@ const HANDLING: Record<AnimKind, Handling> = {
   launcher: { kick: 0.5, rise: 1.2, roll: 0.3, side: 0.2, shake: 0, spring: 150, damp: 15, slide: 0, flash: 0.1, sprint: [-0.08, -0.05, 0.03, -0.4, 0.8, 0.3] },
   energy: { kick: 0.22, rise: 0.6, roll: 0.25, side: 0.2, shake: 0.0015, spring: 220, damp: 20, slide: 0, flash: 0, sprint: [-0.07, -0.045, 0.03, -0.38, 0.8, 0.28] },
   // revolvers: no slide, a heavier single kick and climb; each model tunes these (weaponModels handling)
+  // arsenal expansion: lever actions, break-open doubles, tube-fed semi-autos, recoilless rocket tube
+  lever: { kick: 0.42, rise: 1.15, roll: 0.3, side: 0.18, shake: 0, spring: 170, damp: 16, slide: 0, flash: 0.15, sprint: [-0.08, -0.05, 0.03, -0.4, 0.8, 0.28] },
+  break: { kick: 0.66, rise: 1.9, roll: 0.5, side: 0.32, shake: 0, spring: 145, damp: 15, slide: 0, flash: 0.22, sprint: [-0.08, -0.05, 0.03, -0.4, 0.8, 0.3] },
+  tubeAuto: { kick: 0.46, rise: 1.25, roll: 0.42, side: 0.3, shake: 0.003, spring: 185, damp: 17, slide: 0, flash: 0.18, sprint: [-0.08, -0.05, 0.03, -0.4, 0.8, 0.3] },
+  rocket: { kick: 0.55, rise: 0.8, roll: 0.25, side: 0.2, shake: 0, spring: 120, damp: 13, slide: 0, flash: 0.32, sprint: [-0.1, -0.08, 0.04, -0.45, 0.9, 0.3] },
   revolver: { kick: 0.6, rise: 2.4, roll: 0.45, side: 0.28, shake: 0, spring: 220, damp: 19, slide: 0, flash: 0.1, sprint: [-0.04, -0.07, 0.05, -0.75, 0.25, 0.3] },
 };
 
@@ -89,6 +94,8 @@ export class Viewmodel {
   private knife: THREE.Group;
   private grenade: THREE.Mesh;
   private shell: THREE.Mesh;
+  /** rifle cartridge carried by the left hand when loading a lever gun, a slide-action rifle... */
+  private round: THREE.Group;
   private flash: THREE.Group;
   private time = 0;
   private bob = 0;
@@ -100,6 +107,11 @@ export class Viewmodel {
   private reloadDur = 1;
   private reloadShell = false;
   private emptyReload = false;
+  /** rounds going in on this reload (single-loading long guns animate each one) */
+  private reloadRounds = 0;
+  private reloadPrevT = 0;
+  /** length of the lever / pump / bolt cycle after a shot (never longer than the gun's fire interval) */
+  private cycleDur = 0.5;
   private switchT = 1;
   private pendingModel: { id: string; tier: number } | null = null;
   private meleeT = -1;
@@ -200,6 +212,15 @@ export class Viewmodel {
     this.shell.add(brassCap);
     this.shell.visible = false;
     this.root.add(this.shell);
+    this.round = new THREE.Group();
+    const caseMat = new THREE.MeshStandardMaterial({ color: 0xb58a42, metalness: 1, roughness: 0.32 });
+    const tipMat = new THREE.MeshStandardMaterial({ color: 0xb8673e, metalness: 1, roughness: 0.35 });
+    this.round.add(
+      new THREE.Mesh(new THREE.LatheGeometry([new THREE.Vector2(0.0001, 0), new THREE.Vector2(0.0064, 0), new THREE.Vector2(0.0064, 0.002), new THREE.Vector2(0.0058, 0.003), new THREE.Vector2(0.006, 0.042), new THREE.Vector2(0.0046, 0.048), new THREE.Vector2(0.0001, 0.048)], 12).rotateX(-Math.PI / 2), caseMat),
+      new THREE.Mesh(new THREE.LatheGeometry([new THREE.Vector2(0.0001, 0.046), new THREE.Vector2(0.0045, 0.046), new THREE.Vector2(0.004, 0.058), new THREE.Vector2(0.0015, 0.066), new THREE.Vector2(0.0001, 0.067)], 12).rotateX(-Math.PI / 2), tipMat),
+    );
+    this.round.visible = false;
+    this.root.add(this.round);
     // knife
     this.knife = new THREE.Group();
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.035, 0.24), new THREE.MeshStandardMaterial({ color: 0xbfc4c8, metalness: 1, roughness: 0.25 }));
@@ -247,6 +268,9 @@ export class Viewmodel {
     if (!id) return;
     const m = buildWeapon(id, this.M, tier);
     this.model = m;
+    const def = WEAPONS[id];
+    const base = m.kind === 'bolt' ? 0.82 : m.kind === 'lever' ? 0.56 : 0.5;
+    this.cycleDur = def ? actionCycle(def, tier, base) : base;
     this.H = { ...HANDLING[m.kind], ...(m.handling ?? {}) };
     this.setLayers(m.group);
     this.inner.add(m.group);
@@ -308,8 +332,10 @@ export class Viewmodel {
     // last round fired: slide / bolt stays open
     this.ammo = ammoAfter;
     if (ammoAfter <= 0 && m.kind === 'pistol') this.locked = true;
-    if (m.kind === 'pump' || m.kind === 'bolt') this.cycleT = 0;
-    else if (m.kind !== 'launcher' && m.kind !== 'energy') this.ejects++;
+    if (m.long?.load === 'enbloc' && ammoAfter <= 0) { this.locked = true; this.cues.push('ping'); } // the empty clip is thrown out with the last case
+    if (m.kind === 'pump' || m.kind === 'bolt' || m.kind === 'lever') this.cycleT = 0;
+    // break-open guns keep their cases in the chambers until opened; the rocket leaves nothing behind
+    else if (m.kind !== 'launcher' && m.kind !== 'energy' && m.kind !== 'break' && m.kind !== 'rocket') this.ejects++;
   }
 
   /** Trigger pulled on an empty chamber. */
@@ -320,6 +346,7 @@ export class Viewmodel {
     if (this.rev) { this.rev.startReload(duration, rounds); this.inspectT = -1; return; }
     this.reloadT = 0; this.reloadDur = Math.max(0.3, duration); this.reloadShell = shell;
     this.emptyReload = this.ammo <= 0;
+    this.reloadRounds = rounds; this.reloadPrevT = 0;
     this.cylBase = this.cylTarget;
     this.inspectT = -1; this.cycleT = -1;
   }
@@ -337,7 +364,12 @@ export class Viewmodel {
   }
   land(v: number) { this.landKick = Math.min(0.08, v * 0.008); }
   get busy() { return this.switchT < 1 || this.meleeT >= 0 || this.throwT >= 0 || !!this.rev?.busy; }
-  /** Mechanical sound cues from the revolver choreography since the last call. */
+  /** True when the current weapon's reload foley is cued frame by frame (takeCues) instead of played as one sequence. */
+  get cuedReload() {
+    const m = this.model;
+    return !!m && !this.rev && (m.kind === 'lever' || m.kind === 'break' || m.kind === 'tubeAuto' || m.kind === 'rocket' || (!!m.long && m.long.load !== 'mag' && m.long.load !== 'port'));
+  }
+  /** Mechanical sound cues (revolver and long-gun choreography) since the last call. */
   takeCues() { const c = this.cues; this.cues = []; return c; }
   /** Casings ejected since the last call (spawned by the game in world space). */
   takeEjects() { const n = this.ejects; this.ejects = 0; return n; }
@@ -426,14 +458,19 @@ export class Viewmodel {
     // ---------------------------------------------------------------- dry fire
     if (this.dryT >= 0) { this.dryT += dt / 0.18; rx += bell(this.dryT, 0, 1) * 0.012; if (this.dryT >= 1) this.dryT = -1; }
     // ---------------------------------------------------------------- reload
-    let magOff = 0, magHidden = false, leftTo: 'fore' | 'mag' | 'charge' | 'pocket' | 'cover' | 'pump' = 'fore', leftAmt = 0;
+    let magOff = 0, magHidden = false, leftTo: 'fore' | 'mag' | 'charge' | 'pocket' | 'cover' | 'pump' | 'load' | 'follower' = 'fore', leftAmt = 0;
     let chargePull = 0, coverOpen = 0, boltHand = 0, shellHeld = false;
     let boltRot = 0, boltBack = 0, slideHeld = -1;
+    let leverOpen = 0, breechOpen = 0, pumpBack = 0, collar = 0, magRot = 0, leftMix = 0, roundHeld = false;
     if (this.reloadT >= 0 && m) {
       this.reloadT += dt / this.reloadDur;
       const t = Math.min(1, this.reloadT);
       if (this.reloadT >= 1) { this.reloadT = -1; this.locked = false; }
       const R = this.reloadPose(m, t);
+      // frame-exact foley and case ejection of the long-gun choreography
+      for (const [at, cue] of R.marks) if (this.reloadPrevT < at && t >= at) { if (cue === 'case') this.ejects++; else this.cues.push(cue); }
+      this.reloadPrevT = t;
+      leverOpen = R.lever; breechOpen = R.breech; pumpBack = R.pump; collar = R.collar; magRot = R.magRot; leftMix = R.leftMix; roundHeld = R.round;
       pos.x += R.p[0]; pos.y += R.p[1]; pos.z += R.p[2];
       rx += R.r[0]; ry += R.r[1]; rz += R.r[2];
       magOff = R.magOff; magHidden = R.magHidden; leftTo = R.leftTo; leftAmt = R.leftAmt;
@@ -444,9 +481,9 @@ export class Viewmodel {
       if (R.glow > 0) this.glowBoost = Math.max(this.glowBoost, R.glow);
     }
     // ---------------------------------------------------------------- pump / bolt cycle after a shot
-    let pumpZ = 0;
+    let pumpZ = pumpBack * 0.075;
     if (this.cycleT >= 0 && m) {
-      const dur = m.kind === 'bolt' ? 0.82 : 0.5;
+      const dur = this.cycleDur;
       const prev = this.cycleT;
       this.cycleT += dt / dur;
       const t = Math.min(1, this.cycleT);
@@ -456,6 +493,12 @@ export class Viewmodel {
         rz += bell(t, 0.25, 0.9) * 0.05; rx -= bell(t, 0.3, 0.9) * 0.03;
         if (prev < 0.55 && t >= 0.55) this.ejects++;
         leftTo = 'pump'; leftAmt = 1;
+      } else if (m.kind === 'lever') {
+        // the lever is thrown down and forward and snapped back: bolt out, case out, hammer cocked, bolt home
+        // (its sound is part of the shot, Audio.shot, on the same cycle time)
+        leverOpen = t < 0.1 ? 0 : t < 0.42 ? ease(seg(t, 0.1, 0.42)) : 1 - ease(seg(t, 0.5, 0.84));
+        rx += bell(t, 0.08, 0.92) * 0.05; rz -= bell(t, 0.08, 0.92) * 0.06; pos.y -= bell(t, 0.1, 0.9) * 0.01;
+        if (prev < 0.4 && t >= 0.4) this.ejects++;
       } else {
         const c = this.boltCycle(t, 0.2, 1);
         boltRot = c.rot; boltBack = c.back; boltHand = c.hand;
@@ -505,20 +548,33 @@ export class Viewmodel {
       if (m.trigger) m.trigger.rotation.x = this.rev || m.pistol ? -this.triggerPull * 0.42 : this.triggerPull * 0.35;
       if (this.rev) { /* hammer and cylinder are driven by the revolver animator */ }
       else if (m.hammer) {
-        // the hammer falls on the shot and the recoiling slide cocks it again
+        // the hammer falls on the shot and the recoiling slide cocks it again (lever guns: the opening bolt rolls it back)
         const fall = m.pistol?.hammerFall ?? 0.9;
         this.hammerT = Math.min(1, this.hammerT + dt * 14);
-        m.hammer.rotation.x = this.hammerT < 0.4 ? -fall * (this.hammerT / 0.4) : -fall * (1 - (this.hammerT - 0.4) / 0.6);
+        m.hammer.rotation.x = (this.hammerT < 0.4 ? -fall * (this.hammerT / 0.4) : -fall * (1 - (this.hammerT - 0.4) / 0.6)) + leverOpen * 0.3;
       }
+      const L = m.long;
+      if (m.lever) m.lever.rotation.x = leverOpen * (L?.leverOpen ?? 0.8);
+      if (m.breech) { const a = breechOpen * (L?.breechOpen ?? 0.5); if (L?.breechAxis === 'y') m.breech.rotation.y = -a; else m.breech.rotation.x = -a; }
+      // the en-bloc rifle's operating rod stays back on an empty clip until the next one is thumbed in
+      if (L?.load === 'enbloc' && this.locked) chargePull = Math.max(chargePull, 1);
+      if (m.kind === 'lever') { boltRot = 0; boltBack = Math.max(boltBack, leverOpen); }
       if (m.cylinder && !this.rev) { this.cylAngle += (this.cylTarget - this.cylAngle) * Math.min(1, dt * 16); m.cylinder.rotation.z = this.cylAngle; }
       if (m.pump) m.pump.position.z = (m.pump.userData.rest as THREE.Vector3).z + pumpZ;
-      if (m.charge) m.charge.position.z = (m.charge.userData.rest as THREE.Vector3).z + chargePull * 0.065;
+      if (m.charge && L?.load === 'tube') m.charge.rotation.z = collar * 1.3; // magazine collar turned to open the tube
+      else if (m.charge) m.charge.position.z = (m.charge.userData.rest as THREE.Vector3).z + chargePull * 0.065;
       if (m.cover) m.cover.rotation.x = coverOpen * 1.15;
-      if (m.bolt) { m.bolt.rotation.z = boltRot * 1.05; m.bolt.position.z = (m.bolt.userData.rest as THREE.Vector3).z + boltBack * 0.085; }
+      if (m.bolt) { m.bolt.rotation.z = L?.straightPull ? 0 : boltRot * 1.05; m.bolt.position.z = (m.bolt.userData.rest as THREE.Vector3).z + boltBack * (L?.boltTravel ?? 0.085); }
       if (m.mag) {
         const rest = m.mag.userData.rest as THREE.Vector3;
         m.mag.position.copy(rest).addScaledVector(m.magDrop, magOff);
-        m.mag.visible = !magHidden;
+        m.mag.rotation.x = magRot * (L?.magRock ?? 0);
+        let vis = !magHidden;
+        const reloading = this.reloadT >= 0;
+        if (L?.load === 'stripper' && !reloading) vis = false; // the clip only exists in the loading hand
+        if (m.kind === 'rocket' && !reloading && this.ammo <= 0) vis = false; // tube empty after the shot
+        if (L?.load === 'enbloc' && this.locked && !reloading) vis = false; // clip thrown out with the last round
+        m.mag.visible = vis;
       }
       this.glowBoost = Math.max(0, this.glowBoost - dt * 3);
       for (const g of m.glow) g.scale.setScalar(1 + Math.sin(this.time * 8) * 0.06 + this.glowBoost * 0.25);
@@ -560,6 +616,11 @@ export class Viewmodel {
       else if (leftTo === 'cover' && m.cover) target = toRoot(new THREE.Vector3(0, m.sight.y, -0.02), m.cover).add(new THREE.Vector3(-0.03, 0.0, 0.02));
       else if (leftTo === 'pocket') target = new THREE.Vector3(-0.12, -0.42, -0.12);
       else if (leftTo === 'pump') target = foreW;
+      else if (leftTo === 'load' && m.loadPoint) {
+        // between the pocket (rounds) and the loading point (gate, port, chambers, tube mouth, clip guide)
+        const inBreech = m.breech && m.long?.load === 'breech' && m.long.breechAxis !== 'y';
+        target = toRoot(m.loadPoint, inBreech ? m.breech : null).add(new THREE.Vector3(-0.02, -0.012, 0.03)).lerp(new THREE.Vector3(-0.12, -0.42, -0.12), leftMix);
+      } else if (leftTo === 'follower' && m.mag) target = toRoot((m.mag.userData.rest as THREE.Vector3).clone().addScaledVector(m.magDrop, magOff)).add(new THREE.Vector3(-0.026, -0.012, 0.01));
       foreW = foreW.clone().lerp(target, leftAmt);
     }
     let propHand: THREE.Vector3 | null = null;
@@ -573,6 +634,8 @@ export class Viewmodel {
     let gripHand = gripW;
     if (m && RP && RP.twirl !== 0 && m.trigger) gripHand = gripW.clone().lerp(toRoot(m.trigger.position).add(new THREE.Vector3(0.012, -0.012, 0.03)), Math.min(1, Math.abs(Math.sin(RP.twirl / 2)) * 3));
     if (m && boltHand > 0 && m.boltKnob) gripHand = gripW.clone().lerp(toRoot(m.boltKnob, m.bolt).add(new THREE.Vector3(0.01, -0.02, 0.035)), boltHand);
+    // lever guns: the shooting hand rides the lever loop down and back up
+    if (m && m.lever && m.boltKnob && leverOpen > 0) gripHand = gripW.clone().lerp(toRoot(m.boltKnob, m.lever).add(new THREE.Vector3(0.012, 0.004, 0.012)), leverOpen * 0.75);
     this.handR.position.copy(gripHand);
     this.handR.rotation.copy(this.pivot.rotation);
     this.handL.position.copy(foreW);
@@ -582,8 +645,11 @@ export class Viewmodel {
     this.placeArm(this.armR, gripHand.clone().add(new THREE.Vector3(0, -0.02, 0.04)), new THREE.Vector3(0.32, -0.42, 0.28));
     this.placeArm(this.armL, foreW.clone().add(new THREE.Vector3(0, -0.02, 0.03)), new THREE.Vector3(-0.28, -0.45, 0.25));
     // shell in the loading hand
-    this.shell.visible = shellHeld;
-    if (shellHeld) { this.shell.position.copy(foreW).add(new THREE.Vector3(0.01, 0.01, -0.03)); this.shell.rotation.copy(this.pivot.rotation); }
+    const rifleRound = m?.long?.round === 'rifle';
+    this.shell.visible = (shellHeld || roundHeld) && !rifleRound;
+    this.round.visible = (shellHeld || roundHeld) && rifleRound;
+    const prop = this.round.visible ? this.round : this.shell;
+    if (prop.visible) { prop.position.copy(foreW).add(new THREE.Vector3(0.01, 0.01, -0.03)); prop.rotation.copy(this.pivot.rotation); }
     if (m && RP && this.props) this.placeProps(m, RP, propHand!, W);
     const hideArms = ads > 0.95 && m?.sight.kind === 'scope';
     this.pivot.visible = !hideArms;
@@ -634,10 +700,33 @@ export class Viewmodel {
   /** Per-family reload choreography at normalised time t. */
   private reloadPose(m: WeaponModel, t: number) {
     const o = {
-      p: [0, 0, 0], r: [0, 0, 0], magOff: 0, magHidden: false, leftTo: 'fore' as 'fore' | 'mag' | 'charge' | 'pocket' | 'cover' | 'pump', leftAmt: 0,
+      p: [0, 0, 0], r: [0, 0, 0], magOff: 0, magHidden: false, leftTo: 'fore' as 'fore' | 'mag' | 'charge' | 'pocket' | 'cover' | 'pump' | 'load' | 'follower', leftAmt: 0,
       charge: 0, cover: 0, boltHand: 0, boltRot: 0, boltBack: 0, shell: false, slideRelease: false, cylSpin: -1, glow: 0, slide: -1,
+      // long guns of the arsenal expansion
+      lever: 0, breech: 0, pump: 0, collar: 0, magRot: 0, leftMix: 0, round: false, marks: [] as [number, string][],
     };
     const empty = this.emptyReload;
+    const L = m.long;
+    const n = Math.max(1, this.reloadRounds);
+    /**
+     * One round at a time over [t0, t1]: the support hand goes to the pocket, comes back with a round
+     * (shell or cartridge) and thumbs it into the loading point (gate, port, chamber, tube mouth).
+     */
+    const loadLoop = (t0: number, t1: number, cue: string) => {
+      if (t > t0 - 0.06 && t < t1 + 0.06) { o.leftTo = 'load'; o.leftAmt = hold(t, t0 - 0.06, t0, t1, t1 + 0.06); }
+      const u = seg(t, t0, t1) * n, ph = u - Math.floor(u);
+      if (u > 0 && u < n) {
+        o.leftMix = ph < 0.42 ? ease(seg(ph, 0.04, 0.42)) : 1 - ease(seg(ph, 0.5, 0.86));
+        o.round = ph > 0.36 && ph < 0.9;
+        o.p[2] += bell(ph, 0.84, 1) * 0.006; o.r[0] -= bell(ph, 0.84, 1) * 0.015;
+      }
+      for (let k = 0; k < n; k++) o.marks.push([t0 + ((k + 0.88) / n) * (t1 - t0), cue]);
+    };
+    /** Lever thrown and closed over [a, b] (chambers a round after an empty reload). */
+    const leverCycle = (a: number, b: number) => {
+      o.lever = Math.max(o.lever, hold(t, a, a + (b - a) * 0.35, b - (b - a) * 0.35, b));
+      o.marks.push([a + (b - a) * 0.1, 'leverOpen'], [b - (b - a) * 0.15, 'leverClose']);
+    };
     const tilt = (a: number, rzA: number, rxA: number, py: number, px = 0, ry = 0) => {
       const k = hold(t, 0, 0.12, 0.86, 1) * a;
       o.r[2] += rzA * k; o.r[0] += rxA * k; o.r[1] += ry * k; o.p[1] -= py * k; o.p[0] -= px * k;
@@ -700,6 +789,26 @@ export class Viewmodel {
         break;
       }
       case 'smg': case 'rifle': case 'autoShotgun':
+        if (L?.load === 'enbloc') {
+          // en-bloc clip: (a partial clip is released with the op-rod held back) a full one pushed down
+          // through the open top, thumb clear as the bolt slams home
+          tilt(1, 0.32, 0.12, 0.03, 0.02);
+          // op-rod: already locked back on an empty gun, pulled back by hand on a partial clip; released at 0.64
+          o.charge = t >= 0.64 ? 1 - ease(seg(t, 0.64, 0.67)) : empty ? 1 : ease(seg(t, 0.08, 0.16));
+          if (!empty) {
+            const u = seg(t, 0.06, 0.2);
+            if (u > 0 && u < 1) { o.leftTo = 'charge'; o.leftAmt = bell(u, 0, 1); }
+            o.magOff = 0.3 * ease(seg(t, 0.18, 0.26)); o.magHidden = t > 0.25 && t < 0.4;
+            o.marks.push([0.19, 'ping']);
+          } else o.magHidden = t < 0.4;
+          if (t > 0.22 && t < 0.4) { o.leftTo = 'pocket'; o.leftAmt = ease(seg(t, 0.22, 0.36)); }
+          else if (t >= 0.4 && t < 0.72) { o.leftTo = 'mag'; o.leftAmt = 1; o.magOff = 0.26 * (1 - ease(seg(t, 0.42, 0.58))); o.p[1] -= bell(t, 0.56, 0.66) * 0.012; }
+          else if (t >= 0.72) { o.leftTo = 'mag'; o.leftAmt = 1 - ease(seg(t, 0.72, 0.86)); }
+          if (t > 0.64 && t < 0.72) o.p[1] += bell(t, 0.64, 0.72) * 0.014;
+          o.slideRelease = t > 0.66;
+          o.marks.push([0.58, 'clipIn'], [0.655, 'boltFwd']);
+          break;
+        }
         tilt(1, m.kind === 'smg' ? 0.42 : 0.55, 0.16, 0.04, 0.02);
         magSwap(0.1, empty ? 0.62 : 0.8);
         if (empty) chargeAt(0.64, 0.86);
@@ -721,6 +830,18 @@ export class Viewmodel {
         break;
       }
       case 'pump': {
+        if (L?.load === 'gate') {
+          // slide-action rifle: rounds through the side gate, then the slide run to chamber one
+          tilt(1, 0.42, 0.1, 0.03, 0.03, 0.3);
+          const end = empty ? 0.8 : 0.95;
+          loadLoop(0.1, end, 'roundIn');
+          if (empty) {
+            const c = seg(t, 0.82, 0.98);
+            if (c > 0 && c < 1) { o.leftTo = 'pump'; o.leftAmt = 1; o.pump = hold(c, 0.1, 0.4, 0.55, 0.85); }
+            o.marks.push([0.88, 'slideBack'], [0.95, 'slideFwd']);
+          }
+          break;
+        }
         // loading port up, one shell per cycle
         tilt(1, -0.55, 0.12, 0.02, -0.01);
         const n = Math.max(1, Math.round(this.reloadDur / 0.45));
@@ -738,10 +859,85 @@ export class Viewmodel {
         break;
       }
       case 'bolt':
+        if (L?.load === 'stripper') {
+          // bolt open, a five-round clip set in the guide, thumbed down into the magazine, bolt closed
+          tilt(1, 0.32, 0.14, 0.03, 0.015);
+          o.boltRot = hold(t, 0.04, 0.09, 0.88, 0.93); o.boltBack = hold(t, 0.09, 0.15, 0.82, 0.88); o.boltHand = hold(t, 0.0, 0.04, 0.93, 0.99);
+          o.marks.push([0.1, 'boltOpen'], [0.45, 'clipIn'], [0.6, 'strip'], [0.86, 'boltClose']);
+          if (empty) o.marks.push([0.14, 'case']);
+          if (t < 0.18) { o.leftTo = 'fore'; o.magHidden = true; }
+          else if (t < 0.34) { o.leftTo = 'pocket'; o.leftAmt = ease(seg(t, 0.18, 0.32)); o.magHidden = true; }
+          else if (t < 0.7) {
+            o.leftTo = 'mag'; o.leftAmt = 1;
+            o.magOff = 0.22 * (1 - ease(seg(t, 0.36, 0.46))) - 0.05 * ease(seg(t, 0.5, 0.66));
+            o.p[1] -= bell(t, 0.5, 0.68) * 0.01;
+          } else { o.leftTo = 'mag'; o.leftAmt = 1 - ease(seg(t, 0.72, 0.84)); o.magOff = -0.05; o.magHidden = t > 0.8; }
+          break;
+        }
         tilt(1, 0.35, 0.12, 0.03, 0.01);
         magSwap(0.08, empty ? 0.6 : 0.82);
         if (empty) { const c = this.boltCycle(t, 0.64, 0.92); o.boltRot = c.rot; o.boltBack = c.back; o.boltHand = c.hand; }
         break;
+      case 'lever': {
+        if (L?.load === 'top') {
+          // action held open, shells dropped through the top of the receiver, lever closed
+          tilt(1, 0.28, -0.12, 0.035, 0.02, 0.12);
+          o.lever = hold(t, 0.04, 0.12, 0.86, 0.95);
+          o.marks.push([0.06, 'leverOpen'], [0.93, 'leverClose']);
+          if (empty) o.marks.push([0.1, 'case']);
+          loadLoop(0.15, 0.84, 'shellIn');
+        } else if (L?.load === 'tube') {
+          // muzzle up: follower run to the muzzle, collar turned, rounds dropped in, collar back, follower released
+          tilt(1, 0.25, 0.6, 0.07, 0.05, 0.12);
+          const end = empty ? 0.8 : 0.94;
+          const a = seg(t, 0.06, 0.16), b = seg(t, end - 0.08, end);
+          if (t > 0.06 && t < end) { o.leftTo = 'follower'; o.leftAmt = t < 0.24 ? ease(a) : 1; }
+          o.magOff = 0.43 * ease(seg(t, 0.14, 0.24)) * (1 - ease(b));
+          o.collar = hold(t, 0.24, 0.29, end - 0.12, end - 0.08);
+          o.marks.push([0.16, 'follower'], [0.27, 'collar'], [end - 0.1, 'collar'], [end - 0.04, 'followerHome']);
+          if (t > 0.3 && t < end - 0.12) loadLoop(0.32, end - 0.14, 'roundIn');
+          if (t >= end - 0.12 && t < end) { o.leftTo = 'follower'; o.leftAmt = 1 - ease(seg(t, end - 0.04, end)); }
+          if (empty) leverCycle(0.84, 0.98);
+        } else {
+          // side loading gate: the gun rolled to show its right flank, one round per push
+          tilt(1, 0.42, 0.1, 0.03, 0.03, 0.3);
+          const end = empty ? 0.8 : 0.95;
+          loadLoop(0.1, end, 'roundIn');
+          if (empty) leverCycle(0.83, 0.98);
+        }
+        break;
+      }
+      case 'break': {
+        // muzzle dropped, barrels open, extractors lift the fired cases, fresh shells in, snapped shut
+        tilt(1, 0.18, -0.38, 0.04, 0.02, 0.1);
+        o.breech = hold(t, 0.06, 0.16, 0.86, 0.93);
+        o.magOff = 0.05 * ease(seg(t, 0.16, 0.22));
+        o.magHidden = t > 0.24 && t < 0.3 + 0.52 * ((n - 0.1) / n);
+        o.marks.push([0.08, 'breakOpen'], [0.2, 'extract'], [0.9, 'breakClose']);
+        for (let k = 0; k < n; k++) o.marks.push([0.235, 'case']);
+        if (t > 0.3) o.magOff = 0;
+        loadLoop(0.3, 0.82, 'shellIn');
+        break;
+      }
+      case 'tubeAuto': {
+        // loading port up; on an empty gun the bolt is run with its handle to chamber the first shell
+        tilt(1, -0.55, 0.12, 0.02, -0.01);
+        const end = empty ? 0.8 : 0.95;
+        loadLoop(0.08, end, 'shellIn');
+        if (empty) { chargeAt(0.82, 0.98); o.marks.push([0.88, 'boltOpen'], [0.93, 'boltClose']); }
+        break;
+      }
+      case 'rocket': {
+        // venturi swung open, a fresh round fetched and slid in from behind, venturi locked
+        tilt(1, -0.25, 0.08, 0.05, -0.03, -0.3);
+        o.breech = hold(t, 0.08, 0.2, 0.78, 0.88);
+        o.marks.push([0.1, 'breechOpen'], [0.7, 'rocketIn'], [0.86, 'breechClose']);
+        if (t < 0.2) { o.leftTo = 'fore'; }
+        else if (t < 0.38) { o.leftTo = 'pocket'; o.leftAmt = ease(seg(t, 0.2, 0.34)); o.magHidden = true; }
+        else if (t < 0.72) { o.leftTo = 'mag'; o.leftAmt = 1; o.magOff = 0.62 * (1 - ease(seg(t, 0.46, 0.7))); }
+        else { o.leftTo = 'mag'; o.leftAmt = 1 - ease(seg(t, 0.86, 1)); }
+        break;
+      }
       case 'launcher': {
         tilt(1, 0.5, 0.2, 0.03, 0.02);
         const u = seg(t, 0.16, 0.86) * 6, ph = u - Math.floor(u);
@@ -764,6 +960,8 @@ export class Viewmodel {
         break;
       }
     }
+    // rock-in magazines (AK, FAL): the magazine tips about its front lug as it leaves and goes back in
+    if (L?.magRock && o.magOff > 0 && !o.magHidden) o.magRot = Math.min(1, o.magOff / 0.06);
     return o;
   }
 

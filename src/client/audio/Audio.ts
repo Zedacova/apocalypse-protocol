@@ -1,10 +1,9 @@
 /**
  * Fully synthesized audio (WebAudio): weapons, creatures, machines, music stingers and ambience.
  * Every effect is built from oscillators, filtered noise and envelopes, spatialised with HRTF panners and
- * sent through a generated concrete-room reverb. The only recorded audio is the soundtrack (see Soundtrack.ts).
+ * sent through a generated concrete-room reverb. The only recorded audio is the music (see Music.ts).
  */
-import lastShelterUrl from '../assets/music/the-last-shelter.mp3?url';
-import { Soundtrack } from './Soundtrack';
+import { music } from './Music';
 
 
 type Vec = { x: number; y: number; z: number };
@@ -56,7 +55,7 @@ export class Audio {
     this.sfx = ctx.createGain(); this.sfx.connect(this.master);
     this.music = ctx.createGain(); this.music.gain.value = this.musicVolume; this.music.connect(this.master);
     // the soundtrack has its own volume; it goes straight to the master, bypassing stingers/ambience
-    soundtrack.attach(ctx, this.master);
+    music.attach(ctx, this.master);
     this.reverb = ctx.createConvolver();
     this.reverb.buffer = this.makeImpulse(2.6, 2.2);
     this.reverbSend = ctx.createGain(); this.reverbSend.gain.value = 0.35;
@@ -572,6 +571,4 @@ export class Audio {
   }
 }
 
-/** Menu, lobby and calm-moment music. */
-export const soundtrack = new Soundtrack(lastShelterUrl, 'The Last Shelter');
 export const audio = new Audio();

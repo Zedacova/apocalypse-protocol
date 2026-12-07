@@ -7,7 +7,7 @@ export interface UserPrefs {
   fov: number; // 65 .. 105
   volume: number; // 0..1
   music: number; // 0..1 (ambience and music stingers)
-  soundtrack: number; // 0..1 soundtrack "The Last Shelter"
+  soundtrack: number; // 0..1 music tracks (menu and rounds)
   soundtrackMuted: boolean;
   quality: number; // 0 low, 1 medium, 2 high
   invertY: boolean;

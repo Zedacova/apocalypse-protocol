@@ -1,5 +1,5 @@
 /**
- * Streaming-free soundtrack player for the menu / lobby / calm-moment music ("The Last Shelter").
+ * Player for one music track (see Music.ts for which track plays when).
  *
  * - One instance, one decoded buffer, at most one playing iteration plus the ring-out of the previous one:
  *   calling play twice never doubles the music.
@@ -10,12 +10,26 @@
  *   the map is generated — never stutters the fade). Volume and mute live on a separate gain.
  * - The track is not processed: no EQ, reverb or effects, only gain.
  */
-export type MusicMood = 'menu' | 'calm' | 'silent';
+export type MusicMood = 'menu' | 'round' | 'calm' | 'silent';
 
-/** Relative level of each mood (1 = the player's chosen soundtrack volume). */
-export const MOOD_LEVEL: Record<MusicMood, number> = { menu: 1, calm: 0.55, silent: 0 };
-/** The master is very loud (about -13 LUFS): this trim sits it under interface and world sounds. */
-const TRIM = 0.42;
+/**
+ * Relative level of each mood (1 = the player's chosen soundtrack volume): full in the menu, under the
+ * action during a round so shots, zombies and interface stay clear, a little higher in the calm between rounds.
+ */
+export const MOOD_LEVEL: Record<MusicMood, number> = { menu: 1, round: 0.5, calm: 0.6, silent: 0 };
+/** Every track is levelled to this loudness at 100% volume, under interface and world sounds. */
+const TARGET_LUFS = -20.8;
+
+export interface TrackOptions {
+  /** integrated loudness of the master (ffmpeg ebur128), used to level tracks against each other */
+  lufs: number;
+  /**
+   * how far (dB) below the track's average level its closing decay must fall before the next loop
+   * iteration starts over it: small for a reverb tail after a hard stop, larger for a quiet coda
+   * that is part of the music and must be heard
+   */
+  tailDb: number;
+}
 const FADE_IN = 3.5;
 const FADE_OUT = 2.5;
 const RESTART_FADE = 0.8;
@@ -52,7 +66,11 @@ export class Soundtrack {
   volume = 0.7;
   muted = false;
 
-  constructor(private url: string, title: string) { this.title = title; }
+  private trim: number;
+  constructor(private url: string, title: string, private opts: TrackOptions) {
+    this.title = title;
+    this.trim = Math.pow(10, (TARGET_LUFS - opts.lufs) / 20);
+  }
 
   /** Called once the AudioContext exists (after the first user gesture). */
   attach(ctx: AudioContext, dest: AudioNode) {
@@ -157,7 +175,7 @@ export class Soundtrack {
     return this.loading;
   }
 
-  private userGain() { return this.muted ? 0 : this.volume * TRIM; }
+  private userGain() { return this.muted ? 0 : this.volume * this.trim; }
 
   private ramp(to: number, dur: number, delay: number) {
     const ctx = this.ctx!, g = this.fade!.gain;
@@ -176,14 +194,14 @@ export class Soundtrack {
     let first = 0;
     while (first < n && first < sr * 2 && amp(first) < 1e-4) first++;
     this.head = Math.max(0, first - Math.floor(sr * 0.005)) / sr;
-    // windowed RMS: overall level, then the last window still at full strength (within 9 dB of it):
+    // windowed RMS: overall level, then the last window still within tailDb of it:
     // the closing decay starts right after it, and the next iteration starts there, under the decay
     const win = Math.floor(sr * 0.1);
     const rms = (s: number) => { let acc = 0; for (let i = s; i < s + win; i++) { const v = amp(i); acc += v * v; } return Math.sqrt(acc / win); };
     let total = 0, count = 0;
     for (let s = 0; s + win < n; s += win * 5) { total += rms(s) ** 2; count++; }
     const level = Math.sqrt(total / Math.max(1, count));
-    const thr = level * Math.pow(10, -9 / 20);
+    const thr = level * Math.pow(10, -this.opts.tailDb / 20);
     let end = n - win;
     while (end > n / 2 && rms(end) < thr) end -= win;
     this.loopAt = Math.min(buf.duration - 0.05, (end + win) / sr);

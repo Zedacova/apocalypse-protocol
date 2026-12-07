@@ -3,7 +3,8 @@ import './styles.css';
 import { CHARACTERS, MAX_PLAYERS, type CharacterId } from '../shared/constants';
 import type { LobbyPlayer, MatchSettings, ServerMsg } from '../shared/protocol';
 import { randomSeedString } from '../shared/rng';
-import { audio, soundtrack } from './audio/Audio';
+import { audio } from './audio/Audio';
+import { music } from './audio/Music';
 import { Game, type MatchStats } from './game/Game';
 import { LocalTransport, WsTransport, type Transport } from './net/transport';
 import { survivorPortraits } from './render/portraits';
@@ -47,7 +48,7 @@ class App {
     });
     // Soundtrack: browsers only allow audio after a user gesture, so the AudioContext is created on the
     // first click / key press anywhere; the music then starts with the mood of the current screen.
-    soundtrack.setVolume(this.prefs.soundtrack, this.prefs.soundtrackMuted);
+    music.setVolume(this.prefs.soundtrack, this.prefs.soundtrackMuted);
     const unlock = () => {
       audio.init();
       if (audio.ctx && audio.ctx.state !== 'suspended') { window.removeEventListener('pointerdown', unlock, true); window.removeEventListener('keydown', unlock, true); }
@@ -65,8 +66,8 @@ class App {
   }
 
   get currentGame() { return this.game; }
-  /** the soundtrack player (used by the automated browser checks) */
-  get music() { return soundtrack; }
+  /** the music director (used by the automated browser checks) */
+  get music() { return music; }
 
   // ----------------------------------------------------------------- screens
   show(s: Screen): void {
@@ -89,17 +90,17 @@ class App {
   }
 
   /**
-   * Menu-side music: main menu, lobby, settings and results play "The Last Shelter"; the loading screen fades
-   * it out as a match begins. During a match the Game drives the mood (calm between rounds).
+   * Menu-side music: main menu, lobby, settings and results play the menu track; the loading screen fades
+   * it out as a match begins. During a match the Game drives the music by round and phase.
    */
   private syncMusic(s: Screen) {
     if (this.game) return;
-    if (s === 'loading') { soundtrack.setMood('silent'); return; }
+    if (s === 'loading') { music.loading(); return; }
     if (s === 'none' || s === 'pause') return;
     const back = this.musicAfterMatch;
     this.musicAfterMatch = false;
     // back from a match: the piece starts over (after the results stinger on the results screen)
-    soundtrack.setMood('menu', back ? { restart: true, delay: s === 'over' ? 3 : 0 } : {});
+    music.menu(back ? { restart: true, delay: s === 'over' ? 3 : 0 } : {});
   }
   private musicAfterMatch = false;
 
@@ -262,7 +263,7 @@ class App {
         <label class="field"><span>Sensibilidade do mouse <b id="v-sens">${p.sensitivity.toFixed(2)}</b></span><input type="range" id="sens" min="0.2" max="3" step="0.05" value="${p.sensitivity}"></label>
         <label class="field"><span>Campo de visão <b id="v-fov">${p.fov}°</b></span><input type="range" id="fov" min="65" max="105" step="1" value="${p.fov}"></label>
         <label class="field"><span>Volume geral <b id="v-vol">${Math.round(p.volume * 100)}%</b></span><input type="range" id="vol" min="0" max="1" step="0.05" value="${p.volume}"></label>
-        <label class="field"><span>Trilha sonora (The Last Shelter) <b id="v-ost">${Math.round(p.soundtrack * 100)}%</b></span><input type="range" id="ost" min="0" max="1" step="0.05" value="${p.soundtrack}" ${p.soundtrackMuted ? 'disabled' : ''}></label>
+        <label class="field"><span>Trilha sonora <b id="v-ost">${Math.round(p.soundtrack * 100)}%</b></span><input type="range" id="ost" min="0" max="1" step="0.05" value="${p.soundtrack}" ${p.soundtrackMuted ? 'disabled' : ''}></label>
         <div class="row between"><label class="check"><input type="checkbox" id="ost-mute" ${p.soundtrackMuted ? 'checked' : ''}> Silenciar trilha sonora</label><button class="btn small" id="ost-reset" type="button">Restaurar volume padrão</button></div>
         <label class="field"><span>Ambiente e vinhetas <b id="v-mus">${Math.round(p.music * 100)}%</b></span><input type="range" id="mus" min="0" max="1" step="0.05" value="${p.music}"></label>
         <label class="field"><span>Qualidade gráfica ${this.game ? '<small>(aplica na próxima partida)</small>' : ''}</span><select id="q">
@@ -302,7 +303,7 @@ class App {
     savePrefs(this.prefs);
     this.game?.applyPrefs(this.prefs);
     audio.setVolume(this.prefs.volume, this.prefs.music);
-    soundtrack.setVolume(this.prefs.soundtrack, this.prefs.soundtrackMuted);
+    music.setVolume(this.prefs.soundtrack, this.prefs.soundtrackMuted);
   }
 
   private renderControls() {

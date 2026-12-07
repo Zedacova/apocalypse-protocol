@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MENU_TRACK, ROUND_PLAYLIST, TRACKS, trackForRound, tracksForRound } from '../src/client/audio/Music';
+import { BOSS_TRACK, MENU_TRACK, ROUND_PLAYLIST, TRACKS, trackForRound, tracksForRound } from '../src/client/audio/Music';
 
 describe('trilhas sonoras', () => {
   it('menu toca Stillness Between the Stones e as rodadas iniciais The Last Shelter', () => {
@@ -13,6 +13,10 @@ describe('trilhas sonoras', () => {
     for (const r of [6, 7, 10, 30, 99]) {
       expect(tracksForRound(r).map((id) => TRACKS[id].title)).toEqual(['Iron Maw Closing', 'Beneath the Heavy Steel']);
     }
+  });
+  it('O Colosso tem a própria música: Titan at the Threshold, fora da lista por rodada', () => {
+    expect(TRACKS[BOSS_TRACK].title).toBe('Titan at the Threshold');
+    for (const r of ROUND_PLAYLIST) expect(r.tracks).not.toContain(BOSS_TRACK);
   });
   it('a lista por rodada está em ordem e só aponta para faixas existentes', () => {
     expect(ROUND_PLAYLIST[0].from).toBe(1);

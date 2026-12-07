@@ -8,6 +8,8 @@
  * - A range with several tracks plays them in rotation: when one reaches its ending, the next starts over
  *   its ring-out (first, second, first...), through rounds and calm alike. Each match starts the rotation
  *   from its first track.
+ * - While O Colosso (the boss) is alive: BOSS_TRACK, from its beginning, over whatever the round had; when
+ *   he falls, the round's music comes back where it left off.
  * - Loading a match fades the menu out; a match always starts its track from the beginning, and coming back
  *   to the menu restarts the menu track.
  *
@@ -19,6 +21,7 @@ import lastShelterUrl from '../assets/music/the-last-shelter.mp3?url';
 import stillnessUrl from '../assets/music/stillness-between-the-stones.mp3?url';
 import ironMawUrl from '../assets/music/iron-maw-closing.mp3?url';
 import heavySteelUrl from '../assets/music/beneath-the-heavy-steel.mp3?url';
+import titanUrl from '../assets/music/titan-at-the-threshold.mp3?url';
 import { Soundtrack, type MoodOptions, type MusicMood } from './Soundtrack';
 
 export const TRACKS = {
@@ -29,10 +32,14 @@ export const TRACKS = {
   // both close on a decaying coda: the next track of the rotation enters under its last ~4 s
   ironMaw: new Soundtrack(ironMawUrl, 'Iron Maw Closing', { lufs: -12.9, tailDb: 18 }),
   heavySteel: new Soundtrack(heavySteelUrl, 'Beneath the Heavy Steel', { lufs: -13.4, tailDb: 18 }),
+  // hard stop with a short reverb tail, like The Last Shelter
+  titan: new Soundtrack(titanUrl, 'Titan at the Threshold', { lufs: -12.4, tailDb: 9 }),
 };
 export type TrackId = keyof typeof TRACKS;
 
 export const MENU_TRACK: TrackId = 'stillness';
+/** plays while O Colosso is alive */
+export const BOSS_TRACK: TrackId = 'titan';
 
 /**
  * Tracks of each range of rounds, by first round of the range (sorted): one track loops, several play in
@@ -58,6 +65,7 @@ class MusicDirector {
   /** tracks of the current range and which of them is playing */
   private rotation: TrackId[] = [];
   private turn = 0;
+  private bossOn = false;
 
   constructor() {
     for (const [id, t] of Object.entries(TRACKS) as [TrackId, Soundtrack][]) t.handoff = (when) => this.next(id, when);
@@ -76,15 +84,24 @@ class MusicDirector {
   menu(opts: MoodOptions = {}) { this.play(MENU_TRACK, 'menu', opts); }
 
   /** a match is being built: fade everything out; the match's track will start from its beginning */
-  loading() { this.freshMatch = true; this.play(null, 'silent'); }
+  loading() { this.freshMatch = true; this.bossOn = false; this.play(null, 'silent'); }
 
-  /** called with every snapshot of a match */
-  match(round: number, phase: number) {
-    if (phase === PHASE_OVER) { this.play(null, 'silent'); return; }
+  /** called with every snapshot of a match; `boss`: O Colosso is alive */
+  match(round: number, phase: number, boss = false) {
+    if (phase === PHASE_OVER) { this.bossOn = false; this.play(null, 'silent'); return; }
     const mood: MusicMood = phase === PHASE_ACTIVE ? 'round' : phase === PHASE_INTERMISSION || phase === PHASE_PREGAME ? 'calm' : 'silent';
     const list = tracksForRound(round);
     const restart = this.freshMatch;
     this.freshMatch = false;
+    if (boss) {
+      // every appearance of the boss starts his theme from the top
+      const first = !this.bossOn;
+      this.bossOn = true;
+      if (restart) { this.rotation = list; this.turn = 0; }
+      this.play(BOSS_TRACK, mood === 'silent' ? 'round' : mood, first ? { restart: true } : {});
+      return;
+    }
+    this.bossOn = false;
     if (restart || list.length !== this.rotation.length || list.some((t, i) => t !== this.rotation[i])) { this.rotation = list; this.turn = 0; }
     const id = list[this.turn] ?? null;
     if (!id) { this.play(null, 'silent'); return; }

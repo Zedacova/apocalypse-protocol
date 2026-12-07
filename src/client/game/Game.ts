@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CELL, INPUT_RATE, INTERACT_RANGE, REVIVE_RANGE, type CharacterId } from '../../shared/constants';
-import { ENEMY_DEFS } from '../../shared/enemies';
+import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
 import { generateMap, type MapData } from '../../shared/mapgen';
 import { PERKS } from '../../shared/perks';
 import {
@@ -249,8 +249,9 @@ export class Game {
     const now = performance.now() / 1000;
     this.snaps.push({ s, at: now });
     if (this.snaps.length > 30) this.snaps.shift();
-    // music follows the round (track per range of rounds) and the phase (softer in combat, calmer between rounds)
-    music.match(s.round, s.phase);
+    // music follows the round (track per range of rounds), the phase (softer in combat, calmer between rounds)
+    // and the boss (his own theme while he is alive)
+    music.match(s.round, s.phase, s.enemies.some((e) => e[1] === EnemyType.Boss));
     // server clock estimate (smoothed)
     const est = s.time;
     if (!this.latest || Math.abs(this.serverClock - est) > 0.5) this.serverClock = est;

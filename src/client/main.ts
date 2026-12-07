@@ -3,11 +3,11 @@ import './styles.css';
 import { CHARACTERS, MAX_PLAYERS, type CharacterId } from '../shared/constants';
 import type { LobbyPlayer, MatchSettings, ServerMsg } from '../shared/protocol';
 import { randomSeedString } from '../shared/rng';
-import { audio } from './audio/Audio';
+import { audio, soundtrack } from './audio/Audio';
 import { Game, type MatchStats } from './game/Game';
 import { LocalTransport, WsTransport, type Transport } from './net/transport';
 import { survivorPortraits } from './render/portraits';
-import { loadPrefs, loadRecords, savePrefs, saveRecord, type UserPrefs } from './prefs';
+import { DEFAULT_PREFS, loadPrefs, loadRecords, savePrefs, saveRecord, type UserPrefs } from './prefs';
 
 type Screen = 'main' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
 
@@ -45,6 +45,15 @@ class App {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape' && this.screen === 'pause' && this.game) { e.preventDefault(); this.resume(); }
     });
+    // Soundtrack: browsers only allow audio after a user gesture, so the AudioContext is created on the
+    // first click / key press anywhere; the music then starts with the mood of the current screen.
+    soundtrack.setVolume(this.prefs.soundtrack, this.prefs.soundtrackMuted);
+    const unlock = () => {
+      audio.init();
+      if (audio.ctx && audio.ctx.state !== 'suspended') { window.removeEventListener('pointerdown', unlock, true); window.removeEventListener('keydown', unlock, true); }
+    };
+    window.addEventListener('pointerdown', unlock, true);
+    window.addEventListener('keydown', unlock, true);
     this.show(this.pendingJoin ? 'join' : 'main');
     // automation hook for tests: ?autostart=SEED starts a solo match immediately
     const auto = params.get('autostart');
@@ -56,11 +65,14 @@ class App {
   }
 
   get currentGame() { return this.game; }
+  /** the soundtrack player (used by the automated browser checks) */
+  get music() { return soundtrack; }
 
   // ----------------------------------------------------------------- screens
   show(s: Screen): void {
     if (s !== 'settings' && s !== 'controls') this.prevScreen = s;
     this.screen = s;
+    this.syncMusic(s);
     this.ui.className = 'ui ' + (s === 'none' ? 'hidden' : s === 'pause' || s === 'over' || s === 'loading' ? 'overlay' : 'menu');
     switch (s) {
       case 'main': return this.renderMain();
@@ -75,6 +87,21 @@ class App {
       case 'none': this.ui.innerHTML = ''; return;
     }
   }
+
+  /**
+   * Menu-side music: main menu, lobby, settings and results play "The Last Shelter"; the loading screen fades
+   * it out as a match begins. During a match the Game drives the mood (calm between rounds).
+   */
+  private syncMusic(s: Screen) {
+    if (this.game) return;
+    if (s === 'loading') { soundtrack.setMood('silent'); return; }
+    if (s === 'none' || s === 'pause') return;
+    const back = this.musicAfterMatch;
+    this.musicAfterMatch = false;
+    // back from a match: the piece starts over (after the results stinger on the results screen)
+    soundtrack.setMood('menu', back ? { restart: true, delay: s === 'over' ? 3 : 0 } : {});
+  }
+  private musicAfterMatch = false;
 
   private toast(msg: string, bad = true) {
     const t = document.createElement('div');
@@ -235,7 +262,9 @@ class App {
         <label class="field"><span>Sensibilidade do mouse <b id="v-sens">${p.sensitivity.toFixed(2)}</b></span><input type="range" id="sens" min="0.2" max="3" step="0.05" value="${p.sensitivity}"></label>
         <label class="field"><span>Campo de visão <b id="v-fov">${p.fov}°</b></span><input type="range" id="fov" min="65" max="105" step="1" value="${p.fov}"></label>
         <label class="field"><span>Volume geral <b id="v-vol">${Math.round(p.volume * 100)}%</b></span><input type="range" id="vol" min="0" max="1" step="0.05" value="${p.volume}"></label>
-        <label class="field"><span>Música e ambiente <b id="v-mus">${Math.round(p.music * 100)}%</b></span><input type="range" id="mus" min="0" max="1" step="0.05" value="${p.music}"></label>
+        <label class="field"><span>Trilha sonora (The Last Shelter) <b id="v-ost">${Math.round(p.soundtrack * 100)}%</b></span><input type="range" id="ost" min="0" max="1" step="0.05" value="${p.soundtrack}" ${p.soundtrackMuted ? 'disabled' : ''}></label>
+        <div class="row between"><label class="check"><input type="checkbox" id="ost-mute" ${p.soundtrackMuted ? 'checked' : ''}> Silenciar trilha sonora</label><button class="btn small" id="ost-reset" type="button">Restaurar volume padrão</button></div>
+        <label class="field"><span>Ambiente e vinhetas <b id="v-mus">${Math.round(p.music * 100)}%</b></span><input type="range" id="mus" min="0" max="1" step="0.05" value="${p.music}"></label>
         <label class="field"><span>Qualidade gráfica ${this.game ? '<small>(aplica na próxima partida)</small>' : ''}</span><select id="q">
           <option value="0" ${p.quality === 0 ? 'selected' : ''}>Baixa — máximo desempenho</option>
           <option value="1" ${p.quality === 1 ? 'selected' : ''}>Média — bloom e volumétricos</option>
@@ -253,6 +282,15 @@ class App {
     bind('fov', 'v-fov', (v) => v + '°', (v) => (p.fov = v));
     bind('vol', 'v-vol', (v) => Math.round(v * 100) + '%', (v) => (p.volume = v));
     bind('mus', 'v-mus', (v) => Math.round(v * 100) + '%', (v) => (p.music = v));
+    bind('ost', 'v-ost', (v) => Math.round(v * 100) + '%', (v) => (p.soundtrack = v));
+    const ost = $<HTMLInputElement>('#ost', this.ui), mute = $<HTMLInputElement>('#ost-mute', this.ui);
+    mute.onchange = () => { p.soundtrackMuted = mute.checked; ost.disabled = mute.checked; this.applyPrefs(); };
+    $('#ost-reset', this.ui).onclick = () => {
+      p.soundtrack = DEFAULT_PREFS.soundtrack; p.soundtrackMuted = false;
+      ost.value = String(p.soundtrack); ost.disabled = false; mute.checked = false;
+      $('#v-ost', this.ui).textContent = Math.round(p.soundtrack * 100) + '%';
+      this.applyPrefs();
+    };
     $<HTMLSelectElement>('#q', this.ui).onchange = (e) => { p.quality = parseInt((e.target as HTMLSelectElement).value, 10); this.applyPrefs(); };
     $<HTMLInputElement>('#inv', this.ui).onchange = (e) => { p.invertY = (e.target as HTMLInputElement).checked; this.applyPrefs(); };
     $<HTMLInputElement>('#tads', this.ui).onchange = (e) => { p.toggleAds = (e.target as HTMLInputElement).checked; this.applyPrefs(); };
@@ -264,6 +302,7 @@ class App {
     savePrefs(this.prefs);
     this.game?.applyPrefs(this.prefs);
     audio.setVolume(this.prefs.volume, this.prefs.music);
+    soundtrack.setVolume(this.prefs.soundtrack, this.prefs.soundtrackMuted);
   }
 
   private renderControls() {
@@ -419,6 +458,7 @@ class App {
 
   private beginMatch(settings: MatchSettings, you: number, players: { id: number; name: string; character: CharacterId }[]) {
     this.endGame();
+    this.musicAfterMatch = true;
     this.show('loading');
     // let the loading screen paint before the heavy synchronous build
     setTimeout(() => {

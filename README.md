@@ -1,7 +1,7 @@
 # APOCALYPSE PROTOCOL
 
 FPS 3D cooperativo de sobrevivência em rodadas infinitas, jogável no navegador — solo ou online com até 4 jogadores.
-Todo o conteúdo (modelos, texturas, sons e mapas) é gerado proceduralmente pelo próprio código: não há assets de terceiros.
+Modelos, texturas, efeitos sonoros e mapas são gerados proceduralmente pelo próprio código. A única mídia gravada é a trilha original "The Last Shelter" (`src/client/assets/music/`).
 
 ## Como rodar
 
@@ -62,7 +62,8 @@ src/client/
   game/            Game (interpolação, previsão de movimento, armas, interação, espectador), Input, PlayerController
   render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, rig humanoide + ragdoll,
                    inimigos, máquinas, viewmodel, efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
-  audio/           sons 100% sintetizados com WebAudio (posicionais, reverb gerado)
+  audio/           efeitos sintetizados com WebAudio (posicionais, reverb gerado) + Soundtrack: trilha "The Last Shelter"
+                   (menu, lobby e calmaria entre rodadas; loop encadeado, fades, volume/silenciar nas configurações)
   ui/ e main.ts    HUD, menus, lobby, configurações, pausa, fim de jogo
 ```
 

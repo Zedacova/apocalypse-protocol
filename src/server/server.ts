@@ -12,6 +12,7 @@ const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../dist/c
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
+  '.mp3': 'audio/mpeg',
 };
 
 export function startServer(port = PORT) {
@@ -25,12 +26,16 @@ export function startServer(port = PORT) {
     let path = normalize(join(ROOT, pathname));
     if (path !== ROOT && !path.startsWith(ROOT + sep)) { res.writeHead(403).end(); return; }
     if (existsSync(path) && statSync(path).isDirectory()) path = join(path, 'index.html');
-    if (!existsSync(path)) {
+    const found = existsSync(path);
+    if (!found) {
       // unknown paths fall back to the game under /jogo/, otherwise to the website
       path = join(ROOT, pathname.startsWith('/jogo/') ? 'jogo/index.html' : 'index.html');
     }
     if (!existsSync(path)) { res.writeHead(404).end('Build the client first: npm run build'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[extname(path)] ?? 'application/octet-stream' });
+    const headers: Record<string, string> = { 'Content-Type': MIME[extname(path)] ?? 'application/octet-stream' };
+    // built assets have content hashes in their names: let browsers keep them (the soundtrack is 3.5 MB)
+    if (found && pathname.startsWith('/jogo/assets/')) headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+    res.writeHead(200, headers);
     createReadStream(path).pipe(res);
   });
 

@@ -6,7 +6,9 @@ export interface UserPrefs {
   sensitivity: number; // 0.2 .. 3
   fov: number; // 65 .. 105
   volume: number; // 0..1
-  music: number; // 0..1
+  music: number; // 0..1 (ambience and music stingers)
+  soundtrack: number; // 0..1 soundtrack "The Last Shelter"
+  soundtrackMuted: boolean;
   quality: number; // 0 low, 1 medium, 2 high
   invertY: boolean;
   toggleAds: boolean;
@@ -19,7 +21,7 @@ const KEY = 'apocalypse-protocol.prefs.v1';
 const REC = 'apocalypse-protocol.records.v1';
 
 export const DEFAULT_PREFS: UserPrefs = {
-  name: 'Sobrevivente', character: 'vega', sensitivity: 1, fov: 80, volume: 0.8, music: 0.6, quality: 1, invertY: false, toggleAds: false, showFps: false,
+  name: 'Sobrevivente', character: 'vega', sensitivity: 1, fov: 80, volume: 0.8, music: 0.6, soundtrack: 0.7, soundtrackMuted: false, quality: 1, invertY: false, toggleAds: false, showFps: false,
 };
 
 function clamp(v: unknown, lo: number, hi: number, def: number) {
@@ -35,6 +37,8 @@ export function sanitizePrefs(raw: Partial<UserPrefs> | null | undefined): UserP
     fov: clamp(r.fov, 65, 105, 80),
     volume: clamp(r.volume, 0, 1, 0.8),
     music: clamp(r.music, 0, 1, 0.6),
+    soundtrack: clamp(r.soundtrack, 0, 1, DEFAULT_PREFS.soundtrack),
+    soundtrackMuted: !!r.soundtrackMuted,
     quality: Math.round(clamp(r.quality, 0, 2, 1)),
     invertY: !!r.invertY,
     toggleAds: !!r.toggleAds,

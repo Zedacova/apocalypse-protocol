@@ -4,7 +4,7 @@ import { ENEMY_DEFS } from '../../shared/enemies';
 import { generateMap, type MapData } from '../../shared/mapgen';
 import { PERKS } from '../../shared/perks';
 import {
-  BOX_IDLE, BOX_OFFER, BOX_ROLLING, PAP_IDLE, PAP_READY, PHASE_OVER, PS_ALIVE, PS_DEAD, PS_DOWNED,
+  BOX_IDLE, BOX_OFFER, BOX_ROLLING, PAP_IDLE, PAP_READY, PHASE_INTERMISSION, PHASE_OVER, PS_ALIVE, PS_DEAD, PS_DOWNED,
   type ClientMsg, type GameEvent, type MatchSettings, type PlayerInfo, type PlayerSnap, type ServerMsg, type Snapshot,
 } from '../../shared/protocol';
 import { UPGRADES } from '../../shared/upgrades';
@@ -12,7 +12,7 @@ import {
   MYSTERY_BOX_COST, TIER_COLOR, TIER_COST, WEAPONS, ammoCost, fireInterval, tierReserve, weaponName,
 } from '../../shared/weapons';
 import { World } from '../../shared/world';
-import { audio } from '../audio/Audio';
+import { audio, soundtrack } from '../audio/Audio';
 import type { Transport } from '../net/transport';
 import type { UserPrefs } from '../prefs';
 import { Effects } from '../render/effects';
@@ -227,6 +227,8 @@ export class Game {
     const now = performance.now() / 1000;
     this.snaps.push({ s, at: now });
     if (this.snaps.length > 30) this.snaps.shift();
+    // soundtrack: the calm between rounds brings "The Last Shelter" back, softly; combat silences it
+    soundtrack.setMood(s.phase === PHASE_INTERMISSION ? 'calm' : 'silent');
     // server clock estimate (smoothed)
     const est = s.time;
     if (!this.latest || Math.abs(this.serverClock - est) > 0.5) this.serverClock = est;

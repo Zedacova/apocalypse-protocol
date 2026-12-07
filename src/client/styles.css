@@ -243,3 +243,4 @@ kbd { font: inherit; background: #1a1b1e; border: 1px solid #3a3a3a; border-bott
 .ui.menu, .ui.overlay { justify-content: flex-start; }
 .ui.menu > :first-child, .ui.overlay > :first-child { margin-top: auto; }
 .ui.menu > :last-child, .ui.overlay > :last-child { margin-bottom: auto; }
+.row.between { justify-content: space-between; flex-wrap: wrap; margin-bottom: 10px; }

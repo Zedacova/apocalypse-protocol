@@ -12,7 +12,7 @@ import { TIER_MULT, WEAPONS } from '../src/shared/weapons';
 const ROUNDS = [1, 5, 10, 15, 20, 30];
 
 function setup(round: number, players = 1, difficulty: 'normal' | 'hard' = 'normal') {
-  const list = Array.from({ length: players }, (_, i) => ({ id: i + 1, name: `P${i + 1}`, character: 'vega' as const }));
+  const list = Array.from({ length: players }, (_, i) => ({ id: i + 1, name: `P${i + 1}`, character: 'kade' as const }));
   const sim = new Simulation({ seed: 'balance-seed', economy: 'individual', difficulty }, list);
   sim.phase = PHASE_ACTIVE;
   sim.round = round;

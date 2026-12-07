@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { finish, type FinishKey } from './gunMaterials';
+import { finish, gunMaterial, type FinishKey, type GunFinish } from './gunMaterials';
 
 /**
  * Hard-surface modelling kit for the arsenal. Weapon-local axes: -Z towards the muzzle, +Y up,
@@ -209,7 +209,9 @@ function stripUv(g: THREE.BufferGeometry) {
 export class GunBuilder {
   readonly root = new THREE.Group();
   private cur: THREE.Object3D = this.root;
-  private buckets = new Map<THREE.Object3D, Map<FinishKey, THREE.BufferGeometry[]>>();
+  private buckets = new Map<THREE.Object3D, Map<string, THREE.BufferGeometry[]>>();
+  /** finishes local to one weapon (grip panels, inlays) keyed by name */
+  private custom = new Map<string, { key: string; f: GunFinish }>();
   /** extra non-merged meshes (lenses, reticles, emissive parts) */
   readonly loose: THREE.Mesh[] = [];
   tris = 0;
@@ -224,8 +226,10 @@ export class GunBuilder {
     parent.add(g);
     return g;
   }
+  /** Registers a finish only this weapon uses (cached globally under `key`). */
+  define(name: string, key: string, f: GunFinish) { this.custom.set(name, { key, f }); return this; }
   /** Add geometry (given in weapon space) to `into` (default: the current part). */
-  add(f: FinishKey, geo: THREE.BufferGeometry | THREE.BufferGeometry[], into: THREE.Object3D = this.cur, smooth = true) {
+  add(f: FinishKey | string, geo: THREE.BufferGeometry | THREE.BufferGeometry[], into: THREE.Object3D = this.cur, smooth = true) {
     const list = Array.isArray(geo) ? geo : [geo];
     // geometry is authored in weapon space: express it in the part's local space
     into.updateWorldMatrix(true, false);
@@ -260,7 +264,8 @@ export class GunBuilder {
         if (!merged) continue;
         this.tris += merged.attributes.position.count / 3;
         merged.computeBoundingSphere();
-        const m = new THREE.Mesh(merged, finish(f, this.tier));
+        const c = this.custom.get(f);
+        const m = new THREE.Mesh(merged, c ? gunMaterial(c.key, c.f, 0) : finish(f as FinishKey, this.tier));
         m.name = f;
         obj.add(m);
         for (const g of list) g.dispose();
@@ -269,4 +274,125 @@ export class GunBuilder {
     this.buckets.clear();
     return this.root;
   }
+}
+
+// ------------------------------------------------------------------------------------- lofting
+/**
+ * One cross-section of a loft: centre (weapon space), half extents across X (`a`) and across the
+ * spine in the Y/Z plane (`b`), superellipse exponent `n` (2 = ellipse, 4+ = rounded rectangle),
+ * optional bias `f` that makes the section fuller towards +b (egg / teardrop sections).
+ */
+export interface LoftRing { c: [number, number, number]; a: number; b: number; n?: number; f?: number }
+
+/**
+ * Continuous surface skinned through cross-sections along a spine in the Y/Z plane (grips, hammer
+ * spurs, ejector housings). Sections stay perpendicular to the spine, so a curved spine gives a
+ * smoothly bending solid instead of stacked blocks. Ends are closed with domed caps.
+ */
+export function loft(rings: LoftRing[], seg = 20, capDome = 0.6): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const n = rings.length;
+  const tan = (i: number) => {
+    const a = rings[Math.max(0, i - 1)].c, b = rings[Math.min(n - 1, i + 1)].c;
+    const t = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    return t.normalize();
+  };
+  const X = new THREE.Vector3(1, 0, 0);
+  const sectionPts = (r: LoftRing, t: THREE.Vector3, scale = 1) => {
+    const up = new THREE.Vector3().crossVectors(t, X).normalize(); // in the Y/Z plane, perpendicular to the spine
+    const e = 2 / (r.n ?? 2), f = r.f ?? 0;
+    const out: THREE.Vector3[] = [];
+    for (let j = 0; j < seg; j++) {
+      const th = (j / seg) * Math.PI * 2;
+      const c = Math.cos(th), s = Math.sin(th);
+      let px = Math.sign(c) * Math.pow(Math.abs(c), e) * r.a * scale;
+      const py = Math.sign(s) * Math.pow(Math.abs(s), e) * r.b * scale;
+      px *= 1 + f * (py / (r.b || 1)); // bias: wider towards +b
+      out.push(new THREE.Vector3(r.c[0], r.c[1], r.c[2]).addScaledVector(X, px).addScaledVector(up, py));
+    }
+    return out;
+  };
+  const push = (v: THREE.Vector3) => { pos.push(v.x, v.y, v.z); return pos.length / 3 - 1; };
+  const rowsIdx: number[][] = [];
+  // domed caps: two shrinking rings beyond each end along the spine
+  const capRings = (i: number, dir: number) => {
+    const r = rings[i], t = tan(i);
+    const len = Math.min(r.a, r.b) * capDome;
+    return [0.55, 0.95].map((k) => {
+      const c: [number, number, number] = [r.c[0] + t.x * dir * len * k, r.c[1] + t.y * dir * len * k, r.c[2] + t.z * dir * len * k];
+      return { pts: sectionPts({ ...r, c }, t, Math.cos(k * Math.PI / 2) * 0.98 + 0.02) };
+    });
+  };
+  const allRows: THREE.Vector3[][] = [];
+  if (capDome > 0) for (const cr of capRings(0, -1).reverse()) allRows.push(cr.pts);
+  for (let i = 0; i < n; i++) allRows.push(sectionPts(rings[i], tan(i)));
+  if (capDome > 0) for (const cr of capRings(n - 1, 1)) allRows.push(cr.pts);
+  for (const row of allRows) rowsIdx.push(row.map(push));
+  for (let i = 0; i < rowsIdx.length - 1; i++) {
+    const A = rowsIdx[i], B = rowsIdx[i + 1];
+    for (let j = 0; j < seg; j++) {
+      const j1 = (j + 1) % seg;
+      idx.push(A[j], B[j], B[j1], A[j], B[j1], A[j1]);
+    }
+  }
+  // flat closing fans on the (tiny) end rings
+  const fan = (row: number[], flip: boolean) => {
+    const c = new THREE.Vector3();
+    for (const k of row) c.add(new THREE.Vector3(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]));
+    const ci = push(c.divideScalar(row.length));
+    for (let j = 0; j < seg; j++) { const j1 = (j + 1) % seg; flip ? idx.push(ci, row[j1], row[j]) : idx.push(ci, row[j], row[j1]); }
+  };
+  fan(rowsIdx[0], false);
+  fan(rowsIdx[rowsIdx.length - 1], true);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  orientOutward(g);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Flips an indexed closed mesh so its signed volume is positive (outward winding). */
+export function orientOutward(g: THREE.BufferGeometry) {
+  const p = g.attributes.position.array as ArrayLike<number>;
+  const ix = g.index!.array as Uint32Array | Uint16Array | number[];
+  let vol = 0;
+  for (let i = 0; i < ix.length; i += 3) {
+    const a = ix[i] * 3, b = ix[i + 1] * 3, c = ix[i + 2] * 3;
+    vol += p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) - p[a + 1] * (p[b] * p[c + 2] - p[b + 2] * p[c]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c]);
+  }
+  if (vol < 0) {
+    const arr = g.index!.array as Uint32Array;
+    for (let i = 0; i < arr.length; i += 3) { const t = arr[i + 1]; arr[i + 1] = arr[i + 2]; arr[i + 2] = t; }
+  }
+  return g;
+}
+
+/** Regular polygon outline (front view [x, y] or side view [z, y]) for round holes. */
+export function ngon(cx: number, cy: number, r: number, n = 16, a0 = 0): P[] {
+  return Array.from({ length: n }, (_, i) => { const a = a0 + (i / n) * Math.PI * 2; return [cx + Math.cos(a) * r, cy + Math.sin(a) * r] as P; });
+}
+
+/**
+ * Front-view outline of a revolver cylinder: a circle of radius `R` around (0, cy) with `flutes`
+ * concave cuts of radius `rf` centred at distance `d` from the axis, between the chambers.
+ */
+export function flutedOutline(cy: number, R: number, chambers: number, rf: number, d: number, a0: number, samples = 120): P[] {
+  const out: P[] = [];
+  for (let i = 0; i < samples; i++) {
+    const phi = (i / samples) * Math.PI * 2;
+    let r = R;
+    if (rf > 0) {
+      for (let k = 0; k < chambers; k++) {
+        const fa = a0 + ((k + 0.5) / chambers) * Math.PI * 2; // flute between two chambers
+        let da = phi - fa;
+        da = Math.atan2(Math.sin(da), Math.cos(da));
+        const disc = rf * rf - d * d * Math.sin(da) * Math.sin(da);
+        if (Math.abs(da) < Math.PI / 2 && disc > 0) r = Math.min(r, d * Math.cos(da) - Math.sqrt(disc));
+      }
+    }
+    out.push([Math.cos(phi) * r, cy + Math.sin(phi) * r]);
+  }
+  return out;
 }

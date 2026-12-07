@@ -9,8 +9,11 @@ import { Game, type MatchStats } from './game/Game';
 import { LocalTransport, WsTransport, type Transport } from './net/transport';
 import { survivorPortraits } from './render/portraits';
 import { DEFAULT_PREFS, loadPrefs, loadRecords, savePrefs, saveRecord, type UserPrefs } from './prefs';
+import { loadArsenal } from './arsenal';
+import { RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, WEAPONS } from '../shared/weapons';
+import type { WeaponPreview } from './render/weaponPreview';
 
-type Screen = 'main' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
+type Screen = 'main' | 'arsenal' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -35,6 +38,8 @@ class App {
   private soloSettings: MatchSettings = { seed: randomSeedString(), economy: 'individual', difficulty: 'normal' };
   private lastStats: MatchStats | null = null;
   private pendingJoin = '';
+  private preview: WeaponPreview | null = null;
+  private arsenalPick = 'drifter';
 
   constructor() {
     const params = new URLSearchParams(location.search);
@@ -55,7 +60,9 @@ class App {
     };
     window.addEventListener('pointerdown', unlock, true);
     window.addEventListener('keydown', unlock, true);
-    this.show(this.pendingJoin ? 'join' : 'main');
+    const ars = params.get('arsenal');
+    if (ars && WEAPONS[ars]) this.arsenalPick = ars;
+    this.show(this.pendingJoin ? 'join' : ars ? 'arsenal' : 'main');
     // automation hook for tests: ?autostart=SEED starts a solo match immediately
     const auto = params.get('autostart');
     if (auto) {
@@ -73,10 +80,12 @@ class App {
   show(s: Screen): void {
     if (s !== 'settings' && s !== 'controls') this.prevScreen = s;
     this.screen = s;
+    if (s !== 'arsenal' && this.preview) { this.preview.dispose(); this.preview = null; }
     this.syncMusic(s);
     this.ui.className = 'ui ' + (s === 'none' ? 'hidden' : s === 'pause' || s === 'over' || s === 'loading' ? 'overlay' : 'menu');
     switch (s) {
       case 'main': return this.renderMain();
+      case 'arsenal': return this.renderArsenal();
       case 'solo': return this.renderSolo();
       case 'join': return this.renderJoin();
       case 'lobby': return this.renderLobby();
@@ -138,7 +147,7 @@ class App {
           <button class="btn primary" id="b-solo">Jogar Solo</button>
           <button class="btn" id="b-create">Criar Sala Online</button>
           <button class="btn" id="b-join">Entrar com Código</button>
-          <div class="row"><button class="btn small" id="b-settings">Configurações</button><button class="btn small" id="b-controls">Controles</button></div>
+          <div class="row"><button class="btn small" id="b-arsenal">Arsenal</button><button class="btn small" id="b-settings">Configurações</button><button class="btn small" id="b-controls">Controles</button></div>
         </div>
         <p class="muted rec">${rec.games ? `Recorde: rodada <b>${rec.bestRound}</b> · ${rec.bestKills} abates · ${rec.games} partidas` : 'Nenhuma partida registrada ainda'}</p>
       </div>`;
@@ -150,6 +159,59 @@ class App {
     $('#b-join', this.ui).onclick = () => this.show('join');
     $('#b-settings', this.ui).onclick = () => this.show('settings');
     $('#b-controls', this.ui).onclick = () => this.show('controls');
+    $('#b-arsenal', this.ui).onclick = () => this.show('arsenal');
+  }
+
+  /** Revolver collection: 3D turntable, rarity, how each one is obtained, stats and what was unlocked. */
+  private renderArsenal() {
+    const ars = loadArsenal();
+    const pick = WEAPONS[this.arsenalPick] ? this.arsenalPick : REVOLVER_IDS[0];
+    const d = WEAPONS[pick];
+    const e = ars[pick];
+    const owner = d.exclusive ? CHARACTERS.find((c) => c.id === d.exclusive) : null;
+    const rule = owner
+      ? `Arma inicial exclusiva de <b>${owner.name}</b>. Nenhum outro sobrevivente pode obtê-la, recebê-la ou usá-la; não aparece na Caixa Misteriosa.`
+      : `Somente na <b>Caixa Misteriosa</b>. Não é vendida nas paredes nem em lojas.`;
+    const date = (t: number) => new Date(t).toLocaleDateString('pt-BR');
+    const status = e
+      ? `<span class="ars-ok">Desbloqueado</span> em ${date(e.first)} · obtido ${e.count}× (${e.source === 'box' ? 'Caixa Misteriosa' : 'arma do personagem'})`
+      : owner ? `<span class="ars-lock">Bloqueado</span> · jogue uma partida com ${owner.name}` : `<span class="ars-lock">Bloqueado</span> · ainda não saiu da caixa`;
+    const acc = Math.round(100 * (1 - Math.min(1, d.spread / 0.03)));
+    const stat = (label: string, v: number, max: number, txt: string) => `<div class="ars-stat"><span>${label}</span><i><b style="width:${Math.round(Math.min(1, v / max) * 100)}%"></b></i><em>${txt}</em></div>`;
+    this.ui.innerHTML = `
+      <div class="panel wide arsenal">
+        <h2>Arsenal · Revólveres</h2>
+        <div class="ars-tabs">${REVOLVER_IDS.map((id) => {
+          const w = WEAPONS[id];
+          return `<button class="ars-tab ${id === pick ? 'sel' : ''} ${ars[id] ? '' : 'locked'}" data-rev="${id}" style="--rc:${RARITY_COLOR[w.rarity]}"><b>${w.name}</b><small>${w.exclusive ? 'Comum · Vega' : RARITY_LABEL[w.rarity]}</small></button>`;
+        }).join('')}</div>
+        <div class="ars-body">
+          <canvas class="ars-view" id="ars-view"></canvas>
+          <div class="ars-info" style="--rc:${RARITY_COLOR[d.rarity]}">
+            <div class="ars-name">${d.name}</div>
+            <div class="ars-rarity">${RARITY_LABEL[d.rarity]}${owner ? ` · exclusiva de ${owner.name}` : ''}</div>
+            <p class="ars-rule">${rule}</p>
+            ${stat('Dano', d.damage, 260, String(d.damage))}
+            ${stat('Cadência', d.rpm, 260, d.rpm + ' rpm')}
+            ${stat('Precisão', acc, 100, acc + '%')}
+            ${stat('Alcance', d.range, 36, d.range + ' m')}
+            ${stat('Tambor', d.mag, 8, d.mag + ' / ' + d.reserve)}
+            ${stat('Recarga', 3 - (d.shellReload ? d.shellReload * 4 : d.reload), 2, d.shellReload ? `${d.shellReload}s por bala` : d.reload + 's')}
+            <p class="muted ars-status">${status}</p>
+            <p class="muted">Arraste para girar.</p>
+          </div>
+        </div>
+        <div class="row"><button class="btn" id="back">Voltar</button></div>
+      </div>`;
+    this.ui.querySelectorAll<HTMLButtonElement>('[data-rev]').forEach((b) => (b.onclick = () => { this.arsenalPick = b.dataset.rev!; this.renderArsenal(); }));
+    $('#back', this.ui).onclick = () => this.show('main');
+    const canvas = $<HTMLCanvasElement>('#ars-view', this.ui);
+    this.preview?.dispose();
+    this.preview = null;
+    void import('./render/weaponPreview').then(({ WeaponPreview }) => {
+      if (this.screen !== 'arsenal' || !canvas.isConnected) return;
+      try { this.preview = new WeaponPreview(canvas); this.preview.show(pick); (window as unknown as { __preview: WeaponPreview }).__preview = this.preview; } catch { canvas.replaceWith(Object.assign(document.createElement('div'), { className: 'ars-view muted', textContent: 'Pré-visualização 3D indisponível (WebGL).' })); }
+    });
   }
 
   private renderSolo() {

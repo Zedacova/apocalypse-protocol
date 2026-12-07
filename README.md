@@ -39,11 +39,27 @@ npm test             # vitest: mapas, simulação, economia, anti-cheat, servido
 | Botão esquerdo / direito | atirar / mirar |
 | Shift / Ctrl ou C / Espaço | correr / agachar / pular |
 | R | recarregar |
+| T | inspecionar a arma |
 | 1 2 3, roda do mouse, Q | trocar arma |
 | E | interagir / comprar (segure para reanimar) |
 | V / G / F | faca / granada / lanterna |
 | 1 2 3 (quando oferecido) | escolher mutação |
 | Esc | pausa / menu |
+
+## Revólveres
+
+| Revólver | Raridade | Como obter | Mecanismo |
+|---|---|---|---|
+| Drifter .357 | Rara | só na Caixa Misteriosa | ação dupla, tambor basculante, recarga com *speedloader* |
+| Undertaker .44 | Épica | só na Caixa Misteriosa | ação simples, portinhola de carga: uma bala por vez (pode atirar no meio) |
+| Sovereign .45 | Lendária | só na Caixa Misteriosa | ação dupla, 8 tiros, gravado em níquel, recarga com *moon clip* |
+| Lodestar .45 | Comum | arma inicial exclusiva da **Vega** | ação simples, quebra (*top-break*) com extrator automático |
+
+Nenhum revólver é vendido nas paredes. A Lodestar nunca sai da caixa e nenhum outro sobrevivente pode recebê-la
+(regras em `src/shared/weapons.ts`: `boxOnly`, `exclusive`, `boxPool`, `canUseWeapon`, `startingWeapon`).
+Os revólveres obtidos ficam registrados no navegador e aparecem na tela **Arsenal** do menu principal
+(prévia 3D, raridade, regra de obtenção, atributos e data do desbloqueio). Modelos em `render/revolverModels.ts`,
+animações (tiro, engatilhar, recarga, inspeção, saque) em `render/revolverAnim.ts`.
 
 ## Arquitetura
 

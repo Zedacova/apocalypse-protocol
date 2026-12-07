@@ -3,6 +3,7 @@ import { TIER_COLOR } from '../../shared/weapons';
 import type { Materials } from './materials';
 import { GunBuilder, box, hollow, lathe, loop, pin, plan, post, profile, rail, ring, rod, section, type P } from './gunKit';
 import { gunMaterial } from './gunMaterials';
+import { drifter, lodestar, sovereign, undertaker } from './revolverModels';
 export { camoTime } from './gunMaterials';
 
 /**
@@ -17,7 +18,45 @@ export { camoTime } from './gunMaterials';
  * line on the camera axis, which is also the shot direction sent to the server.
  */
 
-export type AnimKind = 'pistol' | 'smg' | 'rifle' | 'bullpup' | 'pump' | 'autoShotgun' | 'bolt' | 'lmg' | 'launcher' | 'energy';
+export type AnimKind = 'pistol' | 'revolver' | 'smg' | 'rifle' | 'bullpup' | 'pump' | 'autoShotgun' | 'bolt' | 'lmg' | 'launcher' | 'energy';
+
+/** Per-weapon override of its family's recoil feel (see Viewmodel HANDLING). */
+export interface HandlingTweak { kick?: number; rise?: number; roll?: number; side?: number; spring?: number; damp?: number; flash?: number }
+
+/** A point fixed to a moving part (part-local coordinates; part '' = the weapon root). */
+export interface PartPoint { part: string; p: THREE.Vector3 }
+
+/** Moving parts and choreography choices of a revolver. */
+export interface RevolverRig {
+  /** swing-out crane, loading gate (one round at a time) or hinged top-break frame */
+  action: 'swing' | 'gate' | 'break';
+  /** reload style: speedloader, full moon clip, single rounds through the gate, stripper strip */
+  load: 'speedloader' | 'moonclip' | 'single' | 'strip';
+  /** equip flourish */
+  draw: 'roll' | 'cock' | 'present' | 'twirl';
+  /** single action: hammer rests cocked and is thumbed back after every shot */
+  singleAction: boolean;
+  chambers: number;
+  crane: THREE.Object3D | null;
+  gate: THREE.Object3D | null;
+  breakTop: THREE.Object3D | null;
+  latch: THREE.Object3D | null;
+  ejector: THREE.Object3D | null;
+  ejectorTravel: number;
+  ejRod: THREE.Object3D | null;
+  /** one part per chamber (cartridge), in chamber order starting at the top */
+  rounds: THREE.Object3D[];
+  clip: THREE.Object3D | null;
+  /** open angle of the crane / gate / barrel (radians) */
+  craneOpen: number;
+  /** angle of the chamber behind the loading gate (around the cylinder axis, 0 = +X) */
+  gateChamber: number;
+  /** hammer travel between down and cocked (radians, + = rearward) */
+  hammerCock: number;
+  /** cartridge diameter (spent cases) */
+  caliber: number;
+  points: { cylRear: PartPoint; gap: PartPoint };
+}
 export type SightKind = 'iron' | 'aperture' | 'dot' | 'holo' | 'prism' | 'scope';
 
 export interface SightInfo {
@@ -55,6 +94,8 @@ export interface WeaponModel {
   length: number;
   glow: THREE.Object3D[];
   tris: number;
+  revolver: RevolverRig | null;
+  handling: HandlingTweak | null;
 }
 
 // --------------------------------------------------------------------------------- materials
@@ -280,6 +321,7 @@ interface Out {
   mag?: THREE.Object3D | null; slide?: THREE.Object3D | null; pump?: THREE.Object3D | null; bolt?: THREE.Object3D | null; trigger?: THREE.Object3D | null;
   charge?: THREE.Object3D | null; cover?: THREE.Object3D | null; hammer?: THREE.Object3D | null; cylinder?: THREE.Object3D | null; reticle?: THREE.Object3D | null;
   glow?: THREE.Object3D[];
+  revolver?: RevolverRig; handling?: HandlingTweak;
 }
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -932,6 +974,10 @@ function construct(id: string, tier: number): WeaponModel {
   const k = new GunBuilder(tier);
   let o: Out;
   switch (id) {
+    case 'drifter': o = drifter(k); break;
+    case 'undertaker': o = undertaker(k); break;
+    case 'sovereign': o = sovereign(k); break;
+    case 'lodestar': o = lodestar(k); break;
     case 'warden': o = pistol(k, false); break;
     case 'revenant': o = pistol(k, true); break;
     case 'wasp': o = wasp(k); break;
@@ -966,6 +1012,18 @@ function construct(id: string, tier: number): WeaponModel {
     charge: o.charge ?? null, cover: o.cover ?? null, hammer: o.hammer ?? null, cylinder: o.cylinder ?? null, reticle: o.reticle ?? null,
     grip: o.grip, fore: o.fore, chargeKnob: o.chargeKnob ?? null, boltKnob: o.boltKnob ?? null, magDrop: o.magDrop ?? V(0, -1, 0),
     sight: o.sight, sightY: o.sight.y, hip: o.hip, length: o.length, glow, tris: k.tris,
+    revolver: o.revolver ?? null, handling: o.handling ?? null,
+  };
+}
+
+/** Re-binds a revolver rig to the parts of a cloned model (clones share geometry, not objects). */
+function rebindRig(r: RevolverRig | null, g: THREE.Object3D): RevolverRig | null {
+  if (!r) return null;
+  const f = (o: THREE.Object3D | null) => (o ? g.getObjectByName(o.name) ?? null : null);
+  const pp = (q: PartPoint): PartPoint => ({ part: q.part, p: q.p.clone() });
+  return {
+    ...r, crane: f(r.crane), gate: f(r.gate), breakTop: f(r.breakTop), latch: f(r.latch), ejector: f(r.ejector), ejRod: f(r.ejRod), clip: f(r.clip),
+    rounds: r.rounds.map((o) => f(o)!).filter(Boolean), points: { cylRear: pp(r.points.cylRear), gap: pp(r.points.gap) },
   };
 }
 
@@ -985,6 +1043,7 @@ export function buildWeapon(id: string, _M: Materials | null, tier = 0): WeaponM
     trigger: find(t.trigger), charge: find(t.charge), cover: find(t.cover), hammer: find(t.hammer), cylinder: find(t.cylinder), reticle: find(t.reticle),
     grip: t.grip.clone(), fore: t.fore.clone(), hip: t.hip.clone(), magDrop: t.magDrop.clone(),
     chargeKnob: t.chargeKnob?.clone() ?? null, boltKnob: t.boltKnob?.clone() ?? null, sight: { ...t.sight }, glow,
+    revolver: rebindRig(t.revolver, g), handling: t.handling ? { ...t.handling } : null,
   };
 }
 void Y;

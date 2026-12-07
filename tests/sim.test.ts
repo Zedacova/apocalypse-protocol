@@ -10,7 +10,7 @@ import { TIER_COST, WEAPONS, tierMag } from '../src/shared/weapons';
 import { runBot } from './sim.bot';
 
 function makeSim(n = 1, seed = 'test-seed', economy: 'individual' | 'shared' = 'individual') {
-  return new Simulation({ seed, economy, difficulty: 'normal' }, Array.from({ length: n }, (_, i) => ({ id: i + 1, name: 'P' + (i + 1), character: 'vega' as const })));
+  return new Simulation({ seed, economy, difficulty: 'normal' }, Array.from({ length: n }, (_, i) => ({ id: i + 1, name: 'P' + (i + 1), character: 'kade' as const })));
 }
 function run(sim: Simulation, seconds: number, each?: () => void) {
   for (let t = 0; t < seconds / TICK_DT; t++) { each?.(); sim.step(TICK_DT); sim.snapshot(); }

@@ -244,3 +244,23 @@ kbd { font: inherit; background: #1a1b1e; border: 1px solid #3a3a3a; border-bott
 .ui.menu > :first-child, .ui.overlay > :first-child { margin-top: auto; }
 .ui.menu > :last-child, .ui.overlay > :last-child { margin-bottom: auto; }
 .row.between { justify-content: space-between; flex-wrap: wrap; margin-bottom: 10px; }
+
+/* ---- Arsenal (revolver collection) */
+.arsenal .ars-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+.ars-tab { background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); border-bottom: 3px solid var(--rc); color: inherit; padding: 10px 8px; cursor: pointer; text-align: left; display: flex; flex-direction: column; gap: 2px; font: inherit; }
+.ars-tab small { color: var(--rc); letter-spacing: 1px; text-transform: uppercase; font-size: 11px; }
+.ars-tab.sel { background: rgba(255, 255, 255, 0.09); border-color: var(--rc); }
+.ars-tab.locked b { opacity: 0.6; }
+.ars-body { display: grid; grid-template-columns: 1.5fr 1fr; gap: 18px; align-items: stretch; margin-bottom: 14px; }
+.ars-view { width: 100%; height: 340px; display: block; background: radial-gradient(ellipse at 50% 45%, #3a3632 0%, #16151a 75%); border: 1px solid var(--line); cursor: grab; }
+.ars-name { font-size: 24px; letter-spacing: 3px; text-transform: uppercase; font-weight: 700; }
+.ars-rarity { color: var(--rc); text-transform: uppercase; letter-spacing: 2px; font-size: 12px; margin-bottom: 8px; }
+.ars-rule { font-size: 13px; line-height: 1.45; margin: 0 0 10px; }
+.ars-stat { display: grid; grid-template-columns: 70px 1fr 90px; gap: 8px; align-items: center; font-size: 12px; margin: 5px 0; }
+.ars-stat i { height: 6px; background: rgba(255, 255, 255, 0.08); display: block; }
+.ars-stat i b { display: block; height: 100%; background: var(--rc); }
+.ars-stat em { font-style: normal; color: var(--muted); text-align: right; }
+.ars-status { margin-top: 12px; }
+.ars-ok { color: #7ee08a; font-weight: 700; }
+.ars-lock { color: #e0a060; font-weight: 700; }
+@media (max-width: 760px) { .ars-body { grid-template-columns: 1fr; } .arsenal .ars-tabs { grid-template-columns: repeat(2, 1fr); } .ars-view { height: 240px; } }

@@ -56,6 +56,10 @@ Cada célula: corpo / cabeça. Tempo = tempo de disparo contínuo para matar pel
 | Hellhound Auto | 1 / 1 | 2 / 1 | 3 / 2 | 5 / 3 | 6 / 4 | 9 / 6 | 0.46 s | 1.15 s |
 | Longshot .338 | 1 / 1 | 1 / 1 | 2 / 1 | 3 / 1 | 4 / 1 | 5 / 2 | 1.15 s | 3.46 s |
 | Grinder LMG | 2 / 1 | 7 / 4 | 13 / 6 | 19 / 9 | 24 / 11 | 35 / 16 | 1.03 s | 1.97 s |
+| Drifter .357 | 1 / 1 | 4 / 2 | 7 / 3 | 10 / 4 | 13 / 4 | 19 / 6 | 1.89 s | 3.79 s |
+| Undertaker .44 | 1 / 1 | 3 / 1 | 5 / 2 | 6 / 2 | 8 / 3 | 12 / 4 | 1.92 s | 3.36 s |
+| Sovereign .45 | 1 / 1 | 2 / 1 | 4 / 1 | 5 / 2 | 6 / 2 | 9 / 3 | 1.20 s | 2.00 s |
+| Lodestar .45 | 2 / 1 | 6 / 2 | 10 / 3 | 14 / 4 | 18 / 5 | 27 / 8 | 2.16 s | 4.08 s |
 
 ### Melhoria nível 1 (dano ×2)
 
@@ -72,6 +76,10 @@ Cada célula: corpo / cabeça. Tempo = tempo de disparo contínuo para matar pel
 | Hellhound Auto | 1 / 1 | 1 / 1 | 2 / 1 | 3 / 2 | 3 / 2 | 5 / 3 | 0.21 s | 0.43 s |
 | Longshot .338 | 1 / 1 | 1 / 1 | 1 / 1 | 2 / 1 | 2 / 1 | 3 / 1 | 0.00 s | 1.07 s |
 | Grinder LMG | 1 / 1 | 4 / 2 | 7 / 3 | 10 / 5 | 12 / 6 | 18 / 8 | 0.48 s | 0.87 s |
+| Drifter .357 | 1 / 1 | 2 / 1 | 4 / 2 | 5 / 2 | 7 / 2 | 10 / 3 | 0.88 s | 1.75 s |
+| Undertaker .44 | 1 / 1 | 2 / 1 | 3 / 1 | 3 / 1 | 4 / 2 | 6 / 2 | 0.89 s | 1.33 s |
+| Sovereign .45 | 1 / 1 | 1 / 1 | 2 / 1 | 3 / 1 | 3 / 1 | 5 / 2 | 0.37 s | 0.74 s |
+| Lodestar .45 | 1 / 1 | 3 / 1 | 5 / 2 | 7 / 2 | 9 / 3 | 14 / 4 | 0.89 s | 1.78 s |
 
 ### Melhoria nível 3 (dano ×5)
 
@@ -88,4 +96,8 @@ Cada célula: corpo / cabeça. Tempo = tempo de disparo contínuo para matar pel
 | Hellhound Auto | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 2 / 1 | 2 / 2 | 0.00 s | 0.19 s |
 | Longshot .338 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 0.00 s | 0.00 s |
 | Grinder LMG | 1 / 1 | 2 / 1 | 3 / 2 | 4 / 2 | 5 / 3 | 7 / 4 | 0.14 s | 0.28 s |
+| Drifter .357 | 1 / 1 | 1 / 1 | 2 / 1 | 2 / 1 | 3 / 1 | 4 / 2 | 0.26 s | 0.52 s |
+| Undertaker .44 | 1 / 1 | 1 / 1 | 1 / 1 | 2 / 1 | 2 / 1 | 3 / 1 | 0.00 s | 0.39 s |
+| Sovereign .45 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 2 / 1 | 2 / 1 | 0.00 s | 0.33 s |
+| Lodestar .45 | 1 / 1 | 2 / 1 | 2 / 1 | 3 / 1 | 4 / 1 | 6 / 2 | 0.20 s | 0.59 s |
 

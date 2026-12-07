@@ -9,8 +9,9 @@ import {
 } from '../../shared/protocol';
 import { UPGRADES } from '../../shared/upgrades';
 import {
-  MYSTERY_BOX_COST, TIER_COLOR, TIER_COST, WEAPONS, ammoCost, fireInterval, tierReserve, weaponName,
+  MYSTERY_BOX_COST, RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, TIER_COLOR, TIER_COST, WEAPONS, ammoCost, fireInterval, tierMag, tierReserve, weaponName,
 } from '../../shared/weapons';
+import { recordObtained } from '../arsenal';
 import { World } from '../../shared/world';
 import { audio } from '../audio/Audio';
 import { music } from '../audio/Music';
@@ -28,6 +29,8 @@ import { buildProps, type PropView } from '../render/props';
 import { Renderer } from '../render/Renderer';
 import { Viewmodel } from '../render/Viewmodel';
 import { camoTime } from '../render/weaponModels';
+import { setRevolverEnvironment } from '../render/gunMaterials';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Hud, type HudLocal } from '../ui/Hud';
 import { Input } from './Input';
 import { PlayerController } from './PlayerController';
@@ -49,6 +52,7 @@ export interface GameOptions {
 interface Interactable { text: string; cost: number; afford: boolean; send: ClientMsg | null; dist: number; revive?: number }
 
 const tmpV = new THREE.Vector3();
+const isRevolver = (id: string | undefined) => !!id && (REVOLVER_IDS as readonly string[]).includes(id);
 const tmpN = new THREE.Vector3();
 
 export class Game {
@@ -99,6 +103,9 @@ export class Game {
   private pendingSlot = -1;
   private pendingSlotT = 0;
   private prevRl = 0;
+  private gunEnv: THREE.WebGLRenderTarget | null = null;
+  /** character-bound weapons already written to the arsenal record this match */
+  private arsenalSeen = new Set<string>();
   private reloadDur = 0;
   private recoilPitch = 0;
   private recoilYaw = 0;
@@ -134,6 +141,13 @@ export class Game {
     canvas.className = 'game-canvas';
     o.container.appendChild(canvas);
     this.renderer = new Renderer(canvas, { quality: o.prefs.quality, fov: o.prefs.fov });
+    // faint studio reflection on the revolvers' metal (bluing, nickel, case colours)
+    {
+      const pm = new THREE.PMREMGenerator(this.renderer.renderer);
+      this.gunEnv = pm.fromScene(new RoomEnvironment(), 0.04);
+      pm.dispose();
+      setRevolverEnvironment(this.gunEnv.texture, 0.28);
+    }
     const scene = this.renderer.scene;
     this.M = new Materials();
     this.built = buildMap(this.map, this.M, o.prefs.quality);
@@ -197,6 +211,8 @@ export class Game {
   }
 
   dispose() {
+    setRevolverEnvironment(null);
+    this.gunEnv?.dispose();
     this.running = false;
     cancelAnimationFrame(this.raf);
     this.input.unlock();
@@ -261,8 +277,11 @@ export class Game {
         const w = me.w[me.slot];
         const def = w ? WEAPONS[w.id] : null;
         this.reloadDur = me.rl;
-        this.vm.reload(me.rl, !!def?.shellReload);
-        audio.reloadSound(w?.id ?? '', me.rl, !!def?.shellReload, this.displayMag(me) <= 0);
+        // rounds going in (the single-loading revolver animates each one)
+        const rounds = w && def ? Math.max(0, Math.min(tierMag(def, w.tier, 1 + 0.3 * (me.up.ammo ?? 0)) - this.displayMag(me), w.reserve)) : 0;
+        this.vm.reload(me.rl, !!def?.shellReload, rounds);
+        // revolver foley is cued frame by frame by the viewmodel choreography instead
+        if (!isRevolver(w?.id)) audio.reloadSound(w?.id ?? '', me.rl, !!def?.shellReload, this.displayMag(me) <= 0);
       } else if (me.rl <= 0 && this.prevRl > 0) this.vm.cancelReload();
       this.prevRl = me.rl;
     }
@@ -397,6 +416,10 @@ export class Game {
               if (pk) this.hud.showBanner(pk.name.toUpperCase(), pk.desc, pk.css, 3);
               if (ev.what === 'relic') this.hud.message('A relíquia concedeu uma vantagem e uma mutação!', '#ff7a5a');
             } else audio.buy();
+            if (ev.what === 'box' && isRevolver(ev.item) && recordObtained(ev.item)) {
+              const d = WEAPONS[ev.item];
+              this.hud.showBanner(d.name.toUpperCase(), `Revólver ${RARITY_LABEL[d.rarity].toLowerCase()} adicionado ao Arsenal`, RARITY_COLOR[d.rarity], 3);
+            }
             if (ev.what === 'weapon' || ev.what === 'box' || ev.what === 'pap') this.hud.message(`Você pegou: ${weaponName(ev.item, ev.what === 'pap' ? (this.me?.w.find((w) => w.id === ev.item)?.tier ?? 0) : 0)}`);
             if (ev.what === 'ammo') this.hud.message('Munição reabastecida');
           }
@@ -603,7 +626,7 @@ export class Game {
         if (b.state === BOX_IDLE) consider({ text: `${key} Caixa Misteriosa — <b>${MYSTERY_BOX_COST}</b>`, cost: MYSTERY_BOX_COST, afford: pts >= MYSTERY_BOX_COST, send: { t: 'use', kind: 'box', id: b.spot }, dist });
         else if (b.state === BOX_OFFER && b.owner === this.myId && b.weapon !== 'skull') {
           const def = WEAPONS[b.weapon];
-          consider({ text: `${key} Pegar <b style="color:${def ? '' : ''}">${def?.name ?? b.weapon}</b>${me.w.length >= 2 + (me.up.mule ? 1 : 0) ? ' <small>(substitui a arma atual)</small>' : ''}`, cost: 0, afford: true, send: { t: 'use', kind: 'box', id: b.spot }, dist });
+          consider({ text: `${key} Pegar <b style="color:${def ? RARITY_COLOR[def.rarity] : 'inherit'}">${def?.name ?? b.weapon}</b>${def ? ` <small style="color:${RARITY_COLOR[def.rarity]}">${RARITY_LABEL[def.rarity]}</small>` : ''}${me.w.length >= 2 + (me.up.mule ? 1 : 0) ? ' <small>(substitui a arma atual)</small>' : ''}`, cost: 0, afford: true, send: { t: 'use', kind: 'box', id: b.spot }, dist });
         } else if (b.state === BOX_ROLLING) consider({ text: 'A caixa está girando...', cost: 0, afford: true, send: null, dist });
       }
     }
@@ -804,6 +827,9 @@ export class Game {
     // spent casings and barrel smoke from the (screen-matched) ejection port / muzzle
     this.vm.setFovRatio(Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) / Math.tan(THREE.MathUtils.degToRad(this.renderer.vmCamera.fov) / 2));
     const ejected = this.vm.takeEjects();
+    for (const c of this.vm.takeCues()) audio.revolverCue(def?.id ?? '', c);
+    // a survivor's own bound revolver enters the arsenal record the first time they play with it
+    if (me && def?.exclusive && !this.arsenalSeen.has(def.id)) { this.arsenalSeen.add(def.id); recordObtained(def.id); }
     if (ejected > 0 && def && !scoped) {
       const kind = def.pellets > 1 ? 2 : def.category === 'pistol' || def.category === 'smg' ? 0 : 1;
       for (let i = 0; i < ejected; i++) this.fx.casing(this.vm.ejectWorld, this.vm.ejectVelocity(new THREE.Vector3()), kind);

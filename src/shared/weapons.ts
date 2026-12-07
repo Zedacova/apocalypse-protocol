@@ -1,3 +1,5 @@
+import type { CharacterId } from './constants';
+
 export type WeaponCategory = 'pistol' | 'smg' | 'ar' | 'shotgun' | 'sniper' | 'lmg' | 'special';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 
@@ -39,6 +41,10 @@ export interface WeaponDef {
   projectile?: ProjectileSpec;
   chain?: { targets: number; radius: number; falloff: number };
   wallCost?: number;
+  /** Only obtainable from the mystery box (never sold on walls, never a starting weapon). */
+  boxOnly?: boolean;
+  /** Bound to one survivor: only that character starts with it, receives it or can hold it. */
+  exclusive?: CharacterId;
   tierNames: [string, string, string];
 }
 
@@ -153,9 +159,59 @@ export const WEAPONS: Record<string, WeaponDef> = {
     chain: { targets: 5, radius: 7, falloff: 0.7 },
     tierNames: ['Arc Mk I', 'Arc Mk II', 'Fúria de Tesla'],
   },
+  // ------------------------------------------------------------------------------- revolvers
+  // Swing-out .357 with a vented rib and full underlug: accurate, moderate damage, six rounds,
+  // reloaded all at once with a speedloader.
+  drifter: {
+    id: 'drifter', name: 'Drifter .357', category: 'pistol', rarity: 'rare', boxWeight: 9, boxOnly: true,
+    damage: 105, pellets: 1, rpm: 190, auto: false, spread: 0.015, adsSpread: 0.0025,
+    recoil: 4.2, recoilH: 0.9, mag: 6, reserve: 54, reload: 2.2, range: 24, maxRange: 70,
+    headMult: 3.2, pierce: 1, moveMult: 1.0, adsFov: 0.8, tierNames: ['Drifter Mk I', 'Drifter Mk II', 'Andarilho Sem Nome'],
+  },
+  // Single-action .44 with a loading gate: hits harder than the Drifter, cocked by the thumb after
+  // every shot and reloaded one round at a time (an interrupted reload keeps the rounds loaded).
+  undertaker: {
+    id: 'undertaker', name: 'Undertaker .44', category: 'pistol', rarity: 'epic', boxWeight: 6, boxOnly: true,
+    damage: 175, pellets: 1, rpm: 125, auto: false, spread: 0.017, adsSpread: 0.0028,
+    recoil: 6.4, recoilH: 1.4, mag: 6, reserve: 48, reload: 0.42, shellReload: 0.42, range: 26, maxRange: 75,
+    headMult: 3.2, pierce: 2, moveMult: 1.0, adsFov: 0.8, tierNames: ['Undertaker Mk I', 'Undertaker Mk II', 'Coveiro Rubro'],
+  },
+  // Engraved eight-shot .45 swing-out: the most accurate sidearm, heavy damage that pierces a line
+  // of the horde and devastating headshots; full moon clip reload.
+  sovereign: {
+    id: 'sovereign', name: 'Sovereign .45', category: 'pistol', rarity: 'legendary', boxWeight: 2.5, boxOnly: true,
+    damage: 235, pellets: 1, rpm: 150, auto: false, spread: 0.008, adsSpread: 0.0012,
+    recoil: 5.2, recoilH: 0.8, mag: 8, reserve: 64, reload: 2.35, range: 34, maxRange: 90,
+    headMult: 4.0, pierce: 2, moveMult: 1.0, adsFov: 0.78, tierNames: ['Sovereign Mk I', 'Sovereign Mk II', 'Coroa de Ossos'],
+  },
+  // Vega's own top-break .45: her starting sidearm, bound to her. Fewer, heavier rounds than the
+  // Warden at a similar damage output; the hinged frame makes it the quickest revolver to reload.
+  lodestar: {
+    id: 'lodestar', name: 'Lodestar .45', category: 'pistol', rarity: 'common', boxWeight: 0, exclusive: 'vega',
+    damage: 74, pellets: 1, rpm: 250, auto: false, spread: 0.014, adsSpread: 0.003,
+    recoil: 3.0, recoilH: 0.6, mag: 6, reserve: 54, reload: 1.75, range: 20, maxRange: 62,
+    headMult: 3.6, pierce: 0, moveMult: 1.0, adsFov: 0.84, tierNames: ['Lodestar Mk I', 'Lodestar Mk II', 'Supernova'],
+  },
 };
 
 export const WEAPON_IDS = Object.keys(WEAPONS);
+/** The revolver line (box tiers rare / epic / legendary plus Vega's own). */
+export const REVOLVER_IDS = ['drifter', 'undertaker', 'sovereign', 'lodestar'] as const;
+
+/** Sidearm each survivor starts (and respawns) with. */
+const STARTING_WEAPON: Partial<Record<CharacterId, string>> = { vega: 'lodestar' };
+export function startingWeapon(character: CharacterId): string {
+  return STARTING_WEAPON[character] ?? 'warden';
+}
+/** Whether a survivor may receive / hold a weapon (character-bound weapons belong to one survivor). */
+export function canUseWeapon(character: CharacterId, id: string): boolean {
+  const d = WEAPONS[id];
+  return !!d && (!d.exclusive || d.exclusive === character);
+}
+/** Weapons the mystery box may offer this survivor: in the box, usable by them and not already held. */
+export function boxPool(character: CharacterId, owned: readonly string[]): WeaponDef[] {
+  return Object.values(WEAPONS).filter((w) => w.boxWeight > 0 && !w.exclusive && canUseWeapon(character, w.id) && !owned.includes(w.id));
+}
 
 /** Pack-a-punch style upgrade tiers (index 0 = base weapon). */
 export const TIER_MULT = [

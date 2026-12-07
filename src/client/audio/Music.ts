@@ -4,7 +4,7 @@
  * - Menu, lobby, settings and results: MENU_TRACK.
  * - Inside a match: the track ROUND_PLAYLIST assigns to the current round, through the rounds and the calm
  *   between them (softer during a round, a little louder between rounds). Moving into another range of the
- *   playlist crossfades to its track.
+ *   playlist crossfades to its track; a range with no track (null) fades the music out.
  * - Loading a match fades the menu out; a match always starts its track from the beginning, and coming back
  *   to the menu restarts the menu track.
  *
@@ -26,13 +26,14 @@ export type TrackId = keyof typeof TRACKS;
 
 export const MENU_TRACK: TrackId = 'stillness';
 
-/** Track of each range of rounds, by first round of the range (sorted). */
-export const ROUND_PLAYLIST: { from: number; track: TrackId }[] = [
-  { from: 1, track: 'lastShelter' },
+/** Track of each range of rounds, by first round of the range (sorted); null = no music in that range. */
+export const ROUND_PLAYLIST: { from: number; track: TrackId | null }[] = [
+  { from: 1, track: 'lastShelter' }, // rodadas 1 a 5
+  { from: 6, track: null }, // sem faixa ainda: as próximas músicas entram aqui
 ];
 
-export function trackForRound(round: number): TrackId {
-  let id = ROUND_PLAYLIST[0].track;
+export function trackForRound(round: number): TrackId | null {
+  let id: TrackId | null = ROUND_PLAYLIST[0].track;
   for (const r of ROUND_PLAYLIST) if (Math.max(1, round) >= r.from) id = r.track;
   return id;
 }
@@ -63,6 +64,7 @@ class MusicDirector {
     const id = trackForRound(round);
     const restart = this.freshMatch;
     this.freshMatch = false;
+    if (!id) { this.play(null, 'silent'); return; }
     this.play(id, mood, restart ? { restart: true } : {});
   }
 

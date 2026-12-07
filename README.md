@@ -63,7 +63,7 @@ src/client/
   render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, rig humanoide + ragdoll,
                    inimigos, máquinas, viewmodel, efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
   audio/           efeitos sintetizados com WebAudio (posicionais, reverb gerado) + Music/Soundtrack: trilhas originais
-                   (menu: "Stillness Between the Stones"; rodadas iniciais: "The Last Shelter"; loop encadeado, fades,
+                   (menu: "Stillness Between the Stones"; rodadas 1 a 5: "The Last Shelter"; loop encadeado, fades,
                    volume/silenciar nas configurações; nova faixa = entrada em TRACKS e ROUND_PLAYLIST de Music.ts)
   ui/ e main.ts    HUD, menus, lobby, configurações, pausa, fim de jogo
 ```

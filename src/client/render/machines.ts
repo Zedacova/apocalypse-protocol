@@ -145,7 +145,7 @@ export class Machines {
       const model = this.weaponModel(w.weapon);
       model.rotation.y = Math.PI / 2;
       model.position.set(0.1, 0.02, 0.06);
-      model.scale.setScalar(1.15);
+      model.scale.setScalar(def.category === 'pistol' ? 1.7 : 1.15);
       g.add(model);
       this.group.add(g);
     }

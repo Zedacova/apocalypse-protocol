@@ -27,6 +27,9 @@ export interface SimPlayer {
   reloadUntil: number;
   reloadStart: number;
   fireClock: number;
+  /** consecutive shots of the current burst and when the last one left (progressive recoil) */
+  spray: number;
+  lastShot: number;
   lastDamage: number;
   perks: Set<string>;
   upgrades: Record<string, number>;

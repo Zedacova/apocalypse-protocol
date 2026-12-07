@@ -3,6 +3,7 @@
  * Every effect is built from oscillators, filtered noise and envelopes, spatialised with HRTF panners and
  * sent through a generated concrete-room reverb. The only recorded audio is the music (see Music.ts).
  */
+import { WEAPONS } from '../../shared/weapons';
 import { music } from './Music';
 
 
@@ -26,12 +27,18 @@ const WEAPON_SOUND: Record<string, { body: number; crack: number; len: number; n
   undertaker: { body: 95, crack: 1700, len: 0.45, noise: 1.15, gain: 1 },
   sovereign: { body: 115, crack: 2300, len: 0.42, noise: 1.05, gain: 0.95 },
   lodestar: { body: 125, crack: 2000, len: 0.34, noise: 0.95, gain: 0.85 },
+  // pistols: the Marshal's heavy .45 thump, the Wraith's suppressed cough, the Lancet's short sharp 9 mm
+  // snap (kept short so 15 rounds a second stay distinct) with the compensator's side blast
+  marshal: { body: 140, crack: 2250, len: 0.26, noise: 0.85, gain: 0.8 },
+  wraith: { body: 165, crack: 1300, len: 0.12, noise: 0.3, gain: 0.34 },
+  lancet: { body: 205, crack: 3100, len: 0.11, noise: 0.8, gain: 0.55 },
 };
+
 
 /** Handling family of each weapon, used to pick its mechanical (reload / cycling) sounds. */
 const WEAPON_KIND: Record<string, 'pistol' | 'revolver' | 'smg' | 'rifle' | 'pump' | 'bolt' | 'lmg' | 'launcher' | 'energy'> = {
   drifter: 'revolver', undertaker: 'revolver', sovereign: 'revolver', lodestar: 'revolver',
-  warden: 'pistol', revenant: 'pistol', wasp: 'smg', stinger: 'smg', deacon: 'rifle', ranger: 'rifle', kestrel: 'rifle',
+  warden: 'pistol', revenant: 'pistol', marshal: 'pistol', wraith: 'pistol', lancet: 'pistol', wasp: 'smg', stinger: 'smg', deacon: 'rifle', ranger: 'rifle', kestrel: 'rifle',
   breacher: 'pump', hellhound: 'rifle', longshot: 'bolt', grinder: 'lmg', thumper: 'launcher', plasma: 'energy', arc: 'energy',
 };
 
@@ -180,6 +187,17 @@ export class Audio {
     const o = this.out(pos, pos ? 0.9 : 0.55, 0.55);
     const t = this.ctx.currentTime;
     const pitch = 1 + (Math.random() - 0.5) * 0.08 + tier * 0.05;
+    if (WEAPONS[weapon]?.suppressed) {
+      // muffled 'thup' of gas leaving the can, the slide clacking, the bullet's own crack downrange
+      this.noiseBurst('lowpass', 620 * pitch, 1.2, s.len, s.gain, o, t);
+      this.tone('sine', s.body * pitch, s.body * 0.45, s.len * 0.9, s.gain * 0.8, o, t);
+      this.noiseBurst('bandpass', s.crack * pitch, 2.5, 0.03, s.gain * 0.35, o, t + 0.004);
+      const m = this.out(pos, pos ? 0.3 : 0.4, 0.05);
+      this.noiseBurst('bandpass', 2900, 4, 0.03, 0.42, m, t + 0.01);
+      this.noiseBurst('highpass', 4600, 2, 0.025, 0.28, m, t + 0.032);
+      if (tier > 0) this.tone('sawtooth', 1200 * pitch, 300, 0.15, 0.05 * tier, o, t);
+      return;
+    }
     this.noiseBurst('bandpass', s.crack * pitch, 0.8, s.len * 0.35, s.gain * 0.9 * s.noise, o, t);
     this.noiseBurst('lowpass', 900, 0.7, s.len, s.gain * 0.8, o, t);
     this.tone('sine', s.body * 1.8 * pitch, s.body * 0.4, s.len * 0.8, s.gain * 0.9, o, t);
@@ -189,6 +207,10 @@ export class Audio {
     if (kind === 'revolver') {
       // gas jetting from the cylinder gap: a short hiss on top of the report, no slide
       this.noiseBurst('highpass', 5200, 0.7, 0.05, s.gain * 0.35, o, t + 0.003);
+    } else if (weapon === 'lancet') {
+      // compensator: gas thrown up and sideways, then the light slide slamming home
+      this.noiseBurst('highpass', 3600, 1.4, 0.035, s.gain * 0.5, o, t + 0.002);
+      if (!pos) this.noiseBurst('bandpass', 3000, 5, 0.022, 0.3, this.out(null, 0.35, 0.05), t + 0.03);
     } else if (!pos && kind !== 'pump' && kind !== 'bolt') {
       const m = this.out(null, 0.35, 0.05);
       this.noiseBurst('bandpass', kind === 'pistol' ? 2600 : kind === 'lmg' ? 1500 : 2000, 4, 0.03, 0.35, m, t + 0.012);
@@ -271,8 +293,25 @@ export class Audio {
     const shellIn = (at: number) => { this.slideSound(t + at - 0.04, null, 2200, 0.04); this.tone('triangle', 520, 380, 0.04, 0.2, this.out(null, 0.45, 0.08), t + at); this.click(t + at + 0.02, null, 2000, 0.3); };
     switch (kind) {
       case 'pistol': {
-        // magSwap(0.10, 0.68, drop): release ~u0.05, seat ~u0.85; slide release at 0.78
+        // timings follow Viewmodel.reloadPose ('pistol'): rack(t0, t1) pulls the slide over u 0.30-0.56, lets go at u 0.62
+        const rackAt = (t0: number, t1: number) => { this.click(t + d * (t0 + (t1 - t0) * 0.28), null, 2400, 0.25); this.slideSound(t + d * (t0 + (t1 - t0) * 0.3), null, 1500, d * (t1 - t0) * 0.26); this.slideSound(t + d * (t0 + (t1 - t0) * 0.62), null, 2100, 0.03, true); };
+        if (weapon === 'lancet') {
+          // long magazine stripped by hand (magSwap 0.06-0.64 / 0.86), palm slap, overhand rack (0.67-0.95)
+          const a = 0.06, b = empty ? 0.64 : 0.86;
+          magOut(d * (a + (b - a) * 0.2), true);
+          magIn(d * (a + (b - a) * 0.82));
+          this.noiseBurst('lowpass', 500, 1, 0.05, 0.5, this.out(null, 0.5, 0.1), t + d * (a + (b - a) * 0.84)); // palm on the base pad
+          if (empty) rackAt(0.67, 0.95);
+          break;
+        }
+        // magSwap(0.10, 0.68, drop): release ~u0.05, seat ~u0.85; slide release at 0.78 (or a rack at 0.70-0.92)
         const a = 0.1, b = 0.68;
+        if (weapon === 'marshal' || weapon === 'wraith') {
+          magOut(d * (a + (b - a) * 0.06));
+          magIn(d * (a + (b - a) * 0.84));
+          if (empty) rackAt(0.7, 0.92);
+          break;
+        }
         magOut(d * (a + (b - a) * 0.06));
         magIn(d * (a + (b - a) * 0.84));
         if (empty) this.slideSound(t + d * 0.78, null, 2300, 0.03, true);

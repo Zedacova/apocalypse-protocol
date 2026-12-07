@@ -4,6 +4,7 @@ import type { Materials } from './materials';
 import { GunBuilder, box, hollow, lathe, loop, pin, plan, post, profile, rail, ring, rod, section, type P } from './gunKit';
 import { gunMaterial } from './gunMaterials';
 import { drifter, lodestar, sovereign, undertaker } from './revolverModels';
+import { lancet, marshal, wraith } from './pistolModels';
 export { camoTime } from './gunMaterials';
 
 /**
@@ -21,7 +22,19 @@ export { camoTime } from './gunMaterials';
 export type AnimKind = 'pistol' | 'revolver' | 'smg' | 'rifle' | 'bullpup' | 'pump' | 'autoShotgun' | 'bolt' | 'lmg' | 'launcher' | 'energy';
 
 /** Per-weapon override of its family's recoil feel (see Viewmodel HANDLING). */
-export interface HandlingTweak { kick?: number; rise?: number; roll?: number; side?: number; spring?: number; damp?: number; flash?: number }
+export interface HandlingTweak { kick?: number; rise?: number; roll?: number; side?: number; shake?: number; spring?: number; damp?: number; flash?: number; slide?: number }
+
+/** Choreography choices of a self-loading pistol built with its own rig (the survivors' pistol line). */
+export interface PistolRig {
+  /** 'drop': the empty magazine falls free; 'machine': long magazine stripped out, palm-seated, overhand rack */
+  reload: 'drop' | 'machine';
+  /** the support hand holds the model's `fore` point (a spare-magazine foregrip) instead of cupping the grip */
+  foregrip: boolean;
+  /** how far the cocked hammer falls on a shot (rad) */
+  hammerFall: number;
+  /** an empty reload ends by racking the slide at the rear serrations (`chargeKnob`) */
+  rack: boolean;
+}
 
 /** A point fixed to a moving part (part-local coordinates; part '' = the weapon root). */
 export interface PartPoint { part: string; p: THREE.Vector3 }
@@ -95,6 +108,7 @@ export interface WeaponModel {
   glow: THREE.Object3D[];
   tris: number;
   revolver: RevolverRig | null;
+  pistol: PistolRig | null;
   handling: HandlingTweak | null;
 }
 
@@ -321,7 +335,7 @@ interface Out {
   mag?: THREE.Object3D | null; slide?: THREE.Object3D | null; pump?: THREE.Object3D | null; bolt?: THREE.Object3D | null; trigger?: THREE.Object3D | null;
   charge?: THREE.Object3D | null; cover?: THREE.Object3D | null; hammer?: THREE.Object3D | null; cylinder?: THREE.Object3D | null; reticle?: THREE.Object3D | null;
   glow?: THREE.Object3D[];
-  revolver?: RevolverRig; handling?: HandlingTweak;
+  revolver?: RevolverRig; pistol?: PistolRig; handling?: HandlingTweak;
 }
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -978,6 +992,9 @@ function construct(id: string, tier: number): WeaponModel {
     case 'undertaker': o = undertaker(k); break;
     case 'sovereign': o = sovereign(k); break;
     case 'lodestar': o = lodestar(k); break;
+    case 'marshal': o = marshal(k); break;
+    case 'wraith': o = wraith(k); break;
+    case 'lancet': o = lancet(k); break;
     case 'warden': o = pistol(k, false); break;
     case 'revenant': o = pistol(k, true); break;
     case 'wasp': o = wasp(k); break;
@@ -1012,7 +1029,7 @@ function construct(id: string, tier: number): WeaponModel {
     charge: o.charge ?? null, cover: o.cover ?? null, hammer: o.hammer ?? null, cylinder: o.cylinder ?? null, reticle: o.reticle ?? null,
     grip: o.grip, fore: o.fore, chargeKnob: o.chargeKnob ?? null, boltKnob: o.boltKnob ?? null, magDrop: o.magDrop ?? V(0, -1, 0),
     sight: o.sight, sightY: o.sight.y, hip: o.hip, length: o.length, glow, tris: k.tris,
-    revolver: o.revolver ?? null, handling: o.handling ?? null,
+    revolver: o.revolver ?? null, pistol: o.pistol ?? null, handling: o.handling ?? null,
   };
 }
 
@@ -1043,7 +1060,7 @@ export function buildWeapon(id: string, _M: Materials | null, tier = 0): WeaponM
     trigger: find(t.trigger), charge: find(t.charge), cover: find(t.cover), hammer: find(t.hammer), cylinder: find(t.cylinder), reticle: find(t.reticle),
     grip: t.grip.clone(), fore: t.fore.clone(), hip: t.hip.clone(), magDrop: t.magDrop.clone(),
     chargeKnob: t.chargeKnob?.clone() ?? null, boltKnob: t.boltKnob?.clone() ?? null, sight: { ...t.sight }, glow,
-    revolver: rebindRig(t.revolver, g), handling: t.handling ? { ...t.handling } : null,
+    revolver: rebindRig(t.revolver, g), pistol: t.pistol ? { ...t.pistol } : null, handling: t.handling ? { ...t.handling } : null,
   };
 }
 void Y;

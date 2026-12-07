@@ -89,7 +89,7 @@ export class Simulation {
       lastInputTime: 0, seq: 0, corr: 0,
       hp: BASE_HP, maxHp: BASE_HP, state: PS_ALIVE, bleed: 0, reviveProgress: 0, reviver: -1, reviveTarget: -1, selfRevive: 0,
       points: POINTS.startPoints,
-      weapons: [this.makeWeapon(startingWeapon(character), 0, {})], slot: 0, reloadUntil: 0, reloadStart: 0, fireClock: 0, lastDamage: -99,
+      weapons: [this.makeWeapon(startingWeapon(character), 0, {})], slot: 0, reloadUntil: 0, reloadStart: 0, fireClock: 0, spray: 0, lastShot: -99, lastDamage: -99,
       perks: new Set(), upgrades: {}, grenades: 2, nextMelee: 0, nextGrenade: 0,
       choices: null, pendingPicks: 0, relicClaimed: false, lastStandUsed: false,
       stats: { kills: 0, headshots: 0, damage: 0, earned: 0, downs: 0, revives: 0, shots: 0, hits: 0 },

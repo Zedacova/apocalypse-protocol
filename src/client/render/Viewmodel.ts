@@ -428,7 +428,7 @@ export class Viewmodel {
     // ---------------------------------------------------------------- reload
     let magOff = 0, magHidden = false, leftTo: 'fore' | 'mag' | 'charge' | 'pocket' | 'cover' | 'pump' = 'fore', leftAmt = 0;
     let chargePull = 0, coverOpen = 0, boltHand = 0, shellHeld = false;
-    let boltRot = 0, boltBack = 0;
+    let boltRot = 0, boltBack = 0, slideHeld = -1;
     if (this.reloadT >= 0 && m) {
       this.reloadT += dt / this.reloadDur;
       const t = Math.min(1, this.reloadT);
@@ -438,7 +438,7 @@ export class Viewmodel {
       rx += R.r[0]; ry += R.r[1]; rz += R.r[2];
       magOff = R.magOff; magHidden = R.magHidden; leftTo = R.leftTo; leftAmt = R.leftAmt;
       chargePull = R.charge; coverOpen = R.cover; boltHand = R.boltHand; shellHeld = R.shell;
-      boltRot = R.boltRot; boltBack = R.boltBack;
+      boltRot = R.boltRot; boltBack = R.boltBack; slideHeld = R.slide;
       if (R.slideRelease) this.locked = false;
       if (R.cylSpin >= 0) this.cylTarget = this.cylBase + R.cylSpin;
       if (R.glow > 0) this.glowBoost = Math.max(this.glowBoost, R.glow);
@@ -499,12 +499,17 @@ export class Viewmodel {
     // ---------------------------------------------------------------- moving parts
     if (m) {
       this.slideZ *= Math.exp(-dt * 26);
-      const slideOpen = this.locked ? (m.kind === 'pistol' ? H.slide * 0.95 : 0) : this.slideZ;
+      const slideOpen = slideHeld >= 0 ? slideHeld : this.locked ? (m.kind === 'pistol' ? H.slide * 0.95 : 0) : this.slideZ;
       if (m.slide) m.slide.position.z = slideOpen;
       this.triggerPull = Math.max(0, this.triggerPull - dt * 9);
-      if (m.trigger) m.trigger.rotation.x = this.rev ? -this.triggerPull * 0.42 : this.triggerPull * 0.35;
+      if (m.trigger) m.trigger.rotation.x = this.rev || m.pistol ? -this.triggerPull * 0.42 : this.triggerPull * 0.35;
       if (this.rev) { /* hammer and cylinder are driven by the revolver animator */ }
-      else if (m.hammer) { this.hammerT = Math.min(1, this.hammerT + dt * 14); m.hammer.rotation.x = this.hammerT < 0.4 ? -0.9 * (this.hammerT / 0.4) : -0.9 * (1 - (this.hammerT - 0.4) / 0.6); }
+      else if (m.hammer) {
+        // the hammer falls on the shot and the recoiling slide cocks it again
+        const fall = m.pistol?.hammerFall ?? 0.9;
+        this.hammerT = Math.min(1, this.hammerT + dt * 14);
+        m.hammer.rotation.x = this.hammerT < 0.4 ? -fall * (this.hammerT / 0.4) : -fall * (1 - (this.hammerT - 0.4) / 0.6);
+      }
       if (m.cylinder && !this.rev) { this.cylAngle += (this.cylTarget - this.cylAngle) * Math.min(1, dt * 16); m.cylinder.rotation.z = this.cylAngle; }
       if (m.pump) m.pump.position.z = (m.pump.userData.rest as THREE.Vector3).z + pumpZ;
       if (m.charge) m.charge.position.z = (m.charge.userData.rest as THREE.Vector3).z + chargePull * 0.065;
@@ -545,11 +550,12 @@ export class Viewmodel {
     };
     const gripW = m ? toRoot(m.grip) : pos.clone();
     let foreW = m ? toRoot(m.fore, m.pump) : pos.clone();
-    const cupGrip = !!m && (inp.downed || m.kind === 'pistol' || m.kind === 'revolver');
+    const cupGrip = !!m && (inp.downed || ((m.kind === 'pistol' || m.kind === 'revolver') && !m.pistol?.foregrip));
     if (cupGrip) foreW = toRoot(m!.grip).add(new THREE.Vector3(-0.03, 0, 0)); // two-handed pistol grip
     if (m && leftAmt > 0) {
       let target = foreW;
       if (leftTo === 'mag' && m.mag) target = toRoot((m.mag.userData.rest as THREE.Vector3).clone().addScaledVector(m.magDrop, magOff + (m.kind === 'pistol' ? 0.09 : 0.1))).add(new THREE.Vector3(-0.022, 0.0, 0.0));
+      else if (leftTo === 'charge' && m.chargeKnob && m.pistol) target = toRoot(m.chargeKnob, m.slide).add(new THREE.Vector3(-0.03, -0.008, 0.022)); // fingers pinching the rear serrations
       else if (leftTo === 'charge' && m.chargeKnob) target = toRoot(m.chargeKnob, m.charge).add(new THREE.Vector3(-0.03, -0.02, 0.03));
       else if (leftTo === 'cover' && m.cover) target = toRoot(new THREE.Vector3(0, m.sight.y, -0.02), m.cover).add(new THREE.Vector3(-0.03, 0.0, 0.02));
       else if (leftTo === 'pocket') target = new THREE.Vector3(-0.12, -0.42, -0.12);
@@ -629,7 +635,7 @@ export class Viewmodel {
   private reloadPose(m: WeaponModel, t: number) {
     const o = {
       p: [0, 0, 0], r: [0, 0, 0], magOff: 0, magHidden: false, leftTo: 'fore' as 'fore' | 'mag' | 'charge' | 'pocket' | 'cover' | 'pump', leftAmt: 0,
-      charge: 0, cover: 0, boltHand: 0, boltRot: 0, boltBack: 0, shell: false, slideRelease: false, cylSpin: -1, glow: 0,
+      charge: 0, cover: 0, boltHand: 0, boltRot: 0, boltBack: 0, shell: false, slideRelease: false, cylSpin: -1, glow: 0, slide: -1,
     };
     const empty = this.emptyReload;
     const tilt = (a: number, rzA: number, rxA: number, py: number, px = 0, ry = 0) => {
@@ -662,9 +668,29 @@ export class Viewmodel {
       o.r[2] -= bell(u, 0.6, 0.8) * 0.04;
     };
     switch (m.kind) {
-      case 'pistol':
+      case 'pistol': {
+        const rig = m.pistol;
+        /** overhand rack: grab the rear serrations, run the slide to the stop, let it fly home */
+        const rack = (t0: number, t1: number) => {
+          const u = seg(t, t0, t1);
+          if (u <= 0 || u >= 1) return;
+          o.leftTo = 'charge'; o.leftAmt = hold(u, 0, 0.3, 0.7, 1);
+          const travel = this.H.slide;
+          if (u < 0.62) o.slide = travel * (0.95 + 0.25 * ease(seg(u, 0.3, 0.56)));
+          else o.slideRelease = true;
+          o.r[2] -= bell(u, 0.25, 0.8) * 0.1; o.r[1] += bell(u, 0.25, 0.8) * 0.06; o.p[2] -= bell(u, 0.5, 0.75) * 0.012;
+        };
+        if (rig?.reload === 'machine') {
+          // long magazine: gun canted up and in, the support hand strips it out, fetches a fresh one, palms it home
+          tilt(1, 0.58, 0.24, 0.036, 0.028, -0.14);
+          magSwap(0.06, empty ? 0.64 : 0.86);
+          o.p[1] += bell(t, empty ? 0.56 : 0.76, empty ? 0.64 : 0.84) * 0.01; // palm slap
+          if (empty) rack(0.67, 0.95);
+          break;
+        }
         tilt(1, 0.42, 0.14, 0.03, 0.02);
         magSwap(0.1, 0.68, true);
+        if (empty && rig?.rack) { rack(0.7, 0.92); break; }
         if (empty) {
           const u = seg(t, 0.7, 0.84);
           if (u > 0 && u < 1) { o.leftTo = 'charge'; o.leftAmt = bell(u, 0, 1); }
@@ -672,6 +698,7 @@ export class Viewmodel {
           o.r[0] -= bell(t, 0.77, 0.86) * 0.06;
         }
         break;
+      }
       case 'smg': case 'rifle': case 'autoShotgun':
         tilt(1, m.kind === 'smg' ? 0.42 : 0.55, 0.16, 0.04, 0.02);
         magSwap(0.1, empty ? 0.62 : 0.8);

@@ -60,6 +60,9 @@ Cada célula: corpo / cabeça. Tempo = tempo de disparo contínuo para matar pel
 | Undertaker .44 | 1 / 1 | 3 / 1 | 5 / 2 | 6 / 2 | 8 / 3 | 12 / 4 | 1.92 s | 3.36 s |
 | Sovereign .45 | 1 / 1 | 2 / 1 | 4 / 1 | 5 / 2 | 6 / 2 | 9 / 3 | 1.20 s | 2.00 s |
 | Lodestar .45 | 2 / 1 | 6 / 2 | 10 / 3 | 14 / 4 | 18 / 5 | 27 / 8 | 2.16 s | 4.08 s |
+| Marshal .45T | 2 / 1 | 6 / 2 | 11 / 4 | 15 / 5 | 20 / 6 | 29 / 9 | 1.67 s | 3.17 s |
+| Wraith 9 SD | 2 / 1 | 8 / 3 | 14 / 4 | 20 / 6 | 26 / 8 | 38 / 11 | 2.17 s | 4.17 s |
+| Lancet 9A | 4 / 2 | 13 / 5 | 24 / 10 | 34 / 13 | 45 / 18 | 65 / 25 | 1.53 s | 2.93 s |
 
 ### Melhoria nível 1 (dano ×2)
 
@@ -80,6 +83,9 @@ Cada célula: corpo / cabeça. Tempo = tempo de disparo contínuo para matar pel
 | Undertaker .44 | 1 / 1 | 2 / 1 | 3 / 1 | 3 / 1 | 4 / 2 | 6 / 2 | 0.89 s | 1.33 s |
 | Sovereign .45 | 1 / 1 | 1 / 1 | 2 / 1 | 3 / 1 | 3 / 1 | 5 / 2 | 0.37 s | 0.74 s |
 | Lodestar .45 | 1 / 1 | 3 / 1 | 5 / 2 | 7 / 2 | 9 / 3 | 14 / 4 | 0.89 s | 1.78 s |
+| Marshal .45T | 1 / 1 | 3 / 1 | 6 / 2 | 8 / 3 | 10 / 3 | 15 / 5 | 0.77 s | 1.39 s |
+| Wraith 9 SD | 1 / 1 | 4 / 2 | 7 / 2 | 10 / 3 | 13 / 4 | 19 / 6 | 0.93 s | 1.85 s |
+| Lancet 9A | 2 / 1 | 7 / 3 | 12 / 5 | 17 / 7 | 23 / 9 | 33 / 13 | 0.68 s | 1.36 s |
 
 ### Melhoria nível 3 (dano ×5)
 
@@ -100,4 +106,7 @@ Cada célula: corpo / cabeça. Tempo = tempo de disparo contínuo para matar pel
 | Undertaker .44 | 1 / 1 | 1 / 1 | 1 / 1 | 2 / 1 | 2 / 1 | 3 / 1 | 0.00 s | 0.39 s |
 | Sovereign .45 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 2 / 1 | 2 / 1 | 0.00 s | 0.33 s |
 | Lodestar .45 | 1 / 1 | 2 / 1 | 2 / 1 | 3 / 1 | 4 / 1 | 6 / 2 | 0.20 s | 0.59 s |
+| Marshal .45T | 1 / 1 | 2 / 1 | 3 / 1 | 3 / 1 | 4 / 2 | 6 / 2 | 0.27 s | 0.41 s |
+| Wraith 9 SD | 1 / 1 | 2 / 1 | 3 / 1 | 4 / 2 | 6 / 2 | 8 / 3 | 0.27 s | 0.68 s |
+| Lancet 9A | 1 / 1 | 3 / 1 | 5 / 2 | 7 / 3 | 9 / 4 | 13 / 5 | 0.22 s | 0.44 s |
 

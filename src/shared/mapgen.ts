@@ -131,7 +131,9 @@ const ROOM_NAMES: Record<RoomType, string[]> = {
   secret: ['Sala Oculta'],
 };
 
-const WALLBUY_POOL = ['ranger', 'breacher', 'stinger', 'kestrel', 'deacon', 'wasp'];
+const WALLBUY_POOL = ['ranger', 'breacher', 'stinger', 'kestrel', 'deacon', 'wasp', 'marshal'];
+/** Wall weapons every map carries at least once (the Marshal pistol is the wall-only sidearm upgrade). */
+const WALLBUY_GUARANTEED = ['marshal'];
 const MAP_W = 68;
 const MAP_H = 68;
 
@@ -541,7 +543,14 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
       used.add(s[0]);
       addWallBuy(w, s[0], s[1], start);
     }
-    const pool = rng.shuffle([...WALLBUY_POOL.filter((w) => !startWeapons.includes(w)), 'ranger', 'breacher']);
+    const rest = rng.shuffle([...WALLBUY_POOL.filter((w) => !startWeapons.includes(w) && !WALLBUY_GUARANTEED.includes(w)), 'ranger', 'breacher']);
+    // guaranteed wall weapons go first, so they get a room before the pool runs out of rooms; each one
+    // takes the place of a repeated entry, so the pool keeps its length and the layout its random draws
+    for (let g = 0; g < WALLBUY_GUARANTEED.length; g++) {
+      const dup = rest.findIndex((w, i) => rest.indexOf(w) !== i);
+      if (dup >= 0) rest.splice(dup, 1);
+    }
+    const pool = [...WALLBUY_GUARANTEED, ...rest];
     const rs = rng.shuffle(featureRooms.filter((r) => r.type !== 'start'));
     let k = 0;
     for (const r of rs) {
@@ -550,6 +559,14 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
       if (!s) continue;
       used.add(s[0]);
       addWallBuy(pool[k++], s[0], s[1], r);
+    }
+    // a map without a free feature-room wall still sells them, in the start room
+    for (const w of WALLBUY_GUARANTEED) {
+      if (map.wallbuys.some((b) => b.weapon === w)) continue;
+      const s = startWalls.find(([c]) => !used.has(c));
+      if (!s) break;
+      used.add(s[0]);
+      addWallBuy(w, s[0], s[1], start);
     }
     function addWallBuy(weapon: string, cell: number, d: number, r: Room) {
       const [cx, cz] = cellCenter(cell);

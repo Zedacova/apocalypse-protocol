@@ -37,37 +37,37 @@ export interface RevolverOut {
 
 // ------------------------------------------------------------------------------- helpers
 /** Sub-part whose pivot is given in weapon space, nested under `parent`. */
-function sub(k: K, name: string, at: THREE.Vector3, parent: THREE.Object3D) {
+export function sub(k: K, name: string, at: THREE.Vector3, parent: THREE.Object3D) {
   k.root.updateWorldMatrix(true, true);
   const local = parent.worldToLocal(k.root.localToWorld(at.clone()));
   return k.part(name, local, parent);
 }
 /** Weapon-space point expressed in a part's local space (parts are unrotated at build time). */
-function localIn(k: K, part: THREE.Object3D, p: THREE.Vector3) {
+export function localIn(k: K, part: THREE.Object3D, p: THREE.Vector3) {
   k.root.updateWorldMatrix(true, true);
   return part.worldToLocal(k.root.localToWorld(p.clone()));
 }
 const chamberAt = (cy: number, rp: number, a: number) => [Math.cos(a) * rp, cy + Math.sin(a) * rp] as const;
 const darkMat = new THREE.MeshBasicMaterial({ color: 0x030303, side: THREE.DoubleSide });
 /** Lathed solid (closed profile) with outward winding whatever the order the profile was drawn in. */
-function lt(pts: [number, number][], y = 0, x = 0, seg = 18) {
+export function lt(pts: [number, number][], y = 0, x = 0, seg = 18) {
   const g = orientOutward(lathe(pts, y, x, seg));
   g.computeVertexNormals();
   return g;
 }
 /** Dark disc deep in a bore / chamber so it reads hollow. */
-function boreDisc(k: K, x: number, y: number, z: number, r: number, into?: THREE.Object3D) {
+export function boreDisc(k: K, x: number, y: number, z: number, r: number, into?: THREE.Object3D) {
   k.mesh(new THREE.CircleGeometry(r, 16).translate(x, y, z), darkMat, into);
 }
 /** Slotted screw head on a side face (dome + slot), `s` = side (+1 right, -1 left). */
-function screw(k: K, fin: string, s: number, y: number, z: number, xFace: number, r = 0.0024) {
+export function screw(k: K, fin: string, s: number, y: number, z: number, xFace: number, r = 0.0024) {
   const g = lt([[0, 0], [r, 0], [r, 0.0004], [r * 0.7, 0.0009], [0, 0.0011]], 0, 0, 14).rotateY(s * Math.PI / 2).translate(xFace, y, z);
   k.add(fin, g);
   k.add('blued', box(0.0006, r * 1.7, 0.0007, xFace + s * 0.0009, y, z, 0.0001));
 }
 
 // --------------------------------------------------------------------------------- grips
-interface GripSpec {
+export interface GripSpec {
   spine: [number, number][]; // [z, y] from the top of the grip to the butt
   front: (s: number) => number; // distance from the spine to the front strap (fingers)
   back: (s: number) => number; // distance to the back strap (web of the hand)
@@ -75,9 +75,10 @@ interface GripSpec {
   n: number | ((s: number) => number); // section squareness
   bias?: number;
   rings?: number;
+  cap?: number; // dome of the end caps (fraction of the section; small = flat magazine well)
 }
 /** Grip as a loft: sections perpendicular to a raked, curved spine. Returns the rings too (for inlays). */
-function gripLoft(spec: GripSpec): { geo: THREE.BufferGeometry; rings: LoftRing[] } {
+export function gripLoft(spec: GripSpec): { geo: THREE.BufferGeometry; rings: LoftRing[] } {
   const curve = new THREE.CatmullRomCurve3(spec.spine.map(([z, y]) => V(0, y, z)), false, 'centripetal');
   const n = spec.rings ?? 26;
   const rings: LoftRing[] = [];
@@ -89,7 +90,7 @@ function gripLoft(spec: GripSpec): { geo: THREE.BufferGeometry; rings: LoftRing[
     const c = p.clone().addScaledVector(up, (bk - fr) / 2);
     rings.push({ c: [c.x, c.y, c.z], a: spec.half(s), b: (bk + fr) / 2, n: typeof spec.n === 'number' ? spec.n : spec.n(s), f: spec.bias ?? 0 });
   }
-  return { geo: loft(rings, 24, 0.5), rings };
+  return { geo: loft(rings, 24, spec.cap ?? 0.5), rings };
 }
 /** Half width of a lofted grip at (y, z): used to lay inlays onto its curved side. */
 function gripSurfaceX(rings: LoftRing[], y: number, z: number): number {
@@ -136,7 +137,7 @@ function conform(g: THREE.BufferGeometry, rings: LoftRing[], s: number, sink: nu
   return g;
 }
 /** A flat 2D outline ([u, v], v up the grip) placed on the grip side, rotated by the rake. */
-function inlay(k: K, fin: string, rings: LoftRing[], outline: P[], holes: P[][], cz: number, cy: number, scale: number, rake: number, t = 0.0014) {
+export function inlay(k: K, fin: string, rings: LoftRing[], outline: P[], holes: P[][], cz: number, cy: number, scale: number, rake: number, t = 0.0014) {
   const toZY = (pts: P[]) => pts.map(([u, v, r]) => {
     const zz = u * Math.cos(rake) - v * Math.sin(rake), yy = u * Math.sin(rake) + v * Math.cos(rake);
     return [cz + zz * scale, cy + yy * scale, (r ?? 0) * scale] as P;

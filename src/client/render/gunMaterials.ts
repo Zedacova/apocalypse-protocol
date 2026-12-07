@@ -87,7 +87,7 @@ const cache = new Map<string, THREE.MeshStandardMaterial>();
  * bluing and case colours read as metal even in the dark rooms (other weapons are left as they were).
  */
 const REVOLVER_FINISH = new Set(['gunBlue', 'blackened', 'casehard', 'nickel', 'engraved', 'gold', 'agedCopper', 'walnut', 'walnutCheck', 'rosewood', 'rosewoodCheck', 'oxblood', 'bone']);
-const isRevolverKey = (key: string) => REVOLVER_FINISH.has(key) || /^(drifter|undertaker|sovereign|lodestar):/.test(key);
+const isRevolverKey = (key: string) => REVOLVER_FINISH.has(key) || /^(drifter|undertaker|sovereign|lodestar|marshal|wraith|lancet):/.test(key);
 const revolverMats = new Set<THREE.MeshStandardMaterial>();
 let revolverEnv: { tex: THREE.Texture | null; k: number } = { tex: null, k: 0 };
 function applyRevolverEnv(m: THREE.MeshStandardMaterial) {

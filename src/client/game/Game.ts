@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CELL, INPUT_RATE, INTERACT_RANGE, REVIVE_RANGE } from '../../shared/constants';
+import { CELL, INPUT_RATE, INTERACT_RANGE, REVIVE_RANGE, type CharacterId } from '../../shared/constants';
 import { ENEMY_DEFS } from '../../shared/enemies';
 import { generateMap, type MapData } from '../../shared/mapgen';
 import { PERKS } from '../../shared/perks';
@@ -9,9 +9,9 @@ import {
 } from '../../shared/protocol';
 import { UPGRADES } from '../../shared/upgrades';
 import {
-  MYSTERY_BOX_COST, RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, TIER_COLOR, TIER_COST, WEAPONS, ammoCost, fireInterval, tierMag, tierReserve, weaponName,
+  MYSTERY_BOX_COST, RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, TIER_COLOR, TIER_COST, WEAPONS, ammoCost, fireInterval, rampMult, startingWeapon, tierMag, tierReserve, weaponName,
 } from '../../shared/weapons';
-import { recordObtained } from '../arsenal';
+import { ARSENAL_IDS, recordObtained } from '../arsenal';
 import { World } from '../../shared/world';
 import { audio } from '../audio/Audio';
 import { music } from '../audio/Music';
@@ -99,6 +99,8 @@ export class Game {
   private localMag = 0;
   private localMagKey = '';
   private lastFireTime = -10;
+  /** consecutive shots of the current automatic burst (progressive recoil, mirrors the server) */
+  private sprayN = 0;
   private barrelHeat = 0;
   private pendingSlot = -1;
   private pendingSlotT = 0;
@@ -106,6 +108,8 @@ export class Game {
   private gunEnv: THREE.WebGLRenderTarget | null = null;
   /** character-bound weapons already written to the arsenal record this match */
   private arsenalSeen = new Set<string>();
+  /** the survivor this client plays (picks their own starting sidearm) */
+  private character: CharacterId;
   private reloadDur = 0;
   private recoilPitch = 0;
   private recoilYaw = 0;
@@ -169,7 +173,8 @@ export class Game {
     if (this.map.rooms.some((r) => r.ceil === 0)) this.renderer.addSky(this.M.sprites.sky, new THREE.Vector3(this.map.w, 0, this.map.h));
 
     const me = o.players.find((p) => p.id === o.you);
-    this.vm = new Viewmodel(this.M, this.renderer.vmCamera, me?.character ?? o.prefs.character);
+    this.character = me?.character ?? o.prefs.character;
+    this.vm = new Viewmodel(this.M, this.renderer.vmCamera, this.character);
     this.hud = new Hud(o.container);
     this.hud.onPick = (i) => this.t.send({ t: 'pick', index: i });
     this.input = new Input(canvas);
@@ -340,8 +345,8 @@ export class Game {
               ox += -Math.sin(shooter.yaw) * 0.6; oz += -Math.cos(shooter.yaw) * 0.6; oy -= 0.15;
             }
             audio.shot(ev.w, ev.tier, { x: ox, y: oy, z: oz });
-            this.fx.muzzle(ox, oy, oz);
-            this.lights.flash(ox, oy, oz, 0xffb060, 6, 7, 0.06);
+            if (!def?.suppressed) this.fx.muzzle(ox, oy, oz);
+            this.lights.flash(ox, oy, oz, 0xffb060, def?.suppressed ? 1.2 : 6, 7, 0.06);
           }
           for (let k = 0; k + 3 < ev.ends.length + 1; k += 4) {
             if (k + 2 >= ev.ends.length) break;
@@ -416,9 +421,10 @@ export class Game {
               if (pk) this.hud.showBanner(pk.name.toUpperCase(), pk.desc, pk.css, 3);
               if (ev.what === 'relic') this.hud.message('A relíquia concedeu uma vantagem e uma mutação!', '#ff7a5a');
             } else audio.buy();
-            if (ev.what === 'box' && isRevolver(ev.item) && recordObtained(ev.item)) {
+            if ((ev.what === 'box' || ev.what === 'weapon') && ARSENAL_IDS.includes(ev.item) && recordObtained(ev.item, Date.now(), ev.what === 'box' ? 'box' : 'wall')) {
               const d = WEAPONS[ev.item];
-              this.hud.showBanner(d.name.toUpperCase(), `Revólver ${RARITY_LABEL[d.rarity].toLowerCase()} adicionado ao Arsenal`, RARITY_COLOR[d.rarity], 3);
+              const rev = isRevolver(ev.item);
+              this.hud.showBanner(d.name.toUpperCase(), `${rev ? 'Revólver' : 'Pistola'} ${RARITY_LABEL[d.rarity].toLowerCase()} ${rev ? 'adicionado' : 'adicionada'} ao Arsenal`, RARITY_COLOR[d.rarity], 3);
             }
             if (ev.what === 'weapon' || ev.what === 'box' || ev.what === 'pap') this.hud.message(`Você pegou: ${weaponName(ev.item, ev.what === 'pap' ? (this.me?.w.find((w) => w.id === ev.item)?.tier ?? 0) : 0)}`);
             if (ev.what === 'ammo') this.hud.message('Munição reabastecida');
@@ -828,8 +834,8 @@ export class Game {
     this.vm.setFovRatio(Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) / Math.tan(THREE.MathUtils.degToRad(this.renderer.vmCamera.fov) / 2));
     const ejected = this.vm.takeEjects();
     for (const c of this.vm.takeCues()) audio.revolverCue(def?.id ?? '', c);
-    // a survivor's own bound revolver enters the arsenal record the first time they play with it
-    if (me && def?.exclusive && !this.arsenalSeen.has(def.id)) { this.arsenalSeen.add(def.id); recordObtained(def.id); }
+    // a survivor's own sidearm enters the arsenal record the first time they play with it
+    if (me && def && def.id === startingWeapon(this.character) && ARSENAL_IDS.includes(def.id) && !this.arsenalSeen.has(def.id)) { this.arsenalSeen.add(def.id); recordObtained(def.id, Date.now(), 'character'); }
     if (ejected > 0 && def && !scoped) {
       const kind = def.pellets > 1 ? 2 : def.category === 'pistol' || def.category === 'smg' ? 0 : 1;
       for (let i = 0; i < ejected; i++) this.fx.casing(this.vm.ejectWorld, this.vm.ejectVelocity(new THREE.Vector3()), kind);
@@ -995,6 +1001,8 @@ export class Game {
       if (this.burstLeft <= 0) this.nextFire = this.time + interval * 3;
     }
     this.localMag = mag - 1;
+    this.sprayN = def.ramp && this.time - this.lastFireTime <= def.ramp.reset + interval ? this.sprayN + 1 : 0;
+    const ramp = rampMult(def, this.sprayN);
     this.lastFireTime = this.time;
     this.sprintBlock = 0.3;
     // direction from the camera including current recoil
@@ -1005,14 +1013,14 @@ export class Game {
     // local feedback
     const steady = me.perks.includes('steady') ? 0.45 : 1;
     const adsK = this.ads > 0.5 ? 0.6 : 1;
-    const rec = (def.recoil * Math.PI) / 180 * steady * adsK;
+    const rec = (def.recoil * ramp * Math.PI) / 180 * steady * adsK;
     this.ctrl.pitch += rec * 0.55;
     this.recoilPitch += rec * 0.45;
-    const h = ((Math.random() - 0.35) * def.recoilH * Math.PI) / 180 * steady * adsK;
+    const h = ((Math.random() - 0.35) * def.recoilH * (ramp > 1 ? ramp * 1.25 : 1) * Math.PI) / 180 * steady * adsK;
     this.ctrl.yaw -= h * 0.5;
     this.recoilYaw -= h * 0.5;
-    this.spreadKick = Math.min(3, this.spreadKick + def.recoil * 0.25);
-    this.vm.fire(def.recoil, this.localMag);
+    this.spreadKick = Math.min(3, this.spreadKick + def.recoil * 0.25 * ramp);
+    this.vm.fire(def.recoil * ramp, this.localMag);
     audio.shot(w.id, w.tier, null);
     const mp = this.vm.muzzleWorld;
     const tc = w.tier > 0 ? new THREE.Color(TIER_COLOR[w.tier]) : null;
@@ -1021,6 +1029,6 @@ export class Game {
       this.fx.muzzleSmoke(mp.x, mp.y, mp.z, def.pellets > 1 ? 1.6 : def.projectile ? 2 : def.category === 'sniper' ? 1.4 : 1);
       this.barrelHeat = Math.min(1.5, this.barrelHeat + (def.pellets > 1 ? 0.25 : def.category === 'sniper' || def.projectile ? 0.4 : 0.05 + def.recoil * 0.02));
     } else this.fx.energy(mp.x, mp.y, mp.z, def.chain ? [0.6, 0.9, 2.2] : [0.4, 2, 0.9], 0.3, 0.2);
-    this.lights.flash(mp.x, mp.y, mp.z, def.chain ? 0x80b0ff : def.projectile ? 0x50ff90 : tc ? TIER_COLOR[w.tier] : 0xffb060, 8, 8, 0.05);
+    this.lights.flash(mp.x, mp.y, mp.z, def.chain ? 0x80b0ff : def.projectile ? 0x50ff90 : tc ? TIER_COLOR[w.tier] : 0xffb060, def.suppressed ? 1.5 : 8, 8, 0.05);
   }
 }

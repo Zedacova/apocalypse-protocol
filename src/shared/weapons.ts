@@ -41,11 +41,18 @@ export interface WeaponDef {
   projectile?: ProjectileSpec;
   chain?: { targets: number; radius: number; falloff: number };
   wallCost?: number;
-  /** Only obtainable from the mystery box (never sold on walls, never a starting weapon). */
+  /** Never sold on walls: only the mystery box hands it out (a survivor may still start with it). */
   boxOnly?: boolean;
   /** Bound to one survivor: only that character starts with it, receives it or can hold it. */
   exclusive?: CharacterId;
   tierNames: [string, string, string];
+  /**
+   * Progressive recoil for sustained automatic fire: every consecutive shot adds `per` to the recoil
+   * and spread multipliers (capped at `max` extra); a pause longer than `reset` seconds settles the gun.
+   */
+  ramp?: { per: number; max: number; reset: number };
+  /** Fitted with a suppressor: quieter report and a much smaller muzzle flash (presentation only). */
+  suppressed?: boolean;
 }
 
 export const RARITY_COLOR: Record<Rarity, string> = {
@@ -192,14 +199,44 @@ export const WEAPONS: Record<string, WeaponDef> = {
     recoil: 3.0, recoilH: 0.6, mag: 6, reserve: 54, reload: 1.75, range: 20, maxRange: 62,
     headMult: 3.6, pierce: 0, moveMult: 1.0, adsFov: 0.84, tierNames: ['Lodestar Mk I', 'Lodestar Mk II', 'Supernova'],
   },
+  // --------------------------------------------------------------------------------- pistols
+  // Full-size tactical .45 sold on the walls: the reliable upgrade over the starting sidearm, with
+  // more damage per round, a 12-round magazine and a flat, accurate shot. Never in the box.
+  marshal: {
+    id: 'marshal', name: 'Marshal .45T', category: 'pistol', rarity: 'rare', boxWeight: 0,
+    damage: 68, pellets: 1, rpm: 360, auto: false, spread: 0.012, adsSpread: 0.0024,
+    recoil: 2.2, recoilH: 0.5, mag: 12, reserve: 96, reload: 1.55, range: 22, maxRange: 66,
+    headMult: 3.4, pierce: 0, moveMult: 1.0, adsFov: 0.84, wallCost: 850,
+    tierNames: ['Marshal Mk I', 'Marshal Mk II', 'Lei da Fronteira'],
+  },
+  // Ossian's suppressed 9 mm: his starting sidearm, bound to him. Same output as the other starting
+  // sidearms, spread across a larger magazine; the suppressor softens report, flash and kick.
+  wraith: {
+    id: 'wraith', name: 'Wraith 9 SD', category: 'pistol', rarity: 'common', boxWeight: 0, exclusive: 'ossian',
+    damage: 52, pellets: 1, rpm: 360, auto: false, spread: 0.012, adsSpread: 0.0026,
+    recoil: 1.3, recoilH: 0.35, mag: 12, reserve: 72, reload: 1.6, range: 20, maxRange: 60,
+    headMult: 3.6, pierce: 0, moveMult: 1.0, adsFov: 0.84, suppressed: true, tierNames: ['Wraith Mk I', 'Wraith Mk II', 'Sussurro da Cova'],
+  },
+  // Marlow's select-fire machine pistol: her starting sidearm and a mystery-box find for the others.
+  // Fully automatic and fast, light per round, with recoil and spread that climb through a long burst.
+  lancet: {
+    id: 'lancet', name: 'Lancet 9A', category: 'pistol', rarity: 'rare', boxWeight: 8, boxOnly: true,
+    damage: 30, pellets: 1, rpm: 900, auto: true, spread: 0.028, adsSpread: 0.009,
+    recoil: 0.85, recoilH: 0.6, mag: 20, reserve: 120, reload: 1.85, range: 14, maxRange: 45,
+    headMult: 2.6, pierce: 0, moveMult: 1.0, adsFov: 0.86, ramp: { per: 0.09, max: 1.1, reset: 0.22 },
+    tierNames: ['Lancet Mk I', 'Lancet Mk II', 'Bisturi Rubro'],
+  },
 };
 
 export const WEAPON_IDS = Object.keys(WEAPONS);
 /** The revolver line (box tiers rare / epic / legendary plus Vega's own). */
 export const REVOLVER_IDS = ['drifter', 'undertaker', 'sovereign', 'lodestar'] as const;
 
+/** The pistol line added with the survivors' own sidearms (wall / Ossian / Marlow). */
+export const PISTOL_IDS = ['marshal', 'wraith', 'lancet'] as const;
+
 /** Sidearm each survivor starts (and respawns) with. */
-const STARTING_WEAPON: Partial<Record<CharacterId, string>> = { vega: 'lodestar' };
+const STARTING_WEAPON: Partial<Record<CharacterId, string>> = { vega: 'lodestar', ossian: 'wraith', marlow: 'lancet' };
 export function startingWeapon(character: CharacterId): string {
   return STARTING_WEAPON[character] ?? 'warden';
 }
@@ -238,6 +275,11 @@ export function tierReserve(def: WeaponDef, tier: number, ammoMult = 1): number 
 export function fireInterval(def: WeaponDef, tier: number): number {
   return 60 / (def.rpm * TIER_MULT[tier].rpm);
 }
+/** Recoil / spread multiplier of the `n`-th consecutive shot (0 = first) for guns with a ramp. */
+export function rampMult(def: WeaponDef, n: number): number {
+  return def.ramp ? 1 + Math.min(def.ramp.max, Math.max(0, n) * def.ramp.per) : 1;
+}
+
 /** Ammo refill cost at a wall buy. */
 export function ammoCost(def: WeaponDef, tier: number): number {
   if (tier > 0) return 4500;

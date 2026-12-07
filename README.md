@@ -61,6 +61,22 @@ Os revólveres obtidos ficam registrados no navegador e aparecem na tela **Arsen
 (prévia 3D, raridade, regra de obtenção, atributos e data do desbloqueio). Modelos em `render/revolverModels.ts`,
 animações (tiro, engatilhar, recarga, inspeção, saque) em `render/revolverAnim.ts`.
 
+## Pistolas
+
+| Pistola | Raridade | Como obter | Funcionamento |
+|---|---|---|---|
+| Marshal .45T | Rara | **parede de armas** (850 pontos; toda partida tem uma) | semiautomática, .45 tática, cão externo, protetor de rosca |
+| Wraith 9 SD | Comum | arma inicial exclusiva do **Ossian** | semiautomática com supressor: disparo abafado e clarão mínimo |
+| Lancet 9A | Rara | arma inicial da **Marlow**; para os demais, só na Caixa Misteriosa | **automática** (900 tiros/min enquanto o gatilho estiver pressionado), recuo progressivo, carregador estendido |
+
+A Marshal nunca sai da caixa e a Wraith nunca sai da caixa nem da parede; só o Ossian pode recebê-la.
+A Lancet usa o raro existente da caixa, não é vendida nas paredes e não é oferecida à Marlow, que já começa com ela.
+O recuo progressivo é o campo `ramp` da definição: cada disparo seguido aumenta o recuo da câmera e
+o cone de dispersão no servidor, até um teto; uma pausa curta zera o acúmulo. Toda partida nova (e todo
+renascimento) entrega a arma inicial do personagem via `startingWeapon`. Os modelos estão em
+`render/pistolModels.ts`. A recarga é por soltar o carregador nas semiautomáticas e por puxá-lo com a mão,
+com tapa na base, na Lancet; com a arma vazia, o ferrolho é puxado na serrilha traseira.
+
 ## Arquitetura
 
 ```

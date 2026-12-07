@@ -9,8 +9,8 @@ import { Game, type MatchStats } from './game/Game';
 import { LocalTransport, WsTransport, type Transport } from './net/transport';
 import { survivorPortraits } from './render/portraits';
 import { DEFAULT_PREFS, loadPrefs, loadRecords, savePrefs, saveRecord, type UserPrefs } from './prefs';
-import { loadArsenal } from './arsenal';
-import { RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, WEAPONS } from '../shared/weapons';
+import { ARSENAL_IDS, loadArsenal } from './arsenal';
+import { PISTOL_IDS, RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, WEAPONS, startingWeapon } from '../shared/weapons';
 import type { WeaponPreview } from './render/weaponPreview';
 
 type Screen = 'main' | 'arsenal' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
@@ -162,40 +162,52 @@ class App {
     $('#b-arsenal', this.ui).onclick = () => this.show('arsenal');
   }
 
-  /** Revolver collection: 3D turntable, rarity, how each one is obtained, stats and what was unlocked. */
+  /** Sidearm collection (revolvers and pistols): 3D turntable, rarity, how each one is obtained, stats and what was unlocked. */
   private renderArsenal() {
     const ars = loadArsenal();
-    const pick = WEAPONS[this.arsenalPick] ? this.arsenalPick : REVOLVER_IDS[0];
+    const pick = ARSENAL_IDS.includes(this.arsenalPick) ? this.arsenalPick : ARSENAL_IDS[0];
     const d = WEAPONS[pick];
     const e = ars[pick];
-    const owner = d.exclusive ? CHARACTERS.find((c) => c.id === d.exclusive) : null;
+    const revolver = (REVOLVER_IDS as readonly string[]).includes(pick);
+    const ownerOf = (id: string) => { const w = WEAPONS[id]; return w.exclusive ? CHARACTERS.find((c) => c.id === w.exclusive) ?? null : null; };
+    const starterOf = (id: string) => CHARACTERS.find((c) => startingWeapon(c.id) === id) ?? null;
+    const owner = ownerOf(pick), starter = starterOf(pick);
+    const onWall = !!d.wallCost && !d.boxOnly;
     const rule = owner
-      ? `Arma inicial exclusiva de <b>${owner.name}</b>. Nenhum outro sobrevivente pode obtê-la, recebê-la ou usá-la; não aparece na Caixa Misteriosa.`
+      ? `Arma inicial exclusiva de <b>${owner.name}</b>. Nenhum outro sobrevivente pode obtê-la, recebê-la ou usá-la; não aparece na Caixa Misteriosa nem nas paredes.`
+      : onWall ? `Vendida na <b>parede de armas</b> por ${d.wallCost} pontos (toda partida tem uma). Não sai da Caixa Misteriosa.`
+      : starter ? `Arma inicial de <b>${starter.name}</b>. Os demais sobreviventes só a encontram na <b>Caixa Misteriosa</b>; não é vendida nas paredes.`
       : `Somente na <b>Caixa Misteriosa</b>. Não é vendida nas paredes nem em lojas.`;
     const date = (t: number) => new Date(t).toLocaleDateString('pt-BR');
+    const from = { box: 'Caixa Misteriosa', character: 'arma do personagem', wall: 'parede de armas' } as const;
+    const lockHint = owner ? `jogue uma partida com ${owner.name}` : onWall ? 'compre na parede de armas' : starter ? `jogue com ${starter.name} ou tire da caixa` : 'ainda não saiu da caixa';
     const status = e
-      ? `<span class="ars-ok">Desbloqueado</span> em ${date(e.first)} · obtido ${e.count}× (${e.source === 'box' ? 'Caixa Misteriosa' : 'arma do personagem'})`
-      : owner ? `<span class="ars-lock">Bloqueado</span> · jogue uma partida com ${owner.name}` : `<span class="ars-lock">Bloqueado</span> · ainda não saiu da caixa`;
+      ? `<span class="ars-ok">Desbloqueado</span> em ${date(e.first)} · obtido ${e.count}× (${from[e.source]})`
+      : `<span class="ars-lock">Bloqueado</span> · ${lockHint}`;
     const acc = Math.round(100 * (1 - Math.min(1, d.spread / 0.03)));
     const stat = (label: string, v: number, max: number, txt: string) => `<div class="ars-stat"><span>${label}</span><i><b style="width:${Math.round(Math.min(1, v / max) * 100)}%"></b></i><em>${txt}</em></div>`;
+    const tabs = (ids: readonly string[]) => ids.map((id) => {
+      const w = WEAPONS[id], who = ownerOf(id) ?? starterOf(id);
+      return `<button class="ars-tab ${id === pick ? 'sel' : ''} ${ars[id] ? '' : 'locked'}" data-rev="${id}" style="--rc:${RARITY_COLOR[w.rarity]}"><b>${w.name}</b><small>${RARITY_LABEL[w.rarity]}${who ? ' · ' + who.name : ''}</small></button>`;
+    }).join('');
     this.ui.innerHTML = `
       <div class="panel wide arsenal">
-        <h2>Arsenal · Revólveres</h2>
-        <div class="ars-tabs">${REVOLVER_IDS.map((id) => {
-          const w = WEAPONS[id];
-          return `<button class="ars-tab ${id === pick ? 'sel' : ''} ${ars[id] ? '' : 'locked'}" data-rev="${id}" style="--rc:${RARITY_COLOR[w.rarity]}"><b>${w.name}</b><small>${w.exclusive ? 'Comum · Vega' : RARITY_LABEL[w.rarity]}</small></button>`;
-        }).join('')}</div>
+        <h2>Arsenal · Armas de mão</h2>
+        <h3 class="ars-group">Revólveres</h3>
+        <div class="ars-tabs">${tabs(REVOLVER_IDS)}</div>
+        <h3 class="ars-group">Pistolas</h3>
+        <div class="ars-tabs">${tabs(PISTOL_IDS)}</div>
         <div class="ars-body">
           <canvas class="ars-view" id="ars-view"></canvas>
           <div class="ars-info" style="--rc:${RARITY_COLOR[d.rarity]}">
             <div class="ars-name">${d.name}</div>
-            <div class="ars-rarity">${RARITY_LABEL[d.rarity]}${owner ? ` · exclusiva de ${owner.name}` : ''}</div>
+            <div class="ars-rarity">${RARITY_LABEL[d.rarity]}${owner ? ` · exclusiva de ${owner.name}` : ''} · ${d.auto ? 'automática' : revolver ? 'revólver' : 'semiautomática'}</div>
             <p class="ars-rule">${rule}</p>
             ${stat('Dano', d.damage, 260, String(d.damage))}
-            ${stat('Cadência', d.rpm, 260, d.rpm + ' rpm')}
+            ${stat('Cadência', d.rpm, revolver ? 260 : 900, d.rpm + ' rpm')}
             ${stat('Precisão', acc, 100, acc + '%')}
             ${stat('Alcance', d.range, 36, d.range + ' m')}
-            ${stat('Tambor', d.mag, 8, d.mag + ' / ' + d.reserve)}
+            ${stat(revolver ? 'Tambor' : 'Carregador', d.mag, revolver ? 8 : 20, d.mag + ' / ' + d.reserve)}
             ${stat('Recarga', 3 - (d.shellReload ? d.shellReload * 4 : d.reload), 2, d.shellReload ? `${d.shellReload}s por bala` : d.reload + 's')}
             <p class="muted ars-status">${status}</p>
             <p class="muted">Arraste para girar.</p>

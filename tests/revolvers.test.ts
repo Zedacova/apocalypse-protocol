@@ -46,9 +46,10 @@ describe('revolvers: definitions and rarity', () => {
     expect(e.shellReload).toBeGreaterThan(0); // single loading through the gate
   });
 
-  it('Vega starts with her Lodestar; everyone else starts with the Warden', () => {
+  it('Vega starts with her Lodestar; the survivors without a sidearm of their own start with the Warden', () => {
+    const own: Partial<Record<string, string>> = { vega: 'lodestar', ossian: 'wraith', marlow: 'lancet' };
     for (const c of CHARACTER_IDS) {
-      expect(startingWeapon(c)).toBe(c === 'vega' ? 'lodestar' : 'warden');
+      expect(startingWeapon(c)).toBe(own[c] ?? 'warden');
       expect(canUseWeapon(c, 'lodestar')).toBe(c === 'vega');
       for (const id of ['drifter', 'undertaker', 'sovereign']) expect(canUseWeapon(c, id)).toBe(true);
     }

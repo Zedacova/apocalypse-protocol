@@ -214,7 +214,7 @@ export class RevolverAnim {
         if (crossed(pt, t, 1 - post * 0.5)) { P.cues.push('close'); this.cylT = this.alignTo(Math.PI / 2, this.cylT); }
       } else {
         // top-break
-        tilt(1, -0.22, 0.25, 0.02, 0.01);
+        tilt(1, -0.22, 0.25, 0.02, -0.04); // raised into view: the barrel drops below the frame
         latch = ease(seg(t, 0.02, 0.09)) * (1 - ease(seg(t, 0.78, 0.83)));
         brk = ease(seg(t, 0.08, 0.22)) * (1 - ease(seg(t, 0.72, 0.8)));
         P.r[0] -= hold(t, 0.08, 0.2, 0.7, 0.8) * 0.45; // frame tips back as the barrel drops

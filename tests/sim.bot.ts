@@ -5,7 +5,7 @@ import { TICK_DT } from '../src/shared/constants';
 
 export function runBot(seed: string, seconds: number, opts: { god?: boolean; players?: number } = {}) {
   const n = opts.players ?? 1;
-  const sim = new Simulation({ seed, economy: 'individual', difficulty: 'normal' }, Array.from({ length: n }, (_, i) => ({ id: i + 1, name: 'Bot' + i, character: 'vega' as const })));
+  const sim = new Simulation({ seed, economy: 'individual', difficulty: 'normal' }, Array.from({ length: n }, (_, i) => ({ id: i + 1, name: 'Bot' + i, character: 'kade' as const })));
   let maxRound = 0;
   const kills: number[] = [];
   for (let t = 0; t < seconds / TICK_DT; t++) {

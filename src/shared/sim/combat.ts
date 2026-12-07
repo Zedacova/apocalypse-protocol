@@ -4,7 +4,7 @@ import {
   Build, PARTS, PART_CORE, bodyBuild, PART_COUNT, POSE_PRONE, POSE_QUAD, POSE_STAND, Part, SEVER_MASK, bit, legsLost, localCapsules, partResist, rayCapsule, raySphere, severable,
 } from '../body';
 import { EF_PHASE2, EF_PHASE3, ES_FALL, ES_ROAR, ES_SPAWN, ES_VENT, FALL_CRAWL, FALL_GETUP, PROJ_KINDS, PS_ALIVE, PS_DOWNED, type ClientMsg } from '../protocol';
-import { GRENADE_DAMAGE, GRENADE_FUSE, GRENADE_RADIUS, MELEE_COOLDOWN, MELEE_DAMAGE, MELEE_RANGE, TIER_MULT, WEAPONS, fireInterval } from '../weapons';
+import { GRENADE_DAMAGE, GRENADE_FUSE, GRENADE_RADIUS, MELEE_COOLDOWN, MELEE_DAMAGE, MELEE_RANGE, TIER_MULT, WEAPONS, fireInterval, rampMult } from '../weapons';
 import { HIT_FLOOR, HIT_NONE, HIT_SECRET, type RayHit } from '../world';
 import type { Simulation } from './Simulation';
 import type { SimEnemy, SimPlayer } from './types';
@@ -309,6 +309,11 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
   p.fireClock += interval;
   w.mag--;
   p.stats.shots++;
+  // progressive recoil: a long automatic burst widens the cone shot after shot
+  if (def.ramp) {
+    p.spray = sim.time - p.lastShot > def.ramp.reset + interval ? 0 : p.spray + 1;
+    p.lastShot = sim.time;
+  }
   const tm = TIER_MULT[w.tier];
   const dmgMult = tm.damage * playerDamageMult(p);
   let spread = p.ads ? def.adsSpread : def.spread;
@@ -316,6 +321,7 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
   if (p.crouch) spread *= 0.8;
   if (p.perks.has('steady')) spread *= 0.45;
   if (p.state === PS_DOWNED) spread *= 1.3;
+  if (def.ramp) spread *= rampMult(def, p.spray);
   if (def.pellets > 1) spread = Math.max(spread, def.adsSpread);
 
   if (def.projectile) {
@@ -544,7 +550,7 @@ export function updateProjectiles(sim: Simulation, dt: number) {
           const hx = q.x + dx * hit.t, hy = q.y + dy * hit.t, hz = q.z + dz * hit.t;
           const fatal = woundPart(sim, hit.e, hit.part, q.damage, 'bullet', hx, hy, hz, dx, dy, dz);
           damageEnemy(sim, hit.e, q.damage * (hit.region === R_HEAD ? 1.5 : 1), owner, hit.region, 'bullet', dx, dy, dz, hx, hy, hz, true, hit.part, fatal);
-          explode(sim, hx, hy, hz, q.radius, q.splash, owner, 'explosive', kind === 'grenade');
+          explode(sim, hx, hy, hz, q.radius, q.splash, owner, 'explosive', kind === 'grenade' || kind === 'rocket');
           done = true;
           break;
         }
@@ -560,7 +566,7 @@ export function updateProjectiles(sim: Simulation, dt: number) {
           if (wh.kind === HIT_FLOOR && Math.abs(q.vy) < 1.2) { q.vy = 0; q.gravity = 0; q.vx *= 0.7; q.vz *= 0.7; }
         } else {
           const ex = wh.x + wh.nx * 0.15, ey = wh.y + wh.ny * 0.15, ez = wh.z + wh.nz * 0.15;
-          explode(sim, ex, ey, ez, q.radius, q.splash, owner, kind === 'rock' ? 'rock' : 'explosive', kind === 'grenade');
+          explode(sim, ex, ey, ez, q.radius, q.splash, owner, kind === 'rock' ? 'rock' : 'explosive', kind === 'grenade' || kind === 'rocket');
           done = true;
         }
       } else {

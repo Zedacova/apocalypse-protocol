@@ -11,7 +11,7 @@ import { YARD_WALL } from './MapBuilder';
 import type { Materials } from './materials';
 import { rbox } from './rig';
 import { chalkTex, labelTex, perkSignTex } from './textures';
-import { buildWeapon } from './weaponModels';
+import { buildWorldWeapon } from './weaponModels';
 
 interface DoorView { group: THREE.Group; panel: THREE.Group; open: boolean; t: number; style: number; height: number }
 
@@ -28,7 +28,7 @@ export class Machines {
   private boxDisplay = new THREE.Group();
   private boxDisplayId = '';
   private boxCycleT = 0;
-  private weaponCache = new Map<string, THREE.Group>();
+  private weaponCache = new Map<string, THREE.Object3D>();
   private pap!: { group: THREE.Group; rings: THREE.Object3D[]; core: THREE.Mesh; display: THREE.Group; displayKey: string; light: DynLight };
   private relic: { group: THREE.Group; gem: THREE.Mesh; light: DynLight } | null = null;
   private time = 0;
@@ -46,11 +46,11 @@ export class Machines {
     this.group.add(this.boxDisplay);
   }
 
-  private weaponModel(id: string, tier = 0): THREE.Group {
+  private weaponModel(id: string, tier = 0): THREE.Object3D {
     const key = id + ':' + tier;
     let g = this.weaponCache.get(key);
     if (!g) {
-      g = buildWeapon(id, this.M, tier).group;
+      g = buildWorldWeapon(id, this.M, tier).group;
       this.weaponCache.set(key, g);
     }
     return g.clone();
@@ -145,7 +145,7 @@ export class Machines {
       const model = this.weaponModel(w.weapon);
       model.rotation.y = Math.PI / 2;
       model.position.set(0.1, 0.02, 0.06);
-      model.scale.setScalar(1.15);
+      model.scale.setScalar(def.category === 'pistol' ? 1.7 : 1.15);
       g.add(model);
       this.group.add(g);
     }

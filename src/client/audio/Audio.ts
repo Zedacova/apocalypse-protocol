@@ -3,6 +3,7 @@
  * Every effect is built from oscillators, filtered noise and envelopes, spatialised with HRTF panners and
  * sent through a generated concrete-room reverb. The only recorded audio is the music (see Music.ts).
  */
+import { WEAPONS, actionCycle } from '../../shared/weapons';
 import { music } from './Music';
 
 
@@ -21,13 +22,61 @@ const WEAPON_SOUND: Record<string, { body: number; crack: number; len: number; n
   longshot: { body: 70, crack: 1600, len: 0.8, noise: 1.2, gain: 1.1 },
   grinder: { body: 120, crack: 2000, len: 0.25, noise: 0.9, gain: 0.8 },
   thumper: { body: 60, crack: 400, len: 0.3, noise: 0.5, gain: 0.8 },
+  // revolvers: open cylinder gap = more blast and a longer, rounder boom than the autoloaders
+  drifter: { body: 150, crack: 2900, len: 0.3, noise: 0.95, gain: 0.85 },
+  undertaker: { body: 95, crack: 1700, len: 0.45, noise: 1.15, gain: 1 },
+  sovereign: { body: 115, crack: 2300, len: 0.42, noise: 1.05, gain: 0.95 },
+  lodestar: { body: 125, crack: 2000, len: 0.34, noise: 0.95, gain: 0.85 },
+  // pistols: the Marshal's heavy .45 thump, the Wraith's suppressed cough, the Lancet's short sharp 9 mm
+  // snap (kept short so 15 rounds a second stay distinct) with the compensator's side blast
+  marshal: { body: 140, crack: 2250, len: 0.26, noise: 0.85, gain: 0.8 },
+  wraith: { body: 165, crack: 1300, len: 0.12, noise: 0.3, gain: 0.34 },
+  lancet: { body: 205, crack: 3100, len: 0.11, noise: 0.8, gain: 0.55 },
+  // arsenal expansion. Heavy: the recoilless tube's back-blast roar, the 7.62R pan gun's slower thud,
+  // the GPMG's tearing high-rate crack
+  bazooka: { body: 45, crack: 700, len: 1.1, noise: 1.5, gain: 1.25 },
+  bulwark: { body: 110, crack: 1900, len: 0.3, noise: 0.95, gain: 0.85 },
+  ravager: { body: 125, crack: 2300, len: 0.22, noise: 0.95, gain: 0.82 },
+  // precision rifles: long rolling reports; the .50 is a concussion
+  huntsman: { body: 85, crack: 1800, len: 0.7, noise: 1.1, gain: 1.0 },
+  bastion: { body: 50, crack: 1300, len: 1.0, noise: 1.4, gain: 1.2 },
+  requiem: { body: 75, crack: 2000, len: 0.75, noise: 1.15, gain: 1.05 },
+  // shotguns: wide low booms; the 10-gauge lever gun the deepest
+  trench: { body: 78, crack: 1150, len: 0.5, noise: 1.2, gain: 1.0 },
+  ferryman: { body: 72, crack: 1100, len: 0.55, noise: 1.25, gain: 1.05 },
+  vanguard: { body: 85, crack: 1300, len: 0.45, noise: 1.15, gain: 0.95 },
+  deadwood: { body: 62, crack: 1000, len: 0.6, noise: 1.3, gain: 1.1 },
+  // rifles
+  garrison: { body: 100, crack: 2100, len: 0.42, noise: 1.0, gain: 0.95 },
+  talon: { body: 135, crack: 2500, len: 0.22, noise: 0.8, gain: 0.75 },
+  ak47: { body: 120, crack: 2150, len: 0.28, noise: 0.9, gain: 0.82 },
+  parafal: { body: 105, crack: 2050, len: 0.32, noise: 0.95, gain: 0.88 },
+  scar: { body: 110, crack: 2200, len: 0.3, noise: 0.92, gain: 0.86 },
+  // lever and slide-action repeaters: black-powder-era cartridges, rounder and shorter
+  frontier: { body: 130, crack: 1900, len: 0.36, noise: 0.95, gain: 0.85 },
+  pilgrim: { body: 125, crack: 1850, len: 0.38, noise: 0.95, gain: 0.87 },
+  goldcrest: { body: 140, crack: 2000, len: 0.34, noise: 0.9, gain: 0.85 },
+  // submachine guns
+  viper: { body: 210, crack: 3000, len: 0.13, noise: 0.65, gain: 0.58 },
+  hush: { body: 170, crack: 1250, len: 0.12, noise: 0.3, gain: 0.34 },
+  tempest: { body: 175, crack: 2600, len: 0.15, noise: 0.7, gain: 0.6 },
+  thompson: { body: 150, crack: 2200, len: 0.2, noise: 0.8, gain: 0.7 },
 };
 
+
 /** Handling family of each weapon, used to pick its mechanical (reload / cycling) sounds. */
-const WEAPON_KIND: Record<string, 'pistol' | 'smg' | 'rifle' | 'pump' | 'bolt' | 'lmg' | 'launcher' | 'energy'> = {
-  warden: 'pistol', revenant: 'pistol', wasp: 'smg', stinger: 'smg', deacon: 'rifle', ranger: 'rifle', kestrel: 'rifle',
+const WEAPON_KIND: Record<string, 'pistol' | 'revolver' | 'smg' | 'rifle' | 'pump' | 'bolt' | 'lmg' | 'launcher' | 'energy' | 'lever' | 'break' | 'tubeAuto' | 'rocket'> = {
+  drifter: 'revolver', undertaker: 'revolver', sovereign: 'revolver', lodestar: 'revolver',
+  warden: 'pistol', revenant: 'pistol', marshal: 'pistol', wraith: 'pistol', lancet: 'pistol', wasp: 'smg', stinger: 'smg', deacon: 'rifle', ranger: 'rifle', kestrel: 'rifle',
   breacher: 'pump', hellhound: 'rifle', longshot: 'bolt', grinder: 'lmg', thumper: 'launcher', plasma: 'energy', arc: 'energy',
+  bazooka: 'rocket', bulwark: 'lmg', ravager: 'lmg', huntsman: 'bolt', bastion: 'rifle', requiem: 'bolt',
+  trench: 'pump', ferryman: 'break', vanguard: 'tubeAuto', deadwood: 'lever',
+  garrison: 'rifle', talon: 'rifle', ak47: 'rifle', parafal: 'rifle', scar: 'rifle',
+  frontier: 'lever', pilgrim: 'pump', goldcrest: 'lever',
+  viper: 'smg', hush: 'smg', tempest: 'smg', thompson: 'smg',
 };
+/** Cycle of the hand-worked actions after a shot, matching Viewmodel (same base lengths). */
+const CYCLE_BASE: Partial<Record<string, number>> = { pump: 0.5, bolt: 0.82, lever: 0.56 };
 
 export class Audio {
   ctx: AudioContext | null = null;
@@ -174,24 +223,58 @@ export class Audio {
     const o = this.out(pos, pos ? 0.9 : 0.55, 0.55);
     const t = this.ctx.currentTime;
     const pitch = 1 + (Math.random() - 0.5) * 0.08 + tier * 0.05;
+    if (WEAPONS[weapon]?.suppressed) {
+      // muffled 'thup' of gas leaving the can, the slide clacking, the bullet's own crack downrange
+      this.noiseBurst('lowpass', 620 * pitch, 1.2, s.len, s.gain, o, t);
+      this.tone('sine', s.body * pitch, s.body * 0.45, s.len * 0.9, s.gain * 0.8, o, t);
+      this.noiseBurst('bandpass', s.crack * pitch, 2.5, 0.03, s.gain * 0.35, o, t + 0.004);
+      const m = this.out(pos, pos ? 0.3 : 0.4, 0.05);
+      this.noiseBurst('bandpass', 2900, 4, 0.03, 0.42, m, t + 0.01);
+      this.noiseBurst('highpass', 4600, 2, 0.025, 0.28, m, t + 0.032);
+      if (tier > 0) this.tone('sawtooth', 1200 * pitch, 300, 0.15, 0.05 * tier, o, t);
+      return;
+    }
     this.noiseBurst('bandpass', s.crack * pitch, 0.8, s.len * 0.35, s.gain * 0.9 * s.noise, o, t);
     this.noiseBurst('lowpass', 900, 0.7, s.len, s.gain * 0.8, o, t);
     this.tone('sine', s.body * 1.8 * pitch, s.body * 0.4, s.len * 0.8, s.gain * 0.9, o, t);
     if (tier > 0) this.tone('sawtooth', 1200 * pitch, 300, 0.15, 0.08 * tier, o, t);
     // action noise of the gun itself: a slide / bolt carrier slamming, close to the shooter only
     const kind = WEAPON_KIND[weapon] ?? 'rifle';
-    if (!pos && kind !== 'pump' && kind !== 'bolt') {
+    if (kind === 'revolver') {
+      // gas jetting from the cylinder gap: a short hiss on top of the report, no slide
+      this.noiseBurst('highpass', 5200, 0.7, 0.05, s.gain * 0.35, o, t + 0.003);
+    } else if (weapon === 'lancet') {
+      // compensator: gas thrown up and sideways, then the light slide slamming home
+      this.noiseBurst('highpass', 3600, 1.4, 0.035, s.gain * 0.5, o, t + 0.002);
+      if (!pos) this.noiseBurst('bandpass', 3000, 5, 0.022, 0.3, this.out(null, 0.35, 0.05), t + 0.03);
+    } else if (kind === 'rocket') {
+      // recoilless: the back-blast roars out of the venturi behind the shooter, the round whooshes away
+      const back = this.out(pos, pos ? 0.8 : 0.6, 0.7);
+      this.noiseBurst('lowpass', 420, 0.8, 0.9, s.gain * 0.9, back, t + 0.005);
+      this.noiseBurst('bandpass', 1400, 1.5, 0.6, s.gain * 0.35, back, t + 0.05, 0.3);
+      this.tone('sawtooth', 260, 90, 0.5, 0.12, back, t + 0.04);
+    } else if (!pos && kind !== 'pump' && kind !== 'bolt' && kind !== 'lever' && kind !== 'break') {
       const m = this.out(null, 0.35, 0.05);
       this.noiseBurst('bandpass', kind === 'pistol' ? 2600 : kind === 'lmg' ? 1500 : 2000, 4, 0.03, 0.35, m, t + 0.012);
       this.noiseBurst('highpass', 4200, 2, 0.02, 0.22, m, t + 0.035);
     }
     // low tail rolling off the walls for the heavy guns
     if (s.gain >= 0.9) this.tone('sine', 55, 38, s.len * 1.6, s.gain * 0.35, this.out(pos, pos ? 0.6 : 0.4, 0.9), t + 0.02, 0.02);
-    // cycling matches the viewmodel: pump back 0.15-0.28 s, forward 0.30-0.43 s; bolt up 0.17, back 0.3, forward 0.5, down 0.68
-    if (kind === 'pump') { this.slideSound(t + 0.16, pos, 1300, 0.08); this.slideSound(t + 0.33, pos, 1700, 0.07, true); }
+    // cycling matches the viewmodel's cycle (Viewmodel.update): pump back at 0.3-0.55 of it, forward 0.6-0.85;
+    // bolt up 0.2, back 0.37, forward 0.61, down 0.83; lever thrown at 0.1-0.42, closed 0.5-0.84
+    const base = CYCLE_BASE[kind];
+    const def = WEAPONS[weapon];
+    const c = base ? (def ? actionCycle(def, tier, base) : base) : 0;
+    if (kind === 'pump') { this.slideSound(t + c * 0.32, pos, 1300, 0.08); this.slideSound(t + c * 0.66, pos, 1700, 0.07, true); }
     if (kind === 'bolt') {
-      this.click(t + 0.17, pos, 2400, 0.3); this.slideSound(t + 0.3, pos, 1500, 0.1);
-      this.slideSound(t + 0.5, pos, 1900, 0.09, true); this.click(t + 0.68, pos, 2800, 0.35);
+      if (def?.id !== 'requiem') this.click(t + c * 0.21, pos, 2400, 0.3); // straight-pull: no lift
+      this.slideSound(t + c * 0.37, pos, 1500, 0.1);
+      this.slideSound(t + c * 0.61, pos, 1900, 0.09, true);
+      if (def?.id !== 'requiem') this.click(t + c * 0.83, pos, 2800, 0.35);
+    }
+    if (kind === 'lever') {
+      this.click(t + c * 0.12, pos, 2100, 0.32); this.slideSound(t + c * 0.16, pos, 1250, c * 0.22);
+      this.slideSound(t + c * 0.55, pos, 1600, c * 0.22, true); this.click(t + c * 0.84, pos, 3000, 0.3);
     }
   }
 
@@ -238,6 +321,11 @@ export class Audio {
     const kind = WEAPON_KIND[weapon] ?? 'rifle';
     const t = this.ctx.currentTime;
     if (kind === 'energy') { this.tone('sine', 900, 300, 0.12, 0.18, this.out(null, 0.5, 0)); return; }
+    if (kind === 'revolver') {
+      // hammer falling on a spent primer: a sharp click with a dull body
+      this.click(t, null, 2600, 0.45); this.tone('sine', 420, 260, 0.04, 0.18, this.out(null, 0.4, 0.05), t);
+      return;
+    }
     const f = kind === 'pistol' ? 3400 : kind === 'smg' ? 3000 : kind === 'pump' || kind === 'launcher' ? 1900 : 2400;
     this.click(t, null, f, 0.42);
   }
@@ -257,8 +345,25 @@ export class Audio {
     const shellIn = (at: number) => { this.slideSound(t + at - 0.04, null, 2200, 0.04); this.tone('triangle', 520, 380, 0.04, 0.2, this.out(null, 0.45, 0.08), t + at); this.click(t + at + 0.02, null, 2000, 0.3); };
     switch (kind) {
       case 'pistol': {
-        // magSwap(0.10, 0.68, drop): release ~u0.05, seat ~u0.85; slide release at 0.78
+        // timings follow Viewmodel.reloadPose ('pistol'): rack(t0, t1) pulls the slide over u 0.30-0.56, lets go at u 0.62
+        const rackAt = (t0: number, t1: number) => { this.click(t + d * (t0 + (t1 - t0) * 0.28), null, 2400, 0.25); this.slideSound(t + d * (t0 + (t1 - t0) * 0.3), null, 1500, d * (t1 - t0) * 0.26); this.slideSound(t + d * (t0 + (t1 - t0) * 0.62), null, 2100, 0.03, true); };
+        if (weapon === 'lancet') {
+          // long magazine stripped by hand (magSwap 0.06-0.64 / 0.86), palm slap, overhand rack (0.67-0.95)
+          const a = 0.06, b = empty ? 0.64 : 0.86;
+          magOut(d * (a + (b - a) * 0.2), true);
+          magIn(d * (a + (b - a) * 0.82));
+          this.noiseBurst('lowpass', 500, 1, 0.05, 0.5, this.out(null, 0.5, 0.1), t + d * (a + (b - a) * 0.84)); // palm on the base pad
+          if (empty) rackAt(0.67, 0.95);
+          break;
+        }
+        // magSwap(0.10, 0.68, drop): release ~u0.05, seat ~u0.85; slide release at 0.78 (or a rack at 0.70-0.92)
         const a = 0.1, b = 0.68;
+        if (weapon === 'marshal' || weapon === 'wraith') {
+          magOut(d * (a + (b - a) * 0.06));
+          magIn(d * (a + (b - a) * 0.84));
+          if (empty) rackAt(0.7, 0.92);
+          break;
+        }
         magOut(d * (a + (b - a) * 0.06));
         magIn(d * (a + (b - a) * 0.84));
         if (empty) this.slideSound(t + d * 0.78, null, 2300, 0.03, true);
@@ -314,6 +419,103 @@ export class Audio {
         break;
       }
     }
+  }
+
+  /**
+   * Revolver mechanics, cued frame-exactly by the viewmodel choreography (RevolverAnim):
+   * hammer cocking, crane / gate / barrel opening and closing, cases dropping, rounds going in.
+   * Each gun has its own voice: the big Undertaker is lower and heavier, the Sovereign tighter and brighter.
+   */
+  revolverCue(weapon: string, cue: string) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const v = ({ drifter: 1, undertaker: 0.8, sovereign: 1.15, lodestar: 0.92 } as Record<string, number>)[weapon] ?? 1;
+    const o = () => this.out(null, 0.45, 0.08);
+    switch (cue) {
+      case 'cock': // two-stage ratchet: sear clicks, then the cylinder bolt drops in
+        this.click(t, null, 2900 * v, 0.38); this.click(t + 0.045, null, 3600 * v, 0.32); this.click(t + 0.075, null, 2300 * v, 0.2);
+        break;
+      case 'open':
+        if (weapon === 'lodestar') { this.click(t, null, 2600, 0.35); this.slideSound(t + 0.04, null, 1100, 0.12); }
+        else if (weapon === 'undertaker') { this.click(t, null, 2200, 0.3); this.click(t + 0.05, null, 3100, 0.22); }
+        else { this.click(t, null, 2800 * v, 0.32); this.slideSound(t + 0.03, null, 1500 * v, 0.06); }
+        break;
+      case 'close':
+        if (weapon === 'undertaker') this.click(t, null, 2500, 0.3);
+        else { this.noiseBurst('bandpass', 1300 * v, 3, 0.05, 0.55, o(), t); this.click(t + 0.01, null, 3300 * v, 0.42); }
+        break;
+      case 'extract': // top-break extractor throws every case at once
+        this.slideSound(t, null, 1800, 0.05);
+        for (let i = 0; i < 6; i++) this.brassTink(t + 0.25 + i * 0.045 + Math.random() * 0.03);
+        break;
+      case 'eject': // ejector rod slapped: the whole cylinder's cases rain onto the floor
+        this.slideSound(t, null, 1700 * v, 0.05);
+        for (let i = 0; i < 6; i++) this.brassTink(t + 0.3 + i * 0.04 + Math.random() * 0.04);
+        break;
+      case 'case': // one case punched out through the gate
+        this.slideSound(t, null, 2600, 0.03); this.brassTink(t + 0.28);
+        break;
+      case 'round':
+        this.slideSound(t, null, 2400 * v, 0.035); this.tone('triangle', 760 * v, 600 * v, 0.03, 0.12, o(), t + 0.03);
+        break;
+      case 'seat': // speedloader / moon clip: all cases drop home together
+        this.slideSound(t - 0.03, null, 2000 * v, 0.04); this.noiseBurst('bandpass', 2200 * v, 2, 0.05, 0.5, o(), t);
+        for (let i = 0; i < 3; i++) this.tone('triangle', (700 + i * 90) * v, 560 * v, 0.03, 0.07, o(), t + i * 0.012);
+        break;
+      case 'index':
+        this.click(t, null, 3800 * v, 0.18);
+        break;
+      case 'spin': // free-spinning cylinder ratchet
+        for (let i = 0; i < 14; i++) this.click(t + i * 0.035 * (1 + i * 0.06), null, 4200 * v, 0.12 * (1 - i / 16));
+        break;
+    }
+  }
+  /**
+   * Long-gun reload foley of the arsenal expansion, cued frame-exactly by the viewmodel choreography
+   * (Viewmodel.reloadPose marks): lever and slide actions, break-open barrels, loading gates, tube
+   * followers, stripper and en-bloc clips, the rocket tube's venturi.
+   */
+  mechCue(weapon: string, cue: string) {
+    if (!this.ctx) return;
+    // the 10-gauge, the double and the rocket tube are bigger, heavier mechanisms
+    const low = weapon === 'deadwood' || weapon === 'ferryman' || weapon === 'bazooka' ? 0.8 : 1;
+    const t = this.ctx.currentTime;
+    const o = () => this.out(null, 0.45, 0.08);
+    switch (cue) {
+      case 'leverOpen': this.click(t, null, 2100 * low, 0.32); this.slideSound(t + 0.03, null, 1250 * low, 0.08); break;
+      case 'leverClose': this.slideSound(t - 0.06, null, 1600 * low, 0.06, true); this.click(t + 0.01, null, 3000 * low, 0.3); break;
+      case 'shellIn': // a shell thumbed past the gate / dropped in the chamber
+        this.slideSound(t - 0.04, null, 2200, 0.04); this.tone('triangle', 520, 380, 0.04, 0.2, o(), t); this.click(t + 0.02, null, 2000, 0.3); break;
+      case 'roundIn': // a rifle cartridge clicked through the loading gate
+        this.slideSound(t - 0.03, null, 2600, 0.03); this.tone('triangle', 820, 640, 0.03, 0.14, o(), t); this.click(t + 0.015, null, 3200, 0.28); break;
+      case 'follower': this.slideSound(t - 0.08, null, 1900, 0.08); this.click(t, null, 2800, 0.25); break;
+      case 'followerHome': this.slideSound(t - 0.05, null, 2100, 0.05, true); break;
+      case 'collar': this.click(t, null, 3400, 0.25); this.click(t + 0.04, null, 2600, 0.18); break;
+      case 'breakOpen': this.click(t, null, 1900, 0.4); this.slideSound(t + 0.02, null, 900, 0.1); break;
+      case 'extract': this.slideSound(t, null, 1500, 0.05); this.brassTink(t + 0.35); this.brassTink(t + 0.42); break;
+      case 'breakClose': this.noiseBurst('bandpass', 900 * low, 3, 0.06, 0.7, o(), t); this.click(t + 0.01, null, 2600 * low, 0.45); this.tone('sine', 200 * low, 120, 0.07, 0.3, o(), t); break;
+      case 'boltOpen': this.click(t, null, 2400, 0.3); this.slideSound(t + 0.04, null, 1500, 0.09); break;
+      case 'boltClose': this.slideSound(t - 0.06, null, 1900, 0.06, true); this.click(t + 0.02, null, 2800, 0.32); break;
+      case 'slideBack': this.slideSound(t, null, 1300, 0.08); break;
+      case 'slideFwd': this.slideSound(t, null, 1700, 0.07, true); break;
+      case 'clipIn': this.slideSound(t - 0.05, null, 2300, 0.05); this.click(t, null, 3300, 0.4); break;
+      case 'strip': // five rounds thumbed off the clip into the magazine
+        for (let i = 0; i < 5; i++) this.click(t + i * 0.035, null, 2500 + i * 120, 0.18);
+        this.slideSound(t, null, 2000, 0.16); break;
+      case 'ping': // the empty en-bloc clip ringing out of the receiver
+        this.tone('sine', 2650, 2600, 0.5, 0.22, o(), t); this.tone('sine', 5300, 5250, 0.3, 0.08, o(), t);
+        this.tone('sine', 3700, 3650, 0.35, 0.06, o(), t); break;
+      case 'boltFwd': this.noiseBurst('bandpass', 1300, 3, 0.05, 0.65, o(), t); this.click(t + 0.01, null, 3000, 0.4); break;
+      case 'breechOpen': this.click(t, null, 1500, 0.45); this.slideSound(t + 0.03, null, 700, 0.14); break;
+      case 'breechClose': this.noiseBurst('bandpass', 700, 3, 0.08, 0.8, o(), t); this.click(t + 0.01, null, 1900, 0.5); this.tone('sine', 150, 90, 0.1, 0.35, o(), t); break;
+      case 'rocketIn': this.slideSound(t - 0.2, null, 600, 0.2); this.noiseBurst('lowpass', 500, 1, 0.08, 0.6, o(), t); break;
+    }
+  }
+  private brassTink(t: number) {
+    const o = this.out(null, 0.25, 0.2);
+    const f = 3800 + Math.random() * 1600;
+    this.tone('sine', f, f * 0.96, 0.08, 0.1, o, t);
+    this.tone('sine', f * 1.52, f * 1.5, 0.05, 0.05, o, t);
   }
 
   switchWeapon() { if (!this.ctx) return; const o = this.out(null, 0.4, 0.1); this.noiseBurst('bandpass', 1600, 3, 0.06, 0.4, o); this.noiseBurst('bandpass', 900, 3, 0.08, 0.3, o, this.ctx.currentTime + 0.15); }

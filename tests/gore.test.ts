@@ -11,7 +11,7 @@ import { Simulation } from '../src/shared/sim/Simulation';
 import type { SimEnemy, SimPlayer } from '../src/shared/sim/types';
 
 function setup(round = 1) {
-  const sim = new Simulation({ seed: 'gore-seed', economy: 'individual', difficulty: 'normal' }, [{ id: 1, name: 'P1', character: 'vega' }]);
+  const sim = new Simulation({ seed: 'gore-seed', economy: 'individual', difficulty: 'normal' }, [{ id: 1, name: 'P1', character: 'kade' }]);
   sim.phase = PHASE_ACTIVE;
   sim.round = round;
   sim.toSpawn = 0;

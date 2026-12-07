@@ -1,8 +1,16 @@
 import * as THREE from 'three';
 import { TIER_COLOR } from '../../shared/weapons';
 import type { Materials } from './materials';
-import { GunBuilder, box, hollow, lathe, loop, pin, plan, post, profile, rail, ring, rod, section, type P } from './gunKit';
+import { GunBuilder, setDetail, box, hollow, lathe, loop, pin, plan, post, profile, rail, ring, rod, section, type P } from './gunKit';
 import { gunMaterial } from './gunMaterials';
+import { drifter, lodestar, sovereign, undertaker } from './revolverModels';
+import { lancet, marshal, wraith } from './pistolModels';
+import { bazooka, bulwark, ravager } from './heavyModels';
+import { bastion, huntsman, requiem } from './sniperModels';
+import { deadwood, ferryman, trench, vanguard } from './shotgunModels';
+import { ak47, garrison, parafal, scar, talon } from './rifleModels';
+import { frontier, goldcrest, pilgrim } from './repeaterModels';
+import { hush, tempest, thompson, viper } from './smgModels';
 export { camoTime } from './gunMaterials';
 
 /**
@@ -17,7 +25,81 @@ export { camoTime } from './gunMaterials';
  * line on the camera axis, which is also the shot direction sent to the server.
  */
 
-export type AnimKind = 'pistol' | 'smg' | 'rifle' | 'bullpup' | 'pump' | 'autoShotgun' | 'bolt' | 'lmg' | 'launcher' | 'energy';
+export type AnimKind = 'pistol' | 'revolver' | 'smg' | 'rifle' | 'bullpup' | 'pump' | 'autoShotgun' | 'bolt' | 'lmg' | 'launcher' | 'energy'
+  | 'lever' | 'break' | 'tubeAuto' | 'rocket';
+
+/** Per-weapon override of its family's recoil feel (see Viewmodel HANDLING). */
+export interface HandlingTweak { kick?: number; rise?: number; roll?: number; side?: number; shake?: number; spring?: number; damp?: number; flash?: number; slide?: number }
+
+/** Choreography choices of a self-loading pistol built with its own rig (the survivors' pistol line). */
+export interface PistolRig {
+  /** 'drop': the empty magazine falls free; 'machine': long magazine stripped out, palm-seated, overhand rack */
+  reload: 'drop' | 'machine';
+  /** the support hand holds the model's `fore` point (a spare-magazine foregrip) instead of cupping the grip */
+  foregrip: boolean;
+  /** how far the cocked hammer falls on a shot (rad) */
+  hammerFall: number;
+  /** an empty reload ends by racking the slide at the rear serrations (`chargeKnob`) */
+  rack: boolean;
+}
+
+/** Mechanism of a long gun from the arsenal expansion (drives its cycling and reload choreography). */
+export interface LongRig {
+  /**
+   * How rounds go in: detachable magazine, side loading gate, magazine tube filled at the muzzle end,
+   * through the top of the open action, loading port under the receiver, open breech, stripper clip
+   * pressed down through the open bolt, en-bloc clip pressed down into the receiver.
+   */
+  load: 'mag' | 'gate' | 'tube' | 'top' | 'port' | 'breech' | 'stripper' | 'enbloc';
+  /** lever throw (rad, opening downward about the lever pivot) */
+  leverOpen?: number;
+  /** travel of the bolt a lever / slide drives (m) */
+  boltTravel?: number;
+  /** hinge travel of a break-open breech (barrels drop about X) or a swinging venturi (about Y) */
+  breechOpen?: number;
+  breechAxis?: 'x' | 'y';
+  /** straight-pull bolt: no rotation, straight back and forward */
+  straightPull?: boolean;
+  /** the magazine rocks out about its front lug (rad, + = rear swings down first) */
+  magRock?: number;
+  /** cartridge carried by the loading hand */
+  round?: 'shell' | 'rifle' | 'magnum';
+}
+
+/** A point fixed to a moving part (part-local coordinates; part '' = the weapon root). */
+export interface PartPoint { part: string; p: THREE.Vector3 }
+
+/** Moving parts and choreography choices of a revolver. */
+export interface RevolverRig {
+  /** swing-out crane, loading gate (one round at a time) or hinged top-break frame */
+  action: 'swing' | 'gate' | 'break';
+  /** reload style: speedloader, full moon clip, single rounds through the gate, stripper strip */
+  load: 'speedloader' | 'moonclip' | 'single' | 'strip';
+  /** equip flourish */
+  draw: 'roll' | 'cock' | 'present' | 'twirl';
+  /** single action: hammer rests cocked and is thumbed back after every shot */
+  singleAction: boolean;
+  chambers: number;
+  crane: THREE.Object3D | null;
+  gate: THREE.Object3D | null;
+  breakTop: THREE.Object3D | null;
+  latch: THREE.Object3D | null;
+  ejector: THREE.Object3D | null;
+  ejectorTravel: number;
+  ejRod: THREE.Object3D | null;
+  /** one part per chamber (cartridge), in chamber order starting at the top */
+  rounds: THREE.Object3D[];
+  clip: THREE.Object3D | null;
+  /** open angle of the crane / gate / barrel (radians) */
+  craneOpen: number;
+  /** angle of the chamber behind the loading gate (around the cylinder axis, 0 = +X) */
+  gateChamber: number;
+  /** hammer travel between down and cocked (radians, + = rearward) */
+  hammerCock: number;
+  /** cartridge diameter (spent cases) */
+  caliber: number;
+  points: { cylRear: PartPoint; gap: PartPoint };
+}
 export type SightKind = 'iron' | 'aperture' | 'dot' | 'holo' | 'prism' | 'scope';
 
 export interface SightInfo {
@@ -55,11 +137,21 @@ export interface WeaponModel {
   length: number;
   glow: THREE.Object3D[];
   tris: number;
+  revolver: RevolverRig | null;
+  pistol: PistolRig | null;
+  handling: HandlingTweak | null;
+  /** lever of a lever action (pivots at its own origin) */
+  lever: THREE.Object3D | null;
+  /** break-open barrels / swinging venturi (pivots on its hinge) */
+  breech: THREE.Object3D | null;
+  long: LongRig | null;
+  /** where the loading hand puts rounds in (gate, tube mouth, open action, port), weapon space */
+  loadPoint: THREE.Vector3 | null;
 }
 
 // --------------------------------------------------------------------------------- materials
 const reticleMats = new Map<number, THREE.MeshBasicMaterial>();
-function reticleMat(color: number) {
+export function reticleMat(color: number) {
   let m = reticleMats.get(color);
   if (!m) {
     m = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(2.2), toneMapped: false, side: THREE.DoubleSide });
@@ -67,13 +159,13 @@ function reticleMat(color: number) {
   }
   return m;
 }
-function lensMat() {
+export function lensMat() {
   return gunMaterial('lens', { color: 0x16242c, metalness: 0.9, roughness: 0.05, wear: 0, grime: 0, scratches: 0, grain: 0, transparent: true, opacity: 0.22 });
 }
-function paintMat(color: number, glow = 0) {
+export function paintMat(color: number, glow = 0) {
   return gunMaterial('paint' + color.toString(16) + glow, { color, metalness: 0, roughness: 0.6, wear: 0.2, grime: 0.2, scratches: 0.1, grain: 0.2, emissive: glow ? color : 0, emissiveIntensity: glow });
 }
-function glowMat(color: number, intensity = 3) {
+export function glowMat(color: number, intensity = 3) {
   return gunMaterial('glow' + color.toString(16) + intensity, { color: 0x05080a, metalness: 0.2, roughness: 0.4, wear: 0, grime: 0, scratches: 0, grain: 0, emissive: color, emissiveIntensity: intensity });
 }
 
@@ -82,13 +174,13 @@ type K = GunBuilder;
 const Y = (v: number) => v;
 
 /** Rear notch sight: ear tops on the sight line, square notch between them. */
-function rearNotch(k: K, z: number, ys: number, baseY: number, fin: 'steel' | 'blued' | 'alu' = 'blued', notch = 0.0036, earW = 0.0065, earH = 0.0045, depth = 0.008, into?: THREE.Object3D) {
+export function rearNotch(k: K, z: number, ys: number, baseY: number, fin: string = 'blued', notch = 0.0036, earW = 0.0065, earH = 0.0045, depth = 0.008, into?: THREE.Object3D) {
   const w = notch + 2 * earW;
   k.add(fin, box(w, ys - earH - baseY, depth, 0, (baseY + ys - earH) / 2, z, 0.0008), into);
   for (const s of [-1, 1]) k.add(fin, box(earW, earH, depth, s * (notch / 2 + earW / 2), ys - earH / 2, z, 0.0005), into);
 }
 /** Front post whose top sits exactly on the sight line, with optional protective ears. */
-function frontPost(k: K, z: number, ys: number, baseY: number, fin: 'steel' | 'blued' = 'blued', w = 0.0026, ears = 0, into?: THREE.Object3D) {
+export function frontPost(k: K, z: number, ys: number, baseY: number, fin: string = 'blued', w = 0.0026, ears = 0, into?: THREE.Object3D) {
   k.add(fin, box(w, ys - baseY, 0.0045, 0, (ys + baseY) / 2, z, 0.0003), into);
   if (ears > 0) {
     for (const s of [-1, 1]) k.add(fin, box(0.0035, ys + 0.004 - baseY, 0.008, s * ears, (ys + 0.004 + baseY) / 2, z, 0.0006), into);
@@ -96,7 +188,7 @@ function frontPost(k: K, z: number, ys: number, baseY: number, fin: 'steel' | 'b
   }
 }
 /** Peep / ghost ring: aperture centred on the sight line. */
-function aperture(k: K, z: number, ys: number, baseY: number, rIn: number, rOut: number, fin: 'steel' | 'blued' = 'blued', ears = true) {
+export function aperture(k: K, z: number, ys: number, baseY: number, rIn: number, rOut: number, fin: string = 'blued', ears = true) {
   k.add(fin, hollow(rOut, rIn, z - 0.0025, z + 0.0025, ys, 0, 22));
   k.add(fin, box(rOut * 1.3, ys - rOut + 0.001 - baseY, 0.009, 0, (ys - rOut + 0.001 + baseY) / 2, z, 0.0008));
   if (ears) for (const s of [-1, 1]) k.add(fin, box(0.004, rOut * 2 + 0.004, 0.01, s * (rOut + 0.003), ys, z, 0.0008));
@@ -105,7 +197,7 @@ function dotOnPost(k: K, z: number, y: number, color = 0xe8e6dc, glow = 0) {
   k.mesh(new THREE.CircleGeometry(0.0009, 10).translate(0, y, z), paintMat(color, glow));
 }
 /** Rifle trigger guard + moving trigger. Returns the trigger part. */
-function triggerGroup(k: K, z: number, y: number, fin: 'polymer' | 'alu' | 'steel' | 'blued' = 'polymer', len = 0.046) {
+export function triggerGroup(k: K, z: number, y: number, fin: string = 'polymer', len = 0.046) {
   const outer: P[] = [[z + 0.012, y], [z - len + 0.006, y], [z - len, y - 0.006, 0.004], [z - len, y - 0.024, 0.007], [z - len + 0.008, y - 0.028, 0.004], [z + 0.014, y - 0.028, 0.004], [z + 0.016, y - 0.02]];
   const hole: P[] = [[z + 0.01, y - 0.004], [z - len + 0.007, y - 0.004], [z - len + 0.004, y - 0.008, 0.003], [z - len + 0.004, y - 0.021, 0.005], [z - len + 0.01, y - 0.024, 0.003], [z + 0.012, y - 0.024]];
   k.add(fin, profile(outer, 0.011, { holes: [hole], bevel: 0.0012 }));
@@ -114,7 +206,7 @@ function triggerGroup(k: K, z: number, y: number, fin: 'polymer' | 'alu' | 'stee
   return t;
 }
 /** Polymer pistol grip, raked back, with a finger swell and palm swell. */
-function rifleGrip(k: K, z: number, y: number, fin: 'polymer' | 'wood' | 'olive' | 'tan' = 'polymer', rake = 0.32, len = 0.1, w = 0.03) {
+export function rifleGrip(k: K, z: number, y: number, fin: 'polymer' | 'wood' | 'olive' | 'tan' = 'polymer', rake = 0.32, len = 0.1, w = 0.03) {
   const g = profile([[-0.015, 0.002], [0.017, 0.002], [0.021, -0.018, 0.01], [0.019, -len, 0.009], [-0.014, -len, 0.008], [-0.015, -len * 0.62, 0.012], [-0.019, -len * 0.42, 0.01], [-0.016, -len * 0.2, 0.012]], w, { bevel: 0.003, curve: 5 });
   g.rotateX(-rake).translate(0, y, z);
   k.add(fin, g);
@@ -122,7 +214,7 @@ function rifleGrip(k: K, z: number, y: number, fin: 'polymer' | 'wood' | 'olive'
   k.add('polymer', box(w * 0.92, 0.005, 0.034, 0, y - len * Math.cos(rake) - 0.001, z + len * Math.sin(rake) + 0.002, 0.0015).rotateX(0));
 }
 /** Curved / straight box magazine as its own part. `curve` = forward sweep at the bottom. */
-function boxMag(k: K, zFront: number, zBack: number, yTop: number, len: number, curve: number, w: number, fin: 'polymer' | 'steel' | 'blued' | 'olive' | 'tan', ribs = 0, rake = 0) {
+export function boxMag(k: K, zFront: number, zBack: number, yTop: number, len: number, curve: number, w: number, fin: 'polymer' | 'steel' | 'blued' | 'olive' | 'tan', ribs = 0, rake = 0) {
   const pivot = { x: 0, y: yTop, z: (zFront + zBack) / 2 };
   const m = k.part('mag', pivot);
   const N = 8, front: P[] = [], back: P[] = [];
@@ -146,18 +238,18 @@ function boxMag(k: K, zFront: number, zBack: number, yTop: number, len: number, 
   return m;
 }
 /** Collapsible-stock buffer tube with castle nut. */
-function bufferTube(k: K, z0: number, z1: number, y: number, r = 0.0145) {
+export function bufferTube(k: K, z0: number, z1: number, y: number, r = 0.0145) {
   k.add('alu', rod(r, z0, z1, y, 0, 18));
   k.add('blued', hollow(r + 0.0035, r, z0, z0 + 0.008, y, 0, 12));
 }
 /** Muzzle brake built from separate baffles (real ports between them). */
-function brake(k: K, z0: number, len: number, y: number, r: number, baffles = 3, fin: 'steel' | 'blued' = 'blued') {
+export function brake(k: K, z0: number, len: number, y: number, r: number, baffles = 3, fin: 'steel' | 'blued' = 'blued') {
   const step = len / (baffles * 2 - 1);
   for (let b = 0; b < baffles; b++) k.add(fin, hollow(r, r * 0.5, z0 - b * 2 * step, z0 - b * 2 * step - step, y, 0, 16));
   for (const s of [-1, 1]) k.add(fin, box(r * 1.1, 0.004, len, 0, y + s * (r - 0.002), z0 - len / 2, 0.0008));
 }
 /** Birdcage-style flash hider: base collar + prongs with real slots. */
-function flashHider(k: K, z0: number, len: number, y: number, r: number, prongs = 4) {
+export function flashHider(k: K, z0: number, len: number, y: number, r: number, prongs = 4) {
   k.add('blued', hollow(r, r * 0.55, z0, z0 - len * 0.35, y, 0, 16));
   for (let p = 0; p < prongs; p++) {
     const a = (p / prongs) * Math.PI * 2 + Math.PI / prongs;
@@ -166,13 +258,13 @@ function flashHider(k: K, z0: number, len: number, y: number, r: number, prongs 
   k.add('blued', hollow(r, r - 0.0025, z0 - len + 0.004, z0 - len, y, 0, 16));
 }
 /** Bore: dark disc a little inside the muzzle so the barrel reads hollow. */
-function bore(k: K, z: number, y: number, r: number) {
+export function bore(k: K, z: number, y: number, r: number) {
   k.mesh(new THREE.CircleGeometry(r, 14).translate(0, y, z + 0.006), new THREE.MeshBasicMaterial({ color: 0x020202 }));
 }
 
 // ----------------------------------------------------------------------------------- optics
 /** Tube red dot: hollow body, front/rear lenses, turrets; dot reticle on the axis. */
-function tubeDot(k: K, z0: number, z1: number, ys: number, railY: number, color = 0xff2a1a) {
+export function tubeDot(k: K, z0: number, z1: number, ys: number, railY: number, color = 0xff2a1a) {
   const rO = 0.0165, rI = 0.0136;
   k.add('alu', hollow(rO, rI, z0, z1, ys, 0, 24));
   k.add('alu', hollow(rO + 0.002, rI, z1 + 0.012, z1, ys, 0, 24)); // objective hood
@@ -187,7 +279,7 @@ function tubeDot(k: K, z0: number, z1: number, ys: number, railY: number, color 
   return ret;
 }
 /** Mini reflex: open frame window on a low base. */
-function miniReflex(k: K, z: number, ys: number, railY: number) {
+export function miniReflex(k: K, z: number, ys: number, railY: number) {
   const hw = 0.0125, top = ys + 0.0095, bot = railY;
   const outer: P[] = [[-hw, bot], [hw, bot], [hw, top - 0.004, 0.004], [hw - 0.004, top, 0.004], [-hw + 0.004, top, 0.004], [-hw, top - 0.004, 0.004]];
   const win: P[] = [[-0.0095, ys - 0.0072, 0.002], [0.0095, ys - 0.0072, 0.002], [0.0095, ys + 0.0072, 0.003], [-0.0095, ys + 0.0072, 0.003]];
@@ -200,7 +292,7 @@ function miniReflex(k: K, z: number, ys: number, railY: number) {
   return ret;
 }
 /** Box holographic sight: rectangular window, hood, battery cap; ring-and-dot reticle. */
-function holoSight(k: K, z0: number, z1: number, ys: number, railY: number, color = 0xff3020) {
+export function holoSight(k: K, z0: number, z1: number, ys: number, railY: number, color = 0xff3020) {
   const hw = 0.019, top = ys + 0.017, bot = ys - 0.019;
   const win: P[] = [[-0.0135, ys - 0.011, 0.002], [0.0135, ys - 0.011, 0.002], [0.0135, ys + 0.0115, 0.003], [-0.0135, ys + 0.0115, 0.003]];
   const outer: P[] = [[-hw, bot, 0.003], [hw, bot, 0.003], [hw, top, 0.006], [-hw, top, 0.006]];
@@ -231,7 +323,7 @@ function holoSight(k: K, z0: number, z1: number, ys: number, railY: number, colo
   return g;
 }
 /** Fixed-power prism optic: hollow tube, chevron reticle. */
-function prismSight(k: K, z0: number, z1: number, ys: number, railY: number) {
+export function prismSight(k: K, z0: number, z1: number, ys: number, railY: number) {
   const rI = 0.0142;
   k.add('alu', hollow(0.019, rI, z0, z0 - 0.024, ys, 0, 24)); // ocular
   k.add('alu', hollow(0.0175, rI, z0 - 0.024, z1 + 0.026, ys, 0, 24));
@@ -253,7 +345,7 @@ function prismSight(k: K, z0: number, z1: number, ys: number, railY: number) {
   return g;
 }
 /** Long-range scope: eyepiece, turret saddle, objective bell, rings. (Aiming uses the HUD reticle.) */
-function riflescope(k: K, z0: number, z1: number, ys: number, railY: number) {
+export function riflescope(k: K, z0: number, z1: number, ys: number, railY: number) {
   k.add('alu', lathe([[0.012, z0], [0.0205, z0], [0.0215, z0 - 0.012], [0.019, z0 - 0.04], [0.0155, z0 - 0.06], [0.0155, z1 + 0.11], [0.0175, z1 + 0.085], [0.0285, z1 + 0.04], [0.0285, z1], [0.024, z1]], ys, 0, 28));
   for (let r = 0; r < 3; r++) k.add('rubber', hollow(0.0222, 0.019, z0 - 0.004 - r * 0.006, z0 - 0.007 - r * 0.006, ys, 0, 24)); // eyepiece grip
   const zs = (z0 + z1) / 2 + 0.02;
@@ -274,13 +366,16 @@ function riflescope(k: K, z0: number, z1: number, ys: number, railY: number) {
 }
 
 // ----------------------------------------------------------------------------------- weapons
-interface Out {
+export interface GunOut {
   kind: AnimKind; sight: SightInfo; grip: THREE.Vector3; fore: THREE.Vector3; hip: THREE.Vector3; length: number;
   muzzle: THREE.Vector3; eject: THREE.Vector3; magDrop?: THREE.Vector3; chargeKnob?: THREE.Vector3; boltKnob?: THREE.Vector3;
   mag?: THREE.Object3D | null; slide?: THREE.Object3D | null; pump?: THREE.Object3D | null; bolt?: THREE.Object3D | null; trigger?: THREE.Object3D | null;
   charge?: THREE.Object3D | null; cover?: THREE.Object3D | null; hammer?: THREE.Object3D | null; cylinder?: THREE.Object3D | null; reticle?: THREE.Object3D | null;
   glow?: THREE.Object3D[];
+  revolver?: RevolverRig; pistol?: PistolRig; handling?: HandlingTweak;
+  lever?: THREE.Object3D | null; breech?: THREE.Object3D | null; long?: LongRig; loadPoint?: THREE.Vector3;
 }
+type Out = GunOut;
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 /** Semi-automatic pistol (polymer frame or all-steel), notch-and-post sights. */
@@ -927,12 +1022,45 @@ function arcGun(k: K, tier: number): Out {
 
 // ----------------------------------------------------------------------------- build + cache
 const templates = new Map<string, WeaponModel>();
+/** Distant version of a weapon: details smaller than this radius (m) are dropped. */
+const LOW_DETAIL_MIN = 0.008;
+/** Distances (m) where a weapon seen in the world switches to the low-detail version, then disappears. */
+export const WEAPON_LOD = { low: 7, cull: 45 };
 
-function construct(id: string, tier: number): WeaponModel {
-  const k = new GunBuilder(tier);
+function construct(id: string, tier: number, low = false): WeaponModel {
+  const k = new GunBuilder(tier, low ? LOW_DETAIL_MIN : 0);
   let o: Out;
   switch (id) {
+    case 'drifter': o = drifter(k); break;
+    case 'undertaker': o = undertaker(k); break;
+    case 'sovereign': o = sovereign(k); break;
+    case 'lodestar': o = lodestar(k); break;
+    case 'marshal': o = marshal(k); break;
+    case 'wraith': o = wraith(k); break;
+    case 'lancet': o = lancet(k); break;
     case 'warden': o = pistol(k, false); break;
+    case 'bazooka': o = bazooka(k); break;
+    case 'bulwark': o = bulwark(k); break;
+    case 'ravager': o = ravager(k); break;
+    case 'huntsman': o = huntsman(k); break;
+    case 'bastion': o = bastion(k); break;
+    case 'requiem': o = requiem(k); break;
+    case 'trench': o = trench(k); break;
+    case 'ferryman': o = ferryman(k); break;
+    case 'vanguard': o = vanguard(k); break;
+    case 'deadwood': o = deadwood(k); break;
+    case 'garrison': o = garrison(k); break;
+    case 'talon': o = talon(k); break;
+    case 'ak47': o = ak47(k); break;
+    case 'parafal': o = parafal(k); break;
+    case 'scar': o = scar(k); break;
+    case 'frontier': o = frontier(k); break;
+    case 'pilgrim': o = pilgrim(k); break;
+    case 'goldcrest': o = goldcrest(k); break;
+    case 'viper': o = viper(k); break;
+    case 'hush': o = hush(k); break;
+    case 'tempest': o = tempest(k); break;
+    case 'thompson': o = thompson(k); break;
     case 'revenant': o = pistol(k, true); break;
     case 'wasp': o = wasp(k); break;
     case 'stinger': o = stinger(k); break;
@@ -966,14 +1094,31 @@ function construct(id: string, tier: number): WeaponModel {
     charge: o.charge ?? null, cover: o.cover ?? null, hammer: o.hammer ?? null, cylinder: o.cylinder ?? null, reticle: o.reticle ?? null,
     grip: o.grip, fore: o.fore, chargeKnob: o.chargeKnob ?? null, boltKnob: o.boltKnob ?? null, magDrop: o.magDrop ?? V(0, -1, 0),
     sight: o.sight, sightY: o.sight.y, hip: o.hip, length: o.length, glow, tris: k.tris,
+    revolver: o.revolver ?? null, pistol: o.pistol ?? null, handling: o.handling ?? null,
+    lever: o.lever ?? null, breech: o.breech ?? null, long: o.long ?? null, loadPoint: o.loadPoint ?? null,
+  };
+}
+
+/** Re-binds a revolver rig to the parts of a cloned model (clones share geometry, not objects). */
+function rebindRig(r: RevolverRig | null, g: THREE.Object3D): RevolverRig | null {
+  if (!r) return null;
+  const f = (o: THREE.Object3D | null) => (o ? g.getObjectByName(o.name) ?? null : null);
+  const pp = (q: PartPoint): PartPoint => ({ part: q.part, p: q.p.clone() });
+  return {
+    ...r, crane: f(r.crane), gate: f(r.gate), breakTop: f(r.breakTop), latch: f(r.latch), ejector: f(r.ejector), ejRod: f(r.ejRod), clip: f(r.clip),
+    rounds: r.rounds.map((o) => f(o)!).filter(Boolean), points: { cylRear: pp(r.points.cylRear), gap: pp(r.points.gap) },
   };
 }
 
 /** Build (or clone from cache) a weapon. Clones share geometry and materials. */
-export function buildWeapon(id: string, _M: Materials | null, tier = 0): WeaponModel {
-  const key = id + ':' + tier;
+export function buildWeapon(id: string, _M: Materials | null, tier = 0, low = false): WeaponModel {
+  const key = id + ':' + tier + (low ? ':low' : '');
   let t = templates.get(key);
-  if (!t) { t = construct(id, tier); templates.set(key, t); }
+  if (!t) {
+    setDetail(low ? 0.5 : 1);
+    try { t = construct(id, tier, low); } finally { setDetail(1); }
+    templates.set(key, t);
+  }
   const g = t.group.clone(true);
   const find = (o: THREE.Object3D | null) => (o ? g.getObjectByName(o.name) ?? null : null);
   const glow: THREE.Object3D[] = [];
@@ -985,6 +1130,23 @@ export function buildWeapon(id: string, _M: Materials | null, tier = 0): WeaponM
     trigger: find(t.trigger), charge: find(t.charge), cover: find(t.cover), hammer: find(t.hammer), cylinder: find(t.cylinder), reticle: find(t.reticle),
     grip: t.grip.clone(), fore: t.fore.clone(), hip: t.hip.clone(), magDrop: t.magDrop.clone(),
     chargeKnob: t.chargeKnob?.clone() ?? null, boltKnob: t.boltKnob?.clone() ?? null, sight: { ...t.sight }, glow,
+    revolver: rebindRig(t.revolver, g), pistol: t.pistol ? { ...t.pistol } : null, handling: t.handling ? { ...t.handling } : null,
+    lever: find(t.lever), breech: find(t.breech), long: t.long ? { ...t.long } : null, loadPoint: t.loadPoint?.clone() ?? null,
   };
+}
+
+/**
+ * Weapon placed in the world (wall buys, the box, other players' hands): full model up close, the
+ * low-detail version past `WEAPON_LOD.low`, nothing past `WEAPON_LOD.cull`. The grip point of the
+ * full model is returned for attaching it to a hand.
+ */
+export function buildWorldWeapon(id: string, M: Materials | null, tier = 0): { group: THREE.LOD; grip: THREE.Vector3 } {
+  const full = buildWeapon(id, M, tier);
+  const lod = new THREE.LOD();
+  lod.name = full.group.name;
+  lod.addLevel(full.group, 0);
+  lod.addLevel(buildWeapon(id, M, tier, true).group, WEAPON_LOD.low);
+  lod.addLevel(new THREE.Object3D(), WEAPON_LOD.cull);
+  return { group: lod, grip: full.grip };
 }
 void Y;

@@ -14,7 +14,7 @@ import {
 } from '../protocol';
 import { Rng, hashSeed } from '../rng';
 import { UPGRADES, UPGRADE_IDS, UPGRADE_RARITY_WEIGHT } from '../upgrades';
-import { MAX_GRENADES, MYSTERY_BOX_COST, TIER_COST, WEAPONS, ammoCost, tierMag, tierReserve, type WeaponDef } from '../weapons';
+import { MAX_GRENADES, MYSTERY_BOX_COST, TIER_COST, WEAPONS, ammoCost, boxPool, canUseWeapon, startingWeapon, tierMag, tierReserve, type WeaponDef } from '../weapons';
 import { World } from '../world';
 import { PARTS, PART_COUNT, packWounds } from '../body';
 import { enemyFlags, updateEnemies } from './ai';
@@ -82,13 +82,14 @@ export class Simulation {
 
   addPlayer(info: PlayerInfo, index = this.players.size) {
     const [sx, sz] = this.map.playerStarts[index % this.map.playerStarts.length];
+    const character = CHARACTER_IDS.includes(info.character) ? info.character : 'vega';
     const p: SimPlayer = {
-      id: info.id, name: info.name, character: CHARACTER_IDS.includes(info.character) ? info.character : 'vega', connected: true,
+      id: info.id, name: info.name, character, connected: true,
       x: sx, y: this.world.floorAt(sx, sz), z: sz, yaw: 0, pitch: 0, crouch: false, sprint: false, ads: false,
       lastInputTime: 0, seq: 0, corr: 0,
       hp: BASE_HP, maxHp: BASE_HP, state: PS_ALIVE, bleed: 0, reviveProgress: 0, reviver: -1, reviveTarget: -1, selfRevive: 0,
       points: POINTS.startPoints,
-      weapons: [this.makeWeapon('warden', 0, {})], slot: 0, reloadUntil: 0, reloadStart: 0, fireClock: 0, lastDamage: -99,
+      weapons: [this.makeWeapon(startingWeapon(character), 0, {})], slot: 0, reloadUntil: 0, reloadStart: 0, fireClock: 0, spray: 0, lastShot: -99, lastDamage: -99,
       perks: new Set(), upgrades: {}, grenades: 2, nextMelee: 0, nextGrenade: 0,
       choices: null, pendingPicks: 0, relicClaimed: false, lastStandUsed: false,
       stats: { kills: 0, headshots: 0, damage: 0, earned: 0, downs: 0, revives: 0, shots: 0, hits: 0 },
@@ -239,11 +240,13 @@ export class Simulation {
 
   maxWeapons(p: SimPlayer) { return MAX_WEAPONS + (p.upgrades.mule ? 1 : 0); }
 
-  giveWeapon(p: SimPlayer, id: string, tier = 0) {
+  /** Puts a weapon in the player's hands. Refuses weapons bound to another survivor. */
+  giveWeapon(p: SimPlayer, id: string, tier = 0): boolean {
+    if (!canUseWeapon(p.character, id)) return false;
     const w = this.makeWeapon(id, tier, p.upgrades);
     this.cancelReload(p);
     const existing = p.weapons.findIndex((q) => q.id === id);
-    if (existing >= 0) { p.weapons[existing] = w; p.slot = existing; return; }
+    if (existing >= 0) { p.weapons[existing] = w; p.slot = existing; return true; }
     if (p.weapons.length < this.maxWeapons(p)) {
       p.weapons.push(w);
       p.slot = p.weapons.length - 1;
@@ -251,6 +254,7 @@ export class Simulation {
       p.weapons[p.slot] = w;
     }
     p.fireClock = Math.max(p.fireClock, this.time + 0.4);
+    return true;
   }
 
   private near(p: SimPlayer, x: number, z: number, extra = 0) {
@@ -275,6 +279,7 @@ export class Simulation {
         const wb = m.wallbuys[id];
         if (!wb || !this.near(p, wb.x, wb.z) || !this.zoneOpen.has(m.zoneOfRoom[wb.room])) return;
         const def = WEAPONS[wb.weapon];
+        if (!def || def.boxOnly || !canUseWeapon(p.character, wb.weapon)) return;
         const owned = p.weapons.find((w) => w.id === wb.weapon);
         if (owned) {
           const full = tierReserve(def, owned.tier, 1 + 0.3 * (p.upgrades.ammo ?? 0));
@@ -340,12 +345,13 @@ export class Simulation {
         b.weapon = 'skull';
         this.boxRolls = 0;
       } else {
-        const pool = Object.values(WEAPONS).filter((w) => w.boxWeight > 0 && !p.weapons.some((q) => q.id === w.id));
+        // only weapons this survivor can actually use (character-bound weapons never come out of the box)
+        const pool = boxPool(p.character, p.weapons.map((q) => q.id));
         b.weapon = this.rng.weighted(pool, (w) => w.boxWeight).id;
       }
       this.events.push({ e: 'boxroll', spot, p: p.id });
     } else if (b.state === BOX_OFFER && b.owner === p.id && b.weapon !== 'skull') {
-      this.giveWeapon(p, b.weapon);
+      if (!this.giveWeapon(p, b.weapon)) return;
       this.events.push({ e: 'buy', p: p.id, what: 'box', item: b.weapon });
       b.state = BOX_IDLE; b.owner = -1; b.weapon = '';
     }
@@ -366,7 +372,7 @@ export class Simulation {
       pap.state = PAP_WORKING; pap.t = PAP_WORK_TIME; pap.owner = p.id; pap.weapon = w.id; pap.tier = w.tier + 1;
       this.events.push({ e: 'pap', p: p.id, tier: pap.tier });
     } else if (pap.state === PAP_READY && pap.owner === p.id) {
-      this.giveWeapon(p, pap.weapon, pap.tier);
+      if (!this.giveWeapon(p, pap.weapon, pap.tier)) return;
       this.events.push({ e: 'buy', p: p.id, what: 'pap', item: pap.weapon });
       pap.state = PAP_IDLE; pap.owner = -1; pap.weapon = '';
     }
@@ -524,7 +530,7 @@ export class Simulation {
         p.x = sx; p.z = sz; p.y = this.world.floorAt(sx, sz);
         p.corr++;
         p.state = PS_ALIVE; p.hp = BASE_HP; p.maxHp = BASE_HP;
-        p.weapons = [this.makeWeapon('warden', 0, p.upgrades)]; p.slot = 0;
+        p.weapons = [this.makeWeapon(startingWeapon(p.character), 0, p.upgrades)]; p.slot = 0;
         p.grenades = 2;
         this.events.push({ e: 'respawn', p: p.id });
       }

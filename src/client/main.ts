@@ -9,8 +9,12 @@ import { Game, type MatchStats } from './game/Game';
 import { LocalTransport, WsTransport, type Transport } from './net/transport';
 import { survivorPortraits } from './render/portraits';
 import { DEFAULT_PREFS, loadPrefs, loadRecords, savePrefs, saveRecord, type UserPrefs } from './prefs';
+import { ARSENAL_IDS, loadArsenal } from './arsenal';
+import { EXPANSION_IDS, FAMILY_LABEL, PISTOL_IDS, RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, WEAPONS, startingWeapon, type WeaponFamily } from '../shared/weapons';
+import { WALLBUY_EXPANSION, WALLBUY_EXPANSION_SLOTS } from '../shared/mapgen';
+import type { WeaponPreview } from './render/weaponPreview';
 
-type Screen = 'main' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
+type Screen = 'main' | 'arsenal' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -35,6 +39,8 @@ class App {
   private soloSettings: MatchSettings = { seed: randomSeedString(), economy: 'individual', difficulty: 'normal' };
   private lastStats: MatchStats | null = null;
   private pendingJoin = '';
+  private preview: WeaponPreview | null = null;
+  private arsenalPick = 'drifter';
 
   constructor() {
     const params = new URLSearchParams(location.search);
@@ -55,7 +61,9 @@ class App {
     };
     window.addEventListener('pointerdown', unlock, true);
     window.addEventListener('keydown', unlock, true);
-    this.show(this.pendingJoin ? 'join' : 'main');
+    const ars = params.get('arsenal');
+    if (ars && WEAPONS[ars]) this.arsenalPick = ars;
+    this.show(this.pendingJoin ? 'join' : ars ? 'arsenal' : 'main');
     // automation hook for tests: ?autostart=SEED starts a solo match immediately
     const auto = params.get('autostart');
     if (auto) {
@@ -73,10 +81,12 @@ class App {
   show(s: Screen): void {
     if (s !== 'settings' && s !== 'controls') this.prevScreen = s;
     this.screen = s;
+    if (s !== 'arsenal' && this.preview) { this.preview.dispose(); this.preview = null; }
     this.syncMusic(s);
     this.ui.className = 'ui ' + (s === 'none' ? 'hidden' : s === 'pause' || s === 'over' || s === 'loading' ? 'overlay' : 'menu');
     switch (s) {
       case 'main': return this.renderMain();
+      case 'arsenal': return this.renderArsenal();
       case 'solo': return this.renderSolo();
       case 'join': return this.renderJoin();
       case 'lobby': return this.renderLobby();
@@ -138,7 +148,7 @@ class App {
           <button class="btn primary" id="b-solo">Jogar Solo</button>
           <button class="btn" id="b-create">Criar Sala Online</button>
           <button class="btn" id="b-join">Entrar com Código</button>
-          <div class="row"><button class="btn small" id="b-settings">Configurações</button><button class="btn small" id="b-controls">Controles</button></div>
+          <div class="row"><button class="btn small" id="b-arsenal">Arsenal</button><button class="btn small" id="b-settings">Configurações</button><button class="btn small" id="b-controls">Controles</button></div>
         </div>
         <p class="muted rec">${rec.games ? `Recorde: rodada <b>${rec.bestRound}</b> · ${rec.bestKills} abates · ${rec.games} partidas` : 'Nenhuma partida registrada ainda'}</p>
       </div>`;
@@ -150,6 +160,89 @@ class App {
     $('#b-join', this.ui).onclick = () => this.show('join');
     $('#b-settings', this.ui).onclick = () => this.show('settings');
     $('#b-controls', this.ui).onclick = () => this.show('controls');
+    $('#b-arsenal', this.ui).onclick = () => this.show('arsenal');
+  }
+
+  /** Weapon collection (sidearms and the expansion families): 3D turntable, rarity, how each one is obtained, stats and what was unlocked. */
+  private renderArsenal() {
+    const ars = loadArsenal();
+    const pick = ARSENAL_IDS.includes(this.arsenalPick) ? this.arsenalPick : ARSENAL_IDS[0];
+    const d = WEAPONS[pick];
+    const e = ars[pick];
+    const revolver = (REVOLVER_IDS as readonly string[]).includes(pick);
+    const ownerOf = (id: string) => { const w = WEAPONS[id]; return w.exclusive ? CHARACTERS.find((c) => c.id === w.exclusive) ?? null : null; };
+    const starterOf = (id: string) => CHARACTERS.find((c) => startingWeapon(c.id) === id) ?? null;
+    const owner = ownerOf(pick), starter = starterOf(pick);
+    const expansion = (EXPANSION_IDS as readonly string[]).includes(pick);
+    const onWall = !!d.wallCost && !d.boxOnly;
+    const expWall = expansion && WALLBUY_EXPANSION.includes(pick);
+    const rule = expansion
+      ? (expWall
+        ? `<b>Caixa Misteriosa</b> e <b>parede de armas</b> por ${d.wallCost} pontos. Cada mapa pendura ${WALLBUY_EXPANSION_SLOTS} das ${WALLBUY_EXPANSION.length} armas de parede da expansão, então ela nem sempre está à venda.`
+        : `Somente na <b>Caixa Misteriosa</b>. Não é vendida nas paredes nem em lojas.`)
+      + (d.projectile?.kind === 'rocket' ? ` Dano explosivo em área (raio ${d.projectile.radius} m), que também atinge quem dispara de perto; só ${d.mag + d.reserve} foguetes.` : '')
+      : owner
+      ? `Arma inicial exclusiva de <b>${owner.name}</b>. Nenhum outro sobrevivente pode obtê-la, recebê-la ou usá-la; não aparece na Caixa Misteriosa nem nas paredes.`
+      : onWall ? `Vendida na <b>parede de armas</b> por ${d.wallCost} pontos (toda partida tem uma). Não sai da Caixa Misteriosa.`
+      : starter ? `Arma inicial de <b>${starter.name}</b>. Os demais sobreviventes só a encontram na <b>Caixa Misteriosa</b>; não é vendida nas paredes.`
+      : `Somente na <b>Caixa Misteriosa</b>. Não é vendida nas paredes nem em lojas.`;
+    const date = (t: number) => new Date(t).toLocaleDateString('pt-BR');
+    const from = { box: 'Caixa Misteriosa', character: 'arma do personagem', wall: 'parede de armas' } as const;
+    const lockHint = expansion ? (expWall ? 'compre na parede ou tire da caixa' : 'ainda não saiu da caixa') : owner ? `jogue uma partida com ${owner.name}` : onWall ? 'compre na parede de armas' : starter ? `jogue com ${starter.name} ou tire da caixa` : 'ainda não saiu da caixa';
+    const status = e
+      ? `<span class="ars-ok">Desbloqueado</span> em ${date(e.first)} · obtido ${e.count}× (${from[e.source]})`
+      : `<span class="ars-lock">Bloqueado</span> · ${lockHint}`;
+    // bars are scaled against the line the weapon belongs to (sidearms or the expansion)
+    const line = (expansion ? EXPANSION_IDS : [...REVOLVER_IDS, ...PISTOL_IDS]).map((id) => WEAPONS[id]);
+    const top = (f: (w: typeof d) => number) => Math.max(...line.map(f));
+    const acc = Math.round(100 * (1 - Math.min(1, d.spread / (expansion ? top((w) => w.spread) * 1.15 : 0.03))));
+    const fullReload = (w: typeof d) => (w.shellReload ? w.shellReload * w.mag : w.reload);
+    const stat = (label: string, v: number, max: number, txt: string) => `<div class="ars-stat"><span>${label}</span><i><b style="width:${Math.round(Math.max(0.03, Math.min(1, v / max)) * 100)}%"></b></i><em>${txt}</em></div>`;
+    const tabs = (ids: readonly string[]) => ids.map((id) => {
+      const w = WEAPONS[id], who = ownerOf(id) ?? starterOf(id);
+      return `<button class="ars-tab ${id === pick ? 'sel' : ''} ${ars[id] ? '' : 'locked'}" data-rev="${id}" style="--rc:${RARITY_COLOR[w.rarity]}"><b>${w.name}</b><small>${RARITY_LABEL[w.rarity]}${who ? ' · ' + who.name : ''}</small></button>`;
+    }).join('');
+    this.ui.innerHTML = `
+      <div class="panel wide arsenal">
+        <h2>Arsenal</h2>
+        <div class="ars-groups">
+          <h3 class="ars-group">Revólveres</h3>
+          <div class="ars-tabs">${tabs(REVOLVER_IDS)}</div>
+          <h3 class="ars-group">Pistolas</h3>
+          <div class="ars-tabs">${tabs(PISTOL_IDS)}</div>
+          ${(Object.keys(FAMILY_LABEL) as WeaponFamily[]).map((f) => `<h3 class="ars-group">${FAMILY_LABEL[f]}</h3><div class="ars-tabs">${tabs(EXPANSION_IDS.filter((id) => WEAPONS[id].family === f))}</div>`).join('')}
+        </div>
+        <div class="ars-body">
+          <canvas class="ars-view" id="ars-view"></canvas>
+          <div class="ars-info" style="--rc:${RARITY_COLOR[d.rarity]}">
+            <div class="ars-name">${d.name}</div>
+            <div class="ars-rarity">${RARITY_LABEL[d.rarity]}${owner ? ` · exclusiva de ${owner.name}` : ''} · ${expansion ? (d.family ? FAMILY_LABEL[d.family] : '') + (d.auto ? ' · automática' : '') : d.auto ? 'automática' : revolver ? 'revólver' : 'semiautomática'}</div>
+            ${expansion ? `<p class="ars-variant">${d.variant ?? ''}<br><span class="muted">${d.caliber ?? ''}</span></p>` : ''}
+            <p class="ars-rule">${rule}</p>
+            ${stat('Dano', d.damage * d.pellets, expansion ? top((w) => w.damage * w.pellets) : 260, d.pellets > 1 ? `${d.pellets} × ${d.damage}` : d.projectile?.kind === 'rocket' ? `${d.damage} + ${d.projectile.splash} área` : String(d.damage))}
+            ${stat('Cadência', d.rpm, expansion ? top((w) => w.rpm) : revolver ? 260 : 900, d.rpm + ' rpm')}
+            ${stat('Precisão', acc, 100, acc + '%')}
+            ${stat('Alcance', d.range, expansion ? top((w) => w.range) : 36, d.range + ' m')}
+            ${stat(revolver ? 'Tambor' : 'Carregador', d.mag, expansion ? top((w) => w.mag) : revolver ? 8 : 20, d.mag + ' / ' + d.reserve)}
+            ${expansion
+              ? stat('Recarga', top(fullReload) * 1.1 - fullReload(d), top(fullReload) * 1.1, d.shellReload ? `${d.shellReload}s por cartucho` : d.reload + 's')
+              : stat('Recarga', 3 - (d.shellReload ? d.shellReload * 4 : d.reload), 2, d.shellReload ? `${d.shellReload}s por bala` : d.reload + 's')}
+            <p class="muted ars-status">${status}</p>
+            <p class="muted">Arraste para girar.</p>
+          </div>
+        </div>
+        <div class="row"><button class="btn" id="back">Voltar</button></div>
+      </div>`;
+    this.ui.querySelectorAll<HTMLButtonElement>('[data-rev]').forEach((b) => (b.onclick = () => { this.arsenalPick = b.dataset.rev!; this.renderArsenal(); }));
+    $('#back', this.ui).onclick = () => this.show('main');
+    this.ui.querySelector('.ars-tab.sel')?.scrollIntoView({ block: 'nearest' });
+    const canvas = $<HTMLCanvasElement>('#ars-view', this.ui);
+    this.preview?.dispose();
+    this.preview = null;
+    void import('./render/weaponPreview').then(({ WeaponPreview }) => {
+      if (this.screen !== 'arsenal' || !canvas.isConnected) return;
+      try { this.preview = new WeaponPreview(canvas); this.preview.show(pick); (window as unknown as { __preview: WeaponPreview }).__preview = this.preview; } catch { canvas.replaceWith(Object.assign(document.createElement('div'), { className: 'ars-view muted', textContent: 'Pré-visualização 3D indisponível (WebGL).' })); }
+    });
   }
 
   private renderSolo() {

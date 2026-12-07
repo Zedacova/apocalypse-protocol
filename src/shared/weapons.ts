@@ -1,3 +1,5 @@
+import type { CharacterId } from './constants';
+
 export type WeaponCategory = 'pistol' | 'smg' | 'ar' | 'shotgun' | 'sniper' | 'lmg' | 'special';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 
@@ -6,7 +8,7 @@ export interface ProjectileSpec {
   gravity: number;
   radius: number; // splash radius
   splash: number; // splash damage
-  kind: 'plasma' | 'grenade';
+  kind: 'plasma' | 'grenade' | 'rocket';
   fuse?: number;
 }
 
@@ -39,8 +41,34 @@ export interface WeaponDef {
   projectile?: ProjectileSpec;
   chain?: { targets: number; radius: number; falloff: number };
   wallCost?: number;
+  /** Never sold on walls: only the mystery box hands it out (a survivor may still start with it). */
+  boxOnly?: boolean;
+  /** Bound to one survivor: only that character starts with it, receives it or can hold it. */
+  exclusive?: CharacterId;
   tierNames: [string, string, string];
+  /**
+   * Progressive recoil for sustained automatic fire: every consecutive shot adds `per` to the recoil
+   * and spread multipliers (capped at `max` extra); a pause longer than `reset` seconds settles the gun.
+   */
+  ramp?: { per: number; max: number; reset: number };
+  /** Fitted with a suppressor: quieter report and a much smaller muzzle flash (presentation only). */
+  suppressed?: boolean;
+  /** Arsenal expansion: the design family the weapon belongs to (the 11 groups of the expansion). */
+  family?: WeaponFamily;
+  /** Cartridge / round it fires (shown in the arsenal). */
+  caliber?: string;
+  /** Real-world pattern and variant the model represents (shown in the arsenal). */
+  variant?: string;
+  /** Fed by an en-bloc clip that is thrown out with a ping on the last round (presentation only). */
+  enbloc?: boolean;
 }
+
+/** Design families of the arsenal expansion. */
+export type WeaponFamily = 'bazooka' | 'hmg' | 'sniper' | 'shotgun' | 'rifle' | 'repeater' | 'ak' | 'parafal' | 'smg' | 'scar' | 'thompson';
+export const FAMILY_LABEL: Record<WeaponFamily, string> = {
+  bazooka: 'Bazuca', hmg: 'Metralhadoras pesadas', sniper: 'Rifles de precisão', shotgun: 'Shotguns', rifle: 'Rifles',
+  repeater: 'Repetidores', ak: 'AK-47', parafal: 'Parafal', smg: 'Submetralhadoras', scar: 'SCAR', thompson: 'Thompson',
+};
 
 export const RARITY_COLOR: Record<Rarity, string> = {
   common: '#c9c4b8',
@@ -153,9 +181,290 @@ export const WEAPONS: Record<string, WeaponDef> = {
     chain: { targets: 5, radius: 7, falloff: 0.7 },
     tierNames: ['Arc Mk I', 'Arc Mk II', 'Fúria de Tesla'],
   },
+  // ------------------------------------------------------------------------------- revolvers
+  // Swing-out .357 with a vented rib and full underlug: accurate, moderate damage, six rounds,
+  // reloaded all at once with a speedloader.
+  drifter: {
+    id: 'drifter', name: 'Drifter .357', category: 'pistol', rarity: 'rare', boxWeight: 9, boxOnly: true,
+    damage: 105, pellets: 1, rpm: 190, auto: false, spread: 0.015, adsSpread: 0.0025,
+    recoil: 4.2, recoilH: 0.9, mag: 6, reserve: 54, reload: 2.2, range: 24, maxRange: 70,
+    headMult: 3.2, pierce: 1, moveMult: 1.0, adsFov: 0.8, tierNames: ['Drifter Mk I', 'Drifter Mk II', 'Andarilho Sem Nome'],
+  },
+  // Single-action .44 with a loading gate: hits harder than the Drifter, cocked by the thumb after
+  // every shot and reloaded one round at a time (an interrupted reload keeps the rounds loaded).
+  undertaker: {
+    id: 'undertaker', name: 'Undertaker .44', category: 'pistol', rarity: 'epic', boxWeight: 6, boxOnly: true,
+    damage: 175, pellets: 1, rpm: 125, auto: false, spread: 0.017, adsSpread: 0.0028,
+    recoil: 6.4, recoilH: 1.4, mag: 6, reserve: 48, reload: 0.42, shellReload: 0.42, range: 26, maxRange: 75,
+    headMult: 3.2, pierce: 2, moveMult: 1.0, adsFov: 0.8, tierNames: ['Undertaker Mk I', 'Undertaker Mk II', 'Coveiro Rubro'],
+  },
+  // Engraved eight-shot .45 swing-out: the most accurate sidearm, heavy damage that pierces a line
+  // of the horde and devastating headshots; full moon clip reload.
+  sovereign: {
+    id: 'sovereign', name: 'Sovereign .45', category: 'pistol', rarity: 'legendary', boxWeight: 2.5, boxOnly: true,
+    damage: 235, pellets: 1, rpm: 150, auto: false, spread: 0.008, adsSpread: 0.0012,
+    recoil: 5.2, recoilH: 0.8, mag: 8, reserve: 64, reload: 2.35, range: 34, maxRange: 90,
+    headMult: 4.0, pierce: 2, moveMult: 1.0, adsFov: 0.78, tierNames: ['Sovereign Mk I', 'Sovereign Mk II', 'Coroa de Ossos'],
+  },
+  // Vega's own top-break .45: her starting sidearm, bound to her. Fewer, heavier rounds than the
+  // Warden at a similar damage output; the hinged frame makes it the quickest revolver to reload.
+  lodestar: {
+    id: 'lodestar', name: 'Lodestar .45', category: 'pistol', rarity: 'common', boxWeight: 0, exclusive: 'vega',
+    damage: 74, pellets: 1, rpm: 250, auto: false, spread: 0.014, adsSpread: 0.003,
+    recoil: 3.0, recoilH: 0.6, mag: 6, reserve: 54, reload: 1.75, range: 20, maxRange: 62,
+    headMult: 3.6, pierce: 0, moveMult: 1.0, adsFov: 0.84, tierNames: ['Lodestar Mk I', 'Lodestar Mk II', 'Supernova'],
+  },
+  // --------------------------------------------------------------------------------- pistols
+  // Full-size tactical .45 sold on the walls: the reliable upgrade over the starting sidearm, with
+  // more damage per round, a 12-round magazine and a flat, accurate shot. Never in the box.
+  marshal: {
+    id: 'marshal', name: 'Marshal .45T', category: 'pistol', rarity: 'rare', boxWeight: 0,
+    damage: 68, pellets: 1, rpm: 360, auto: false, spread: 0.012, adsSpread: 0.0024,
+    recoil: 2.2, recoilH: 0.5, mag: 12, reserve: 96, reload: 1.55, range: 22, maxRange: 66,
+    headMult: 3.4, pierce: 0, moveMult: 1.0, adsFov: 0.84, wallCost: 850,
+    tierNames: ['Marshal Mk I', 'Marshal Mk II', 'Lei da Fronteira'],
+  },
+  // Ossian's suppressed 9 mm: his starting sidearm, bound to him. Same output as the other starting
+  // sidearms, spread across a larger magazine; the suppressor softens report, flash and kick.
+  wraith: {
+    id: 'wraith', name: 'Wraith 9 SD', category: 'pistol', rarity: 'common', boxWeight: 0, exclusive: 'ossian',
+    damage: 52, pellets: 1, rpm: 360, auto: false, spread: 0.012, adsSpread: 0.0026,
+    recoil: 1.3, recoilH: 0.35, mag: 12, reserve: 72, reload: 1.6, range: 20, maxRange: 60,
+    headMult: 3.6, pierce: 0, moveMult: 1.0, adsFov: 0.84, suppressed: true, tierNames: ['Wraith Mk I', 'Wraith Mk II', 'Sussurro da Cova'],
+  },
+  // Marlow's select-fire machine pistol: her starting sidearm and a mystery-box find for the others.
+  // Fully automatic and fast, light per round, with recoil and spread that climb through a long burst.
+  lancet: {
+    id: 'lancet', name: 'Lancet 9A', category: 'pistol', rarity: 'rare', boxWeight: 8, boxOnly: true,
+    damage: 30, pellets: 1, rpm: 900, auto: true, spread: 0.028, adsSpread: 0.009,
+    recoil: 0.85, recoilH: 0.6, mag: 20, reserve: 120, reload: 1.85, range: 14, maxRange: 45,
+    headMult: 2.6, pierce: 0, moveMult: 1.0, adsFov: 0.86, ramp: { per: 0.09, max: 1.1, reset: 0.22 },
+    tierNames: ['Lancet Mk I', 'Lancet Mk II', 'Bisturi Rubro'],
+  },
+  // ------------------------------------------------------------------------ arsenal expansion
+  // Values are set against the existing sheet: damage per second (damage x pellets x rpm / 60) of the
+  // commons it competes with (Ranger 537, Wasp 516, Breacher 420, Deacon 460), rare ~+10-25 %, epic
+  // ~+30-45 %, legendary ~+55-90 %, paid for with slower handling, smaller reserves or a long reload.
+
+  // Recoilless 84 mm tube: one rocket at a time, breech-loaded. Huge splash for crowds, but only
+  // eight rockets in total and a long reload, so it never replaces a conventional weapon.
+  bazooka: {
+    id: 'bazooka', name: 'Bazuca RK-84', category: 'special', rarity: 'epic', boxWeight: 4, family: 'bazooka',
+    caliber: 'Foguete HE 84 mm', variant: 'Lança-foguetes sem recuo de 84 mm, culatra basculante, luneta 3x',
+    damage: 400, pellets: 1, rpm: 40, auto: false, spread: 0.012, adsSpread: 0.003,
+    recoil: 4.5, recoilH: 1.0, mag: 1, reserve: 7, reload: 3.2, range: 80, maxRange: 80,
+    headMult: 1, pierce: 0, moveMult: 0.82, adsFov: 0.8,
+    projectile: { speed: 34, gravity: 2, radius: 6, splash: 1600, kind: 'rocket' },
+    tierNames: ['RK-84 Mk I', 'RK-84 Mk II', 'Fim do Mundo'],
+  },
+  // Pan-fed light machine gun: flat 47-round pan on top, slow steady cyclic rate.
+  bulwark: {
+    id: 'bulwark', name: 'Bulwark P-47', category: 'lmg', rarity: 'rare', boxWeight: 7, family: 'hmg',
+    caliber: '7,62×54 mmR', variant: 'Metralhadora de carregador-prato superior (47 tiros), bipé e quebra-chamas cônico',
+    damage: 62, pellets: 1, rpm: 560, auto: true, spread: 0.036, adsSpread: 0.01,
+    recoil: 1.2, recoilH: 0.6, mag: 47, reserve: 282, reload: 3.4, range: 32, maxRange: 85,
+    headMult: 2.3, pierce: 1, moveMult: 0.84, adsFov: 0.8, ramp: { per: 0.02, max: 0.5, reset: 0.3 },
+    tierNames: ['Bulwark Mk I', 'Bulwark Mk II', 'Muralha de Ferro'],
+  },
+  // Belt-fed general-purpose machine gun with a perforated barrel jacket: 120-round belt.
+  ravager: {
+    id: 'ravager', name: 'Ravager GPMG', category: 'lmg', rarity: 'epic', boxWeight: 5.5, family: 'hmg',
+    caliber: '7,92×57 mm', variant: 'Metralhadora de uso geral alimentada por fita, camisa perfurada e caixa de 120',
+    damage: 52, pellets: 1, rpm: 820, auto: true, spread: 0.042, adsSpread: 0.013,
+    recoil: 1.0, recoilH: 0.9, mag: 120, reserve: 480, reload: 5.4, range: 30, maxRange: 80,
+    headMult: 2.2, pierce: 2, moveMult: 0.8, adsFov: 0.8, ramp: { per: 0.02, max: 0.6, reset: 0.3 },
+    tierNames: ['Ravager Mk I', 'Ravager Mk II', 'Devastador'],
+  },
+  // Classic turn-bolt hunting rifle with a 4x scope, loaded through the top with a stripper clip.
+  huntsman: {
+    id: 'huntsman', name: 'Huntsman .30-06', category: 'sniper', rarity: 'rare', boxWeight: 7, family: 'sniper',
+    caliber: '.30-06 Springfield', variant: 'Ferrolho rotativo clássico, coronha de nogueira, luneta 4x, carregado por pente',
+    damage: 300, pellets: 1, rpm: 50, auto: false, spread: 0.05, adsSpread: 0.0,
+    recoil: 6, recoilH: 1.0, mag: 5, reserve: 35, reload: 2.8, range: 70, maxRange: 140,
+    headMult: 3.6, pierce: 3, moveMult: 0.87, adsFov: 0.34, scope: true,
+    tierNames: ['Huntsman Mk I', 'Huntsman Mk II', 'Caçador de Almas'],
+  },
+  // Semi-automatic .50 anti-materiel rifle: punches through a whole line of the horde.
+  bastion: {
+    id: 'bastion', name: 'Bastion .50', category: 'sniper', rarity: 'epic', boxWeight: 5.5, family: 'sniper',
+    caliber: '.50 BMG', variant: 'Antimaterial semiautomático, freio de boca duplo, bipé e carregador de 10',
+    damage: 340, pellets: 1, rpm: 90, auto: false, spread: 0.07, adsSpread: 0.0,
+    recoil: 8.5, recoilH: 1.6, mag: 10, reserve: 40, reload: 3.4, range: 90, maxRange: 160,
+    headMult: 3.5, pierce: 6, moveMult: 0.8, adsFov: 0.3, scope: true,
+    tierNames: ['Bastion Mk I', 'Bastion Mk II', 'Fortaleza'],
+  },
+  // Engraved straight-pull precision rifle in a laminated thumbhole stock: fastest bolt, heaviest hit.
+  requiem: {
+    id: 'requiem', name: 'Requiem 7mm', category: 'sniper', rarity: 'legendary', boxWeight: 2.5, family: 'sniper',
+    caliber: '7 mm Rem. Mag.', variant: 'Ferrolho linear (straight-pull), coronha laminada thumbhole, báscula gravada',
+    damage: 520, pellets: 1, rpm: 75, auto: false, spread: 0.05, adsSpread: 0.0,
+    recoil: 6.5, recoilH: 1.0, mag: 5, reserve: 40, reload: 2.9, range: 100, maxRange: 180,
+    headMult: 4.5, pierce: 6, moveMult: 0.88, adsFov: 0.28, scope: true,
+    tierNames: ['Requiem Mk I', 'Requiem Mk II', 'Missa dos Mortos'],
+  },
+  // Trench pump gun: perforated heat shield and bayonet lug; harder hitting than the Breacher.
+  trench: {
+    id: 'trench', name: 'Trench 12', category: 'shotgun', rarity: 'rare', boxWeight: 8, family: 'shotgun', wallCost: 1650,
+    caliber: '12 ga 00 Buck', variant: 'Pump de trincheira com cão exposto, guarda-calor perfurado e ressalto de baioneta',
+    damage: 46, pellets: 8, rpm: 85, auto: false, spread: 0.08, adsSpread: 0.062,
+    recoil: 6, recoilH: 1.5, mag: 6, reserve: 54, reload: 0.45, shellReload: 0.45, range: 8, maxRange: 26,
+    headMult: 1.6, pierce: 0, moveMult: 0.95, adsFov: 0.9, tierNames: ['Trench Mk I', 'Trench Mk II', 'Terra de Ninguém'],
+  },
+  // Side-by-side double: two barrels, two shots back to back, both reloaded at once.
+  ferryman: {
+    id: 'ferryman', name: 'Ferryman SxS', category: 'shotgun', rarity: 'rare', boxWeight: 8, family: 'shotgun', wallCost: 1200,
+    caliber: '12 ga 00 Buck', variant: 'Paralela de canos lado a lado, abertura basculante, extratores e dois gatilhos',
+    damage: 52, pellets: 9, rpm: 240, auto: false, spread: 0.1, adsSpread: 0.08,
+    recoil: 7, recoilH: 1.8, mag: 2, reserve: 40, reload: 2.3, range: 7, maxRange: 22,
+    headMult: 1.6, pierce: 0, moveMult: 0.97, adsFov: 0.9, tierNames: ['Ferryman Mk I', 'Ferryman Mk II', 'Barqueiro'],
+  },
+  // Inertia-driven semi-automatic with a tube magazine: fast follow-ups and quick loading.
+  vanguard: {
+    id: 'vanguard', name: 'Vanguard SA-12', category: 'shotgun', rarity: 'epic', boxWeight: 5.5, family: 'shotgun',
+    caliber: '12 ga 00 Buck', variant: 'Semiautomática por inércia, tubo de 8, coronha ajustável e porta-cartuchos lateral',
+    damage: 38, pellets: 8, rpm: 200, auto: false, spread: 0.075, adsSpread: 0.055,
+    recoil: 4.2, recoilH: 1.3, mag: 8, reserve: 64, reload: 0.36, shellReload: 0.36, range: 9, maxRange: 28,
+    headMult: 1.6, pierce: 0, moveMult: 0.94, adsFov: 0.88, tierNames: ['Vanguard Mk I', 'Vanguard Mk II', 'Linha de Frente'],
+  },
+  // Engraved lever-action 10 gauge: the heaviest shotgun shell in the game, pellets that tear through.
+  deadwood: {
+    id: 'deadwood', name: 'Deadwood 10', category: 'shotgun', rarity: 'legendary', boxWeight: 2.5, family: 'shotgun',
+    caliber: '10 ga Magnum', variant: 'Shotgun de alavanca com báscula gravada, coronha de nogueira e carga pela janela',
+    damage: 64, pellets: 9, rpm: 120, auto: false, spread: 0.07, adsSpread: 0.05,
+    recoil: 6.5, recoilH: 1.6, mag: 7, reserve: 56, reload: 0.42, shellReload: 0.42, range: 10, maxRange: 30,
+    headMult: 1.7, pierce: 1, moveMult: 0.94, adsFov: 0.9, tierNames: ['Deadwood Mk I', 'Deadwood Mk II', 'Madeira Morta'],
+  },
+  // Semi-automatic service rifle fed by an eight-round en-bloc clip that pings out when empty.
+  garrison: {
+    id: 'garrison', name: 'Garrison M1', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'rifle', wallCost: 1600, enbloc: true,
+    caliber: '.30-06 Springfield', variant: 'Fuzil semiautomático de serviço, clipe en-bloc de 8, coronha de nogueira',
+    damage: 118, pellets: 1, rpm: 330, auto: false, spread: 0.018, adsSpread: 0.0018,
+    recoil: 2.8, recoilH: 0.5, mag: 8, reserve: 96, reload: 2.0, range: 40, maxRange: 100,
+    headMult: 2.8, pierce: 2, moveMult: 0.93, adsFov: 0.72, tierNames: ['Garrison Mk I', 'Garrison Mk II', 'Guarnição Final'],
+  },
+  // Bullpup automatic rifle with an integrated optic: compact, steady and accurate.
+  talon: {
+    id: 'talon', name: 'Talon BPR', category: 'ar', rarity: 'epic', boxWeight: 5.5, family: 'rifle',
+    caliber: '5,56×45 mm', variant: 'Bullpup automático com luneta integrada 1,5x e punho frontal rebatível',
+    damage: 64, pellets: 1, rpm: 700, auto: true, spread: 0.024, adsSpread: 0.004,
+    recoil: 1.0, recoilH: 0.4, mag: 30, reserve: 210, reload: 2.3, range: 34, maxRange: 90,
+    headMult: 2.6, pierce: 1, moveMult: 0.93, adsFov: 0.7, tierNames: ['Talon Mk I', 'Talon Mk II', 'Garra Negra'],
+  },
+  // Milled-receiver Kalashnikov with wood furniture: hard-hitting, with a strong climbing recoil.
+  ak47: {
+    id: 'ak47', name: 'AK-47', category: 'ar', rarity: 'epic', boxWeight: 5.5, family: 'ak',
+    caliber: '7,62×39 mm', variant: 'AK-47 Tipo 3, receptor fresado, guarda-mão e coronha de madeira, carregador curvo de 30',
+    damage: 72, pellets: 1, rpm: 600, auto: true, spread: 0.03, adsSpread: 0.006,
+    recoil: 1.5, recoilH: 0.7, mag: 30, reserve: 180, reload: 2.4, range: 30, maxRange: 85,
+    headMult: 2.6, pierce: 1, moveMult: 0.92, adsFov: 0.78, ramp: { per: 0.05, max: 0.7, reset: 0.3 },
+    tierNames: ['AK-47 Mk I', 'AK-47 Mk II', 'Kalash Rubro'],
+  },
+  // Brazilian paratrooper FAL: folding skeleton stock, 20-round 7.62 NATO magazine.
+  parafal: {
+    id: 'parafal', name: 'Parafal M964A1', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'parafal', wallCost: 1900,
+    caliber: '7,62×51 mm NATO', variant: 'IMBEL M964A1 MD1 ParaFAL: coronha esqueletada rebatível, alça de transporte, carregador de 20',
+    damage: 76, pellets: 1, rpm: 520, auto: true, spread: 0.03, adsSpread: 0.005,
+    recoil: 1.9, recoilH: 0.6, mag: 20, reserve: 140, reload: 2.5, range: 35, maxRange: 95,
+    headMult: 2.6, pierce: 1, moveMult: 0.92, adsFov: 0.76, tierNames: ['Parafal Mk I', 'Parafal Mk II', 'Boina Negra'],
+  },
+  // SCAR heavy pattern in flat dark earth: accurate 7.62 with a quick reload.
+  scar: {
+    id: 'scar', name: 'SCAR-H', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'scar', wallCost: 2000,
+    caliber: '7,62×51 mm NATO', variant: 'SCAR-H (Mk 17) cor areia, coronha rebatível, alavanca de manejo à esquerda, carregador de 20',
+    damage: 74, pellets: 1, rpm: 540, auto: true, spread: 0.026, adsSpread: 0.0045,
+    recoil: 1.7, recoilH: 0.5, mag: 20, reserve: 140, reload: 2.3, range: 35, maxRange: 95,
+    headMult: 2.6, pierce: 1, moveMult: 0.93, adsFov: 0.76, tierNames: ['SCAR-H Mk I', 'SCAR-H Mk II', 'Cicatriz'],
+  },
+  // Lever-action saddle carbine: precise, steady cadence, loaded round by round through the gate.
+  frontier: {
+    id: 'frontier', name: 'Frontier Carbine', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'repeater', wallCost: 1100,
+    caliber: '.44-40 WCF', variant: 'Carabina de alavanca com receptor de aço, anel de sela e portinhola lateral',
+    damage: 160, pellets: 1, rpm: 115, auto: false, spread: 0.02, adsSpread: 0.0015,
+    recoil: 3.2, recoilH: 0.6, mag: 10, reserve: 70, reload: 0.38, shellReload: 0.38, range: 35, maxRange: 90,
+    headMult: 3.2, pierce: 2, moveMult: 0.96, adsFov: 0.78, tierNames: ['Frontier Mk I', 'Frontier Mk II', 'Fronteira Sangrenta'],
+  },
+  // Slide-action rifle: the pump cycles faster than a lever.
+  pilgrim: {
+    id: 'pilgrim', name: 'Pilgrim Slide', category: 'ar', rarity: 'epic', boxWeight: 5.5, family: 'repeater',
+    caliber: '.44-40 WCF', variant: 'Rifle de ação por bomba (slide-action) com cano octogonal e telha de madeira estriada',
+    damage: 170, pellets: 1, rpm: 150, auto: false, spread: 0.018, adsSpread: 0.0014,
+    recoil: 3.0, recoilH: 0.6, mag: 12, reserve: 84, reload: 0.36, shellReload: 0.36, range: 38, maxRange: 95,
+    headMult: 3.2, pierce: 2, moveMult: 0.95, adsFov: 0.76, tierNames: ['Pilgrim Mk I', 'Pilgrim Mk II', 'Peregrino'],
+  },
+  // Engraved brass-frame lever rifle with a long tube loaded from the front.
+  goldcrest: {
+    id: 'goldcrest', name: 'Goldcrest Repeater', category: 'ar', rarity: 'legendary', boxWeight: 2.5, family: 'repeater',
+    caliber: '.44 Henry', variant: 'Rifle de alavanca com báscula de latão gravada, cano octogonal e tubo carregado pela frente',
+    damage: 210, pellets: 1, rpm: 160, auto: false, spread: 0.016, adsSpread: 0.0012,
+    recoil: 3.2, recoilH: 0.6, mag: 15, reserve: 105, reload: 0.34, shellReload: 0.34, range: 40, maxRange: 100,
+    headMult: 3.5, pierce: 3, moveMult: 0.95, adsFov: 0.76, tierNames: ['Goldcrest Mk I', 'Goldcrest Mk II', 'Coroa Dourada'],
+  },
+  // Compact submachine gun fed through the pistol grip, with a folding stock.
+  viper: {
+    id: 'viper', name: 'Viper 9', category: 'smg', rarity: 'rare', boxWeight: 8, family: 'smg', wallCost: 1150,
+    caliber: '9×19 mm', variant: 'Submetralhadora compacta de chapa estampada, carregador no punho e coronha rebatível',
+    damage: 40, pellets: 1, rpm: 780, auto: true, spread: 0.032, adsSpread: 0.011,
+    recoil: 0.9, recoilH: 0.5, mag: 32, reserve: 192, reload: 1.95, range: 15, maxRange: 48,
+    headMult: 2.5, pierce: 0, moveMult: 1.0, adsFov: 0.85, ramp: { per: 0.05, max: 0.6, reset: 0.25 },
+    tierNames: ['Viper Mk I', 'Viper Mk II', 'Víbora Negra'],
+  },
+  // Integrally suppressed roller-delayed SMG: quiet and accurate.
+  hush: {
+    id: 'hush', name: 'Hush SD9', category: 'smg', rarity: 'epic', boxWeight: 5.5, family: 'smg', suppressed: true,
+    caliber: '9×19 mm', variant: 'Submetralhadora com supressor integral, ferrolho retardado por roletes e tubo de manejo',
+    damage: 46, pellets: 1, rpm: 800, auto: true, spread: 0.026, adsSpread: 0.008,
+    recoil: 0.75, recoilH: 0.35, mag: 30, reserve: 210, reload: 2.1, range: 18, maxRange: 52,
+    headMult: 2.8, pierce: 0, moveMult: 1.0, adsFov: 0.84, ramp: { per: 0.04, max: 0.5, reset: 0.25 },
+    tierNames: ['Hush Mk I', 'Hush Mk II', 'Silêncio Eterno'],
+  },
+  // Drum-fed wartime SMG with a wood stock and a perforated jacket: 71 rounds at a furious rate.
+  tempest: {
+    id: 'tempest', name: 'Tempest 71', category: 'smg', rarity: 'legendary', boxWeight: 2.5, family: 'smg',
+    caliber: '7,62×25 mm', variant: 'Submetralhadora de tambor (71) com coronha de madeira e camisa perfurada',
+    damage: 44, pellets: 1, rpm: 1000, auto: true, spread: 0.036, adsSpread: 0.012,
+    recoil: 0.9, recoilH: 0.6, mag: 71, reserve: 284, reload: 2.9, range: 15, maxRange: 48,
+    headMult: 2.6, pierce: 1, moveMult: 0.97, adsFov: 0.84, ramp: { per: 0.035, max: 0.7, reset: 0.25 },
+    tierNames: ['Tempest Mk I', 'Tempest Mk II', 'Tormenta'],
+  },
+  // 1928 pattern Thompson: finned barrel, Cutts compensator, vertical foregrip, 30-round stick.
+  thompson: {
+    id: 'thompson', name: 'Thompson M1928', category: 'smg', rarity: 'rare', boxWeight: 8, family: 'thompson', wallCost: 1700,
+    caliber: '.45 ACP', variant: 'Thompson M1928A1: cano aletado, compensador Cutts, punho frontal vertical, carregador reto de 30',
+    damage: 54, pellets: 1, rpm: 640, auto: true, spread: 0.03, adsSpread: 0.011,
+    recoil: 1.15, recoilH: 0.55, mag: 30, reserve: 180, reload: 2.2, range: 16, maxRange: 50,
+    headMult: 2.5, pierce: 0, moveMult: 0.97, adsFov: 0.84, ramp: { per: 0.05, max: 0.8, reset: 0.25 },
+    tierNames: ['Thompson Mk I', 'Thompson Mk II', 'Máquina de Escrever de Chicago'],
+  },
 };
 
 export const WEAPON_IDS = Object.keys(WEAPONS);
+/** The revolver line (box tiers rare / epic / legendary plus Vega's own). */
+export const REVOLVER_IDS = ['drifter', 'undertaker', 'sovereign', 'lodestar'] as const;
+
+/** The pistol line added with the survivors' own sidearms (wall / Ossian / Marlow). */
+export const PISTOL_IDS = ['marshal', 'wraith', 'lancet'] as const;
+
+/** The arsenal expansion, by family (bazooka, machine guns, precision rifles, shotguns, rifles,
+ * repeaters, AK-47, Parafal, submachine guns, SCAR, Thompson). */
+export const EXPANSION_IDS = [
+  'bazooka', 'bulwark', 'ravager', 'huntsman', 'bastion', 'requiem', 'trench', 'ferryman', 'vanguard', 'deadwood',
+  'garrison', 'talon', 'frontier', 'pilgrim', 'goldcrest', 'ak47', 'parafal', 'viper', 'hush', 'tempest', 'scar', 'thompson',
+] as const;
+
+/** Sidearm each survivor starts (and respawns) with. */
+const STARTING_WEAPON: Partial<Record<CharacterId, string>> = { vega: 'lodestar', ossian: 'wraith', marlow: 'lancet' };
+export function startingWeapon(character: CharacterId): string {
+  return STARTING_WEAPON[character] ?? 'warden';
+}
+/** Whether a survivor may receive / hold a weapon (character-bound weapons belong to one survivor). */
+export function canUseWeapon(character: CharacterId, id: string): boolean {
+  const d = WEAPONS[id];
+  return !!d && (!d.exclusive || d.exclusive === character);
+}
+/** Weapons the mystery box may offer this survivor: in the box, usable by them and not already held. */
+export function boxPool(character: CharacterId, owned: readonly string[]): WeaponDef[] {
+  return Object.values(WEAPONS).filter((w) => w.boxWeight > 0 && !w.exclusive && canUseWeapon(character, w.id) && !owned.includes(w.id));
+}
 
 /** Pack-a-punch style upgrade tiers (index 0 = base weapon). */
 export const TIER_MULT = [
@@ -182,6 +491,15 @@ export function tierReserve(def: WeaponDef, tier: number, ammoMult = 1): number 
 export function fireInterval(def: WeaponDef, tier: number): number {
   return 60 / (def.rpm * TIER_MULT[tier].rpm);
 }
+/** Hand-cycled action after a shot (pump, bolt, lever) lasting `base` s, shortened to fit the fire interval. */
+export function actionCycle(def: WeaponDef, tier: number, base: number): number {
+  return Math.min(base, fireInterval(def, tier) * 0.92);
+}
+/** Recoil / spread multiplier of the `n`-th consecutive shot (0 = first) for guns with a ramp. */
+export function rampMult(def: WeaponDef, n: number): number {
+  return def.ramp ? 1 + Math.min(def.ramp.max, Math.max(0, n) * def.ramp.per) : 1;
+}
+
 /** Ammo refill cost at a wall buy. */
 export function ammoCost(def: WeaponDef, tier: number): number {
   if (tier > 0) return 4500;

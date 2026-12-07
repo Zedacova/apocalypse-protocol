@@ -75,3 +75,14 @@ O servidor valida formato, cadência de tiro, origem do disparo, proximidade das
 velocidade de movimento (teleporte/speed hack geram correção). Mensagens com campos extras são descartadas.
 
 No modo solo a mesma `Simulation` roda no navegador (sem servidor), garantindo comportamento idêntico.
+
+## Hospedar num VPS Ubuntu (ex.: aaPanel)
+
+No terminal do servidor, como root:
+
+```bash
+git clone https://github.com/Zedacova/apocalypse-protocol /www/wwwroot/jogo
+bash /www/wwwroot/jogo/deploy/instalar.sh
+```
+
+O script instala o Node 22 se faltar, monta o jogo e cria o serviço `apocalypse` (porta 8080, liga sozinho no boot e reinicia se cair). Para atualizar depois: `atualizar-jogo`.

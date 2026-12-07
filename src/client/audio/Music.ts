@@ -4,16 +4,21 @@
  * - Menu, lobby, settings and results: MENU_TRACK.
  * - Inside a match: the track ROUND_PLAYLIST assigns to the current round, through the rounds and the calm
  *   between them (softer during a round, a little louder between rounds). Moving into another range of the
- *   playlist crossfades to its track; a range with no track (null) fades the music out.
+ *   playlist crossfades to its track; a range with no track fades the music out.
+ * - A range with several tracks plays them in rotation: when one reaches its ending, the next starts over
+ *   its ring-out (first, second, first...), through rounds and calm alike. Each match starts the rotation
+ *   from its first track.
  * - Loading a match fades the menu out; a match always starts its track from the beginning, and coming back
  *   to the menu restarts the menu track.
  *
  * To add a track: put the mp3 in assets/music, add it to TRACKS (loudness from
- * `ffmpeg -i file.mp3 -af ebur128 -f null -`) and give it a range in ROUND_PLAYLIST.
+ * `ffmpeg -i file.mp3 -af ebur128 -f null -`) and give it a range (or a place in a rotation) in ROUND_PLAYLIST.
  */
 import { PHASE_ACTIVE, PHASE_INTERMISSION, PHASE_OVER, PHASE_PREGAME } from '../../shared/protocol';
 import lastShelterUrl from '../assets/music/the-last-shelter.mp3?url';
 import stillnessUrl from '../assets/music/stillness-between-the-stones.mp3?url';
+import ironMawUrl from '../assets/music/iron-maw-closing.mp3?url';
+import heavySteelUrl from '../assets/music/beneath-the-heavy-steel.mp3?url';
 import { Soundtrack, type MoodOptions, type MusicMood } from './Soundtrack';
 
 export const TRACKS = {
@@ -21,26 +26,42 @@ export const TRACKS = {
   lastShelter: new Soundtrack(lastShelterUrl, 'The Last Shelter', { lufs: -13.3, tailDb: 9 }),
   // ends on a quiet coda that belongs to the piece: let it play, loop only under the final fade
   stillness: new Soundtrack(stillnessUrl, 'Stillness Between the Stones', { lufs: -11.8, tailDb: 24 }),
+  // both close on a decaying coda: the next track of the rotation enters under its last ~4 s
+  ironMaw: new Soundtrack(ironMawUrl, 'Iron Maw Closing', { lufs: -12.9, tailDb: 18 }),
+  heavySteel: new Soundtrack(heavySteelUrl, 'Beneath the Heavy Steel', { lufs: -13.4, tailDb: 18 }),
 };
 export type TrackId = keyof typeof TRACKS;
 
 export const MENU_TRACK: TrackId = 'stillness';
 
-/** Track of each range of rounds, by first round of the range (sorted); null = no music in that range. */
-export const ROUND_PLAYLIST: { from: number; track: TrackId | null }[] = [
-  { from: 1, track: 'lastShelter' }, // rodadas 1 a 5
-  { from: 6, track: null }, // sem faixa ainda: as próximas músicas entram aqui
+/**
+ * Tracks of each range of rounds, by first round of the range (sorted): one track loops, several play in
+ * rotation, none = no music in that range.
+ */
+export const ROUND_PLAYLIST: { from: number; tracks: TrackId[] }[] = [
+  { from: 1, tracks: ['lastShelter'] }, // rodadas 1 a 5
+  { from: 6, tracks: ['ironMaw', 'heavySteel'] }, // da rodada 6 em diante: as duas se alternam
 ];
 
-export function trackForRound(round: number): TrackId | null {
-  let id: TrackId | null = ROUND_PLAYLIST[0].track;
-  for (const r of ROUND_PLAYLIST) if (Math.max(1, round) >= r.from) id = r.track;
-  return id;
+export function tracksForRound(round: number): TrackId[] {
+  let ids = ROUND_PLAYLIST[0].tracks;
+  for (const r of ROUND_PLAYLIST) if (Math.max(1, round) >= r.from) ids = r.tracks;
+  return ids;
 }
+
+/** the track that opens the range of this round (null = silence) */
+export function trackForRound(round: number): TrackId | null { return tracksForRound(round)[0] ?? null; }
 
 class MusicDirector {
   private active: TrackId | null = null;
   private freshMatch = false;
+  /** tracks of the current range and which of them is playing */
+  private rotation: TrackId[] = [];
+  private turn = 0;
+
+  constructor() {
+    for (const [id, t] of Object.entries(TRACKS) as [TrackId, Soundtrack][]) t.handoff = (when) => this.next(id, when);
+  }
 
   attach(ctx: AudioContext, dest: AudioNode) { for (const t of Object.values(TRACKS)) t.attach(ctx, dest); }
 
@@ -61,18 +82,36 @@ class MusicDirector {
   match(round: number, phase: number) {
     if (phase === PHASE_OVER) { this.play(null, 'silent'); return; }
     const mood: MusicMood = phase === PHASE_ACTIVE ? 'round' : phase === PHASE_INTERMISSION || phase === PHASE_PREGAME ? 'calm' : 'silent';
-    const id = trackForRound(round);
+    const list = tracksForRound(round);
     const restart = this.freshMatch;
     this.freshMatch = false;
+    if (restart || list.length !== this.rotation.length || list.some((t, i) => t !== this.rotation[i])) { this.rotation = list; this.turn = 0; }
+    const id = list[this.turn] ?? null;
     if (!id) { this.play(null, 'silent'); return; }
+    // the rest of the rotation must be decoded before the current track reaches its ending
+    if (list.length > 1) for (const t of list) void TRACKS[t].load();
     this.play(id, mood, restart ? { restart: true } : {});
+  }
+
+  /** a track of the rotation reaches its ending: start the next one over its ring-out */
+  private next(from: TrackId, when: number): boolean {
+    if (this.active !== from || this.rotation.length < 2 || this.rotation[this.turn] !== from) return false;
+    const turn = (this.turn + 1) % this.rotation.length;
+    const to = this.rotation[turn];
+    if (!TRACKS[to].startAt(when, TRACKS[from].currentMood)) return false;
+    this.turn = turn;
+    this.active = to;
+    return true;
   }
 
   private play(id: TrackId | null, mood: MusicMood, opts: MoodOptions = {}) {
     this.active = mood === 'silent' ? null : id;
+    // a ring-out left by the rotation keeps playing under the next track; any other change silences it
+    const inRotation = mood !== 'silent' && id !== null && this.rotation.includes(id);
     for (const [tid, t] of Object.entries(TRACKS) as [TrackId, Soundtrack][]) {
       if (tid === id && mood !== 'silent') t.setMood(mood, opts);
-      else t.setMood('silent');
+      else if (inRotation && this.rotation.includes(tid)) t.setMood('silent');
+      else t.hush();
     }
   }
 }

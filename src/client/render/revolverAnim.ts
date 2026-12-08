@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import type { PartPoint, RevolverRig, WeaponModel } from './weaponModels';
 
+/** A reload the server reports finished while the animation is at most this far behind (s) is played out... */
+export const FINISH_MAX_BEHIND = 0.6;
+/** ...in this long (s), so the last mechanical sounds (seat, bolt, close) are never cut by frame-rate lag. */
+export const FINISH_CATCH_UP = 0.18;
+
 /**
  * Revolver choreography for the first-person view. Every revolver shares the timing helpers but
  * plays its own mechanism:
@@ -53,6 +58,8 @@ export class RevolverAnim {
   private cockedAfter = true;
   private reloadT = -1;
   private reloadDur = 1;
+  /** >1 while catching up with a reload the server already finished */
+  private reloadRate = 1;
   private reloadN = 6;
   private inspectT = -1;
   private drawT = -1;
@@ -86,7 +93,7 @@ export class RevolverAnim {
   }
   dryFire() { this.fire(); this.dry = true; }
   startReload(duration: number, rounds: number) {
-    this.reloadT = 0; this.prevT = 0;
+    this.reloadT = 0; this.prevT = 0; this.reloadRate = 1;
     this.reloadDur = Math.max(0.3, duration);
     this.reloadN = Math.max(1, Math.min(this.rig.chambers, Math.round(rounds) || this.rig.chambers));
     this.inspectT = -1; this.drawT = -1;
@@ -95,6 +102,13 @@ export class RevolverAnim {
       this.gateCyl0 = this.alignTo(this.rig.gateChamber, this.cylT);
       this.cylT = this.gateCyl0;
     }
+  }
+  /** The server finished the reload: play the last few frames quickly (keeping their foley) or stop if far behind. */
+  finishReload() {
+    if (this.reloadT < 0) return;
+    const left = (1 - this.reloadT) * this.reloadDur;
+    if (left > FINISH_MAX_BEHIND) { this.cancelReload(); return; }
+    this.reloadRate = Math.max(1, left / FINISH_CATCH_UP);
   }
   cancelReload() {
     if (this.reloadT < 0) return;
@@ -133,7 +147,8 @@ export class RevolverAnim {
     return best;
   }
 
-  update(dt: number) {
+  /** `clock`: real time elapsed (the reload follows the server's clock even through slow frames) */
+  update(dt: number, clock = dt) {
     const P = this.pose, r = this.rig, m = this.m;
     P.p = [0, 0, 0]; P.r = [0, 0, 0]; P.left = null; P.leftAmt = 0; P.prop = null; P.propAt = 'hand'; P.propCount = 0; P.propSpin = 0;
     P.ejects = 0; P.twirl = 0; P.cues = [];
@@ -154,7 +169,7 @@ export class RevolverAnim {
     } else hammer = r.hammerCock * (1 - ease(seg(this.hamT, 0, this.dry ? 0.09 : 0.045))) * (this.hamT < 0.09 ? 1 : 0);
     // ------------------------------------------------------------------ reload
     if (this.reloadT >= 0) {
-      this.reloadT += dt / this.reloadDur;
+      this.reloadT += clock * this.reloadRate / this.reloadDur;
       const t = Math.min(1, this.reloadT), pt = this.prevT;
       this.prevT = t;
       const tilt = (k: number, rz: number, rx: number, px: number, py: number) => { const a = hold(t, 0, 0.1, 0.86, 1) * k; P.r[2] += rz * a; P.r[0] += rx * a; P.p[0] -= px * a; P.p[1] -= py * a; };
@@ -204,11 +219,15 @@ export class RevolverAnim {
           else if (ph < 0.62) { P.left = 'pocket'; P.leftAmt = hold(ph, 0.3, 0.42, 0.5, 0.62); P.prop = ph > 0.45 ? 'round' : null; }
           else { P.left = cylP; P.leftAmt = hold(ph, 0.6, 0.7, 0.84, 0.98); P.prop = ph < 0.8 ? 'round' : null; P.propAt = ph > 0.72 ? 'cyl' : 'hand'; }
           if (ph > 0.24 && ph < 0.8) this.visible[gi] = false;
-          const pu = seg(pt, pre, 1 - post) * n, pk = Math.min(n - 1, Math.floor(pu)), pph = pu - pk;
-          const same = pk === k;
-          if ((same && pph < 0.24 && ph >= 0.24) || (!same && ph >= 0.24)) { this.eject(1, 1, -0.3, 0.4); P.cues.push('case'); }
-          if ((same && pph < 0.8 && ph >= 0.8) || (!same && ph >= 0.8)) { this.visible[gi] = true; P.cues.push('round'); }
-          if ((same && pph < 0.88 && ph >= 0.88) || (!same && ph >= 0.88)) { this.cylT = this.gateCyl0 + this.dir * this.step * (k + 1); P.cues.push('index'); }
+        }
+        // every round mark crossed since the last frame, in order: a slow frame (or the catch-up after the server
+        // finished the reload) can span several rounds, and none of their sounds may be skipped
+        const pu = seg(pt, pre, 1 - post) * n;
+        for (let j = Math.max(0, Math.floor(pu)); j <= k; j++) {
+          const hit = (f: number) => pu < j + f && u >= j + f;
+          if (hit(0.24)) { this.eject(1, 1, -0.3, 0.4); P.cues.push('case'); }
+          if (hit(0.8)) { this.visible[this.atGate()] = true; P.cues.push('round'); }
+          if (hit(0.88)) { this.cylT = this.gateCyl0 + this.dir * this.step * (j + 1); P.cues.push('index'); }
         }
         if (crossed(pt, t, pre)) P.cues.push('open');
         if (crossed(pt, t, 1 - post * 0.5)) { P.cues.push('close'); this.cylT = this.alignTo(Math.PI / 2, this.cylT); }

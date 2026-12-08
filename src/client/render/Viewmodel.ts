@@ -6,7 +6,7 @@ import { rbox } from './rig';
 import { Facets } from './lowpoly';
 import { SURVIVOR_LOOKS, survivorHand } from './survivorModel';
 import { buildWeapon, type AnimKind, type WeaponModel } from './weaponModels';
-import { RevolverAnim, partPoint, type PropKind } from './revolverAnim';
+import { FINISH_MAX_BEHIND, FINISH_CATCH_UP, RevolverAnim, partPoint, type PropKind } from './revolverAnim';
 
 export const VM_LAYER = 1;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -105,6 +105,8 @@ export class Viewmodel {
   private shake = new THREE.Vector3();
   private reloadT = -1;
   private reloadDur = 1;
+  /** >1 while catching up with a reload the server already finished */
+  private reloadRate = 1;
   private reloadShell = false;
   private emptyReload = false;
   /** rounds going in on this reload (single-loading long guns animate each one) */
@@ -345,12 +347,24 @@ export class Viewmodel {
   /** `rounds`: cartridges going in (single-loading revolvers animate each one). */
   reload(duration: number, shell: boolean, rounds = 0) {
     if (this.rev) { this.rev.startReload(duration, rounds); this.inspectT = -1; return; }
-    this.reloadT = 0; this.reloadDur = Math.max(0.3, duration); this.reloadShell = shell;
+    this.reloadT = 0; this.reloadRate = 1; this.reloadDur = Math.max(0.3, duration); this.reloadShell = shell;
     this.emptyReload = this.ammo <= 0;
     this.reloadRounds = rounds; this.reloadPrevT = 0;
     this.cylBase = this.cylTarget;
     this.inspectT = -1; this.cycleT = -1;
   }
+  /**
+   * The server finished the reload. If the animation is only slightly behind (slow frames, snapshot timing) it
+   * plays out its last part quickly, still cueing its foley; far behind, it stops like an interrupted reload.
+   */
+  finishReload() {
+    if (this.rev) { this.rev.finishReload(); return; }
+    if (this.reloadT < 0) return;
+    const left = (1 - this.reloadT) * this.reloadDur;
+    if (left > FINISH_MAX_BEHIND) { this.cancelReload(); return; }
+    this.reloadRate = Math.max(1, left / FINISH_CATCH_UP);
+  }
+  get reloading() { return this.reloadT >= 0 || !!this.rev?.reloading; }
   cancelReload() {
     this.rev?.cancelReload();
     this.reloadT = -1;
@@ -387,7 +401,8 @@ export class Viewmodel {
     return out.applyQuaternion(this.root.getWorldQuaternion(new THREE.Quaternion()));
   }
 
-  update(dt: number, inp: VmInput) {
+  /** `clock`: real time elapsed this frame (dt is clamped for the motion; the reload follows the server clock) */
+  update(dt: number, inp: VmInput, clock = dt) {
     this.time += dt;
     const m = this.model;
     const H = m ? this.H : HANDLING.rifle;
@@ -463,12 +478,14 @@ export class Viewmodel {
     let boltRot = 0, boltBack = 0, slideHeld = -1;
     let leverOpen = 0, breechOpen = 0, pumpBack = 0, collar = 0, magRot = 0, leftMix = 0, roundHeld = false;
     if (this.reloadT >= 0 && m) {
-      this.reloadT += dt / this.reloadDur;
+      this.reloadT += clock * this.reloadRate / this.reloadDur;
       const t = Math.min(1, this.reloadT);
       if (this.reloadT >= 1) { this.reloadT = -1; this.locked = false; }
       const R = this.reloadPose(m, t);
       // frame-exact foley and case ejection of the long-gun choreography
-      for (const [at, cue] of R.marks) if (this.reloadPrevT < at && t >= at) { if (cue === 'case') this.ejects++; else this.cue(cue); }
+      // (in time order: a slow frame or the catch-up after the server finished can cross several at once)
+      const crossed = R.marks.filter(([at]) => this.reloadPrevT < at && t >= at).sort((a, b) => a[0] - b[0]);
+      for (const [, cue] of crossed) { if (cue === 'case') this.ejects++; else this.cue(cue); }
       this.reloadPrevT = t;
       leverOpen = R.lever; breechOpen = R.breech; pumpBack = R.pump; collar = R.collar; magRot = R.magRot; leftMix = R.leftMix; roundHeld = R.round;
       pos.x += R.p[0]; pos.y += R.p[1]; pos.z += R.p[2];
@@ -536,7 +553,7 @@ export class Viewmodel {
       pos.y -= a * 0.15; rx -= a * 0.4;
     }
     // ---------------------------------------------------------------- revolver choreography
-    const RP = this.rev ? this.rev.update(dt) : null;
+    const RP = this.rev ? this.rev.update(dt, clock) : null;
     if (RP) {
       const k = 1 - ads * 0.85;
       pos.x += RP.p[0] * k; pos.y += RP.p[1] * k; pos.z += RP.p[2] * k;

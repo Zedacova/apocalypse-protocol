@@ -188,6 +188,9 @@ src/client/
                    (menu: "Stillness Between the Stones"; rodadas: "Iron Maw Closing" e "Beneath the Heavy Steel" se
                    alternando; chefão: "Titan at the Threshold"; fim de jogo: "Ameba Mode On"; loop encadeado, fades,
                    volume/silenciar nas configurações; nova faixa = entrada em TRACKS e ROUND_PLAYLIST de Music.ts)
+                   + Voice/voiceLines: falas gritadas dos sobreviventes (granada, queda, recarga, arma épica/lendária
+                   da caixa) com prioridade, variedade e voz espacial no multiplayer; gravações em assets/voice
+                   (roteiro e como gravar em docs/VOZES.md)
   ui/ e main.ts    HUD, menus, lobby, configurações, pausa, fim de jogo
 ```
 

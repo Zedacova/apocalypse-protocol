@@ -5,6 +5,7 @@ import type { LobbyPlayer, MatchSettings, ServerMsg } from '../shared/protocol';
 import { randomSeedString } from '../shared/rng';
 import { audio } from './audio/Audio';
 import { OVER_TRACK, music } from './audio/Music';
+import { voice } from './audio/Voice';
 import { Game, type MatchStats } from './game/Game';
 import { LocalTransport, WsTransport, type Transport } from './net/transport';
 import { survivorPortraits } from './render/portraits';
@@ -76,6 +77,9 @@ class App {
   get currentGame() { return this.game; }
   /** the music director (used by the automated browser checks) */
   get music() { return music; }
+  /** the survivors' voice director and the audio engine (used by the automated browser checks) */
+  get voice() { return voice; }
+  get audio() { return audio; }
 
   // ----------------------------------------------------------------- screens
   show(s: Screen): void {
@@ -360,6 +364,7 @@ class App {
         <label class="field"><span>Volume geral <b id="v-vol">${Math.round(p.volume * 100)}%</b></span><input type="range" id="vol" min="0" max="1" step="0.05" value="${p.volume}"></label>
         <label class="field"><span>Trilha sonora <b id="v-ost">${Math.round(p.soundtrack * 100)}%</b></span><input type="range" id="ost" min="0" max="1" step="0.05" value="${p.soundtrack}" ${p.soundtrackMuted ? 'disabled' : ''}></label>
         <div class="row between"><label class="check"><input type="checkbox" id="ost-mute" ${p.soundtrackMuted ? 'checked' : ''}> Silenciar trilha sonora</label><button class="btn small" id="ost-reset" type="button">Restaurar volume padrão</button></div>
+        <label class="field"><span>Falas dos personagens <small>(gritos com palavrões; 0% desliga)</small> <b id="v-voi">${Math.round(p.voices * 100)}%</b></span><input type="range" id="voi" min="0" max="1" step="0.05" value="${p.voices}"></label>
         <label class="field"><span>Ambiente e vinhetas <b id="v-mus">${Math.round(p.music * 100)}%</b></span><input type="range" id="mus" min="0" max="1" step="0.05" value="${p.music}"></label>
         <label class="field"><span>Qualidade gráfica ${this.game ? '<small>(aplica na próxima partida)</small>' : ''}</span><select id="q">
           <option value="0" ${p.quality === 0 ? 'selected' : ''}>Baixa — máximo desempenho</option>
@@ -378,6 +383,7 @@ class App {
     bind('fov', 'v-fov', (v) => v + '°', (v) => (p.fov = v));
     bind('vol', 'v-vol', (v) => Math.round(v * 100) + '%', (v) => (p.volume = v));
     bind('mus', 'v-mus', (v) => Math.round(v * 100) + '%', (v) => (p.music = v));
+    bind('voi', 'v-voi', (v) => Math.round(v * 100) + '%', (v) => (p.voices = v));
     bind('ost', 'v-ost', (v) => Math.round(v * 100) + '%', (v) => (p.soundtrack = v));
     const ost = $<HTMLInputElement>('#ost', this.ui), mute = $<HTMLInputElement>('#ost-mute', this.ui);
     mute.onchange = () => { p.soundtrackMuted = mute.checked; ost.disabled = mute.checked; this.applyPrefs(); };
@@ -398,6 +404,7 @@ class App {
     savePrefs(this.prefs);
     this.game?.applyPrefs(this.prefs);
     audio.setVolume(this.prefs.volume, this.prefs.music);
+    audio.setVoiceVolume(this.prefs.voices);
     music.setVolume(this.prefs.soundtrack, this.prefs.soundtrackMuted);
   }
 

@@ -15,6 +15,8 @@ import { ARSENAL_IDS, recordObtained } from '../arsenal';
 import { World } from '../../shared/world';
 import { audio, type EnvKind } from '../audio/Audio';
 import { music } from '../audio/Music';
+import { voice } from '../audio/Voice';
+import type { VoiceCategory } from '../audio/voiceLines';
 import type { Transport } from '../net/transport';
 import type { UserPrefs } from '../prefs';
 import { Effects } from '../render/effects';
@@ -124,6 +126,8 @@ export class Game {
   /** the survivor this client plays (picks their own starting sidearm) */
   private character: CharacterId;
   private reloadDur = 0;
+  /** characters whose voice takes were queued for decoding */
+  private voiceReady = new Set<string>();
   private recoilPitch = 0;
   private recoilYaw = 0;
   private ads = 0;
@@ -216,6 +220,10 @@ export class Game {
 
     const me = o.players.find((p) => p.id === o.you);
     this.character = me?.character ?? o.prefs.character;
+    // survivors' lines: fresh memory for this match, and the takes of everyone's voice decoded ahead
+    voice.reset();
+    voice.prepare(o.players.map((p) => p.character));
+    audio.setVoiceVolume(o.prefs.voices);
     this.vm = new Viewmodel(this.M, this.renderer.vmCamera, this.character);
     this.hud = new Hud(o.container);
     this.hud.onPick = (i) => this.t.send({ t: 'pick', index: i });
@@ -270,9 +278,11 @@ export class Game {
     this.prefs = p;
     this.renderer.setFov(p.fov);
     audio.setVolume(p.volume, p.music);
+    audio.setVoiceVolume(p.voices);
   }
 
   dispose() {
+    voice.silence();
     setRevolverEnvironment(null);
     this.gunEnv?.dispose();
     this.running = false;
@@ -378,6 +388,8 @@ export class Game {
     }
     this.remoteFoley(s);
     this.handleEvents(s.ev, s);
+    // this snapshot's shouts: one decision per speaker (the most important event wins)
+    voice.flush();
     this.pickups.sync(s.powerups, s.proj);
     if (s.stats && s.phase === PHASE_OVER && !this.overSent) {
       this.overSent = true;
@@ -416,12 +428,21 @@ export class Game {
     this.shake = Math.min(1, this.shake + amount);
   }
 
+  /** Report to the voice director that player `pid` has something to shout about (see Voice.ts). */
+  private shout(pid: number, category: VoiceCategory, s: Snapshot | null = this.latest) {
+    const p = s?.players.find((q) => q.id === pid);
+    if (!p) return;
+    voice.request({ key: 'p' + pid, character: p.ch, local: pid === this.myId }, category);
+  }
+
   /**
    * Other players' reloads and weapon switches, heard where they stand: a reload starting plays its positional
    * sequence (stopped if it is interrupted), a switch its holster / draw. Their weapons' sounds are baked ahead.
    */
   private remoteFoley(s: Snapshot) {
     for (const p of s.players) {
+      // each survivor's voice decoded ahead of their first shout (also late joiners, or audio unlocked late)
+      if (audio.ctx && !this.voiceReady.has(p.ch)) { this.voiceReady.add(p.ch); voice.prepare([p.ch]); }
       if (p.id === this.myId) {
         for (const w of p.w) if (!this.audioReady.has('me:' + w.id)) { this.audioReady.add('me:' + w.id); audio.prepareWeapon(w.id, true); }
         continue;
@@ -564,6 +585,12 @@ export class Game {
           break;
         }
         case 'buy':
+          // an epic or legendary gun out of the box: the survivor who took it celebrates
+          if (ev.what === 'box') {
+            const r = WEAPONS[ev.item]?.rarity;
+            if (r === 'legendary') this.shout(ev.p, 'LegendaryWeapon', s);
+            else if (r === 'epic') this.shout(ev.p, 'EpicWeapon', s);
+          }
           if (ev.p === me) {
             if (ev.what === 'perk' || ev.what === 'relic') {
               audio.perkJingle(ev.item);
@@ -628,6 +655,7 @@ export class Game {
         }
         case 'down': {
           const p = s.players.find((q) => q.id === ev.p);
+          this.shout(ev.p, 'Downed', s);
           if (ev.p === me) { audio.downed(); this.input.lmb = false; }
           else this.hud.message(`${p?.name ?? 'Aliado'} caiu! Segure E perto dele para reanimar`, '#ff6a5a');
           break;
@@ -682,6 +710,11 @@ export class Game {
           break;
         case 'throw':
           if (ev.p < 0) { const p = this.enemyPos(-ev.p); if (p) audio.roar(p, false); }
+          // another survivor's grenade (the local player already shouted when the key was pressed)
+          else if (ev.p !== me) this.shout(ev.p, 'Grenade', s);
+          break;
+        case 'reload':
+          this.shout(ev.p, 'Reload', s);
           break;
         case 'pick':
           if (ev.p === me) { audio.pick(); const u = UPGRADES[ev.up]; if (u) this.hud.message(`Mutação: ${u.name}`, '#b05cff'); }
@@ -1315,6 +1348,9 @@ export class Game {
       const d = tmpV.set(0, 0, -1).applyQuaternion(cam.quaternion);
       this.t.send({ t: 'grenade', ox: this.ctrl.x, oy: this.ctrl.y + this.ctrl.eye, oz: this.ctrl.z, dx: d.x, dy: d.y, dz: d.z });
       this.vm.throwGrenade();
+      // the shout goes with the throw itself, not a network round trip later
+      this.shout(this.myId, 'Grenade');
+      voice.flush();
     }
     // reload
     const w = me.w[slot];

@@ -14,6 +14,10 @@
  *    equal-power panning on weak machines, a glue compressor and a limiter on the master.
  *
  * Creatures, machines, stingers and ambience stay synthesised live (oscillators and filtered noise).
+ *
+ * Survivors' shouted lines (recordings, chosen by Voice.ts) go through their own voice bus: rumble cut, a
+ * presence lift so words stay clear over gunfire, gentle compression. The local player's lines are heard dry
+ * and close while the music dips under them; other players' lines sound from where they stand.
  */
 import { WEAPONS, actionCycle, fireInterval } from '../../shared/weapons';
 import { music } from './Music';
@@ -74,6 +78,13 @@ interface PlayOpts {
 }
 interface Pending { t: number; owner: string; weapon: string; cue: string; pos: Vec | null }
 
+/** another player's line being heard: its panner and propagation stages */
+interface SpeechVoice { owner: string; pan: PannerNode; lp: BiquadFilterNode; occ: GainNode; rv: GainNode; next: number; pos: Vec | null }
+/** voice bus level at 100% (takes are normalised to -14 dBFS speech level before it) */
+const VOICE_LEVEL = 0.9;
+/** music and ambience level under the local player's own line */
+const MUSIC_DIP = 0.55;
+
 const dist = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -98,6 +109,13 @@ export class Audio {
   private voices = 0;
   volume = 0.8;
   musicVolume = 0.6;
+  /** survivors' lines (0 = off) */
+  voiceVolume = 1;
+  private voiceBus!: GainNode;
+  /** music and ambience, dipped under the local player's own lines */
+  private voiceDip!: GainNode;
+  private duckUntil = 0;
+  private speech: SpeechVoice[] = [];
 
   bank: SoundBank | null = null;
   private probe: AudioProbe | null = null;
@@ -138,9 +156,17 @@ export class Audio {
     this.master.connect(glue).connect(lim).connect(ctx.destination);
     this.outNode = lim;
     this.sfx = ctx.createGain(); this.sfx.connect(this.master);
-    this.music = ctx.createGain(); this.music.gain.value = this.musicVolume; this.music.connect(this.master);
-    // the soundtrack has its own volume; it goes straight to the master, bypassing stingers/ambience
-    music.attach(ctx, this.master);
+    this.voiceDip = ctx.createGain(); this.voiceDip.connect(this.master);
+    this.music = ctx.createGain(); this.music.gain.value = this.musicVolume; this.music.connect(this.voiceDip);
+    // the soundtrack has its own volume; it goes straight to the master (through the voice dip), bypassing stingers/ambience
+    music.attach(ctx, this.voiceDip);
+    // voice bus: cut rumble and handling noise, lift the consonants' presence band, compress the shouts
+    this.voiceBus = ctx.createGain(); this.voiceBus.gain.value = this.voiceVolume * VOICE_LEVEL;
+    const vhp = ctx.createBiquadFilter(); vhp.type = 'highpass'; vhp.frequency.value = 110; vhp.Q.value = 0.7;
+    const vpres = ctx.createBiquadFilter(); vpres.type = 'peaking'; vpres.frequency.value = 3200; vpres.Q.value = 0.9; vpres.gain.value = 3;
+    const vcomp = ctx.createDynamicsCompressor();
+    vcomp.threshold.value = -20; vcomp.knee.value = 6; vcomp.ratio.value = 3.5; vcomp.attack.value = 0.003; vcomp.release.value = 0.15;
+    this.voiceBus.connect(vhp).connect(vpres).connect(vcomp).connect(this.sfx);
     this.fpBus = ctx.createGain(); this.fpBus.gain.value = 0.8; this.fpBus.connect(this.sfx);
     // world bus glue: many guns at once get denser, not louder (keeps the master limiter out of the way)
     const wglue = ctx.createDynamicsCompressor();
@@ -182,6 +208,11 @@ export class Audio {
     if (this.ctx) { this.master.gain.value = v; this.music.gain.value = m; }
   }
 
+  setVoiceVolume(v: number) {
+    this.voiceVolume = Math.max(0, Math.min(1, v));
+    if (this.ctx) this.voiceBus.gain.setTargetAtTime(this.voiceVolume * VOICE_LEVEL, this.ctx.currentTime, 0.03);
+  }
+
   /** World queries (room type, line of sight, floor surface). */
   setProbe(p: AudioProbe | null) { this.probe = p; this.envCheck = 0; }
 
@@ -221,6 +252,8 @@ export class Audio {
       if (e !== this.envNow || this.envStale) this.setEnv(e);
     }
     if (this.live.length > 64) this.reap(now);
+    // other players' lines follow them while they shout
+    for (const v of this.speech) this.placeSpeech(v, now);
   }
 
   /** Cross-fade the reverb to another space's impulse. */
@@ -588,6 +621,96 @@ export class Audio {
 
   /** Voices playing right now (diagnostics / tests). */
   get activeVoices() { return this.ctx ? this.live.filter((v) => v.end > this.ctx!.currentTime && !v.stopping).length : 0; }
+
+  // ---------------------------------------------------------------- survivors' voices
+  /**
+   * A shouted line. Local (`local`): no panner, a touch of the room around the listener, the music and
+   * ambience dip under it. Another player (`owner` 'p<id>'): positioned at their head and moved with them,
+   * distance roll-off, air absorption with distance, muffled behind walls, reverberated by their space.
+   * `gain` is linear (normalisation and category trim). Returns when it ends and how to cut it.
+   */
+  voice(buf: AudioBuffer, o: { owner: string; local: boolean; gain: number }): { end: number; stop: () => void } | null {
+    if (!this.ctx) return null;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + 0.005;
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const g = ctx.createGain(); g.gain.value = o.gain;
+    src.connect(g);
+    const nodes: AudioNode[] = [src, g];
+    let sv: SpeechVoice | null = null;
+    if (o.local) {
+      g.connect(this.voiceBus);
+      const rv = ctx.createGain(); rv.gain.value = ENV_MIX[this.envNow].fp * 0.5;
+      g.connect(rv).connect(this.revIn);
+      nodes.push(rv);
+      this.dipMusic(t0, buf.duration);
+    } else {
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 18000;
+      const occ = ctx.createGain();
+      const pan = ctx.createPanner();
+      pan.panningModel = this.lowPower ? 'equalpower' : 'HRTF';
+      pan.distanceModel = 'inverse'; pan.refDistance = 3; pan.rolloffFactor = 1; pan.maxDistance = 80;
+      const rv = ctx.createGain();
+      g.connect(lp).connect(occ).connect(pan).connect(this.voiceBus);
+      pan.connect(rv).connect(this.revIn);
+      nodes.push(lp, occ, pan, rv);
+      sv = { owner: o.owner, pan, lp, occ, rv, next: 0, pos: null };
+      this.speech.push(sv);
+      this.placeSpeech(sv, ctx.currentTime, true);
+    }
+    src.start(t0);
+    let done = false;
+    const end = () => {
+      if (done) return;
+      done = true;
+      for (const n of nodes) n.disconnect();
+      if (sv) this.speech = this.speech.filter((x) => x !== sv);
+    };
+    src.onended = end;
+    return {
+      end: t0 + buf.duration,
+      stop: () => {
+        if (done) return;
+        const t = ctx.currentTime;
+        g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + 0.06);
+        try { src.stop(t + 0.08); } catch { /* already stopped */ }
+        if (o.local) this.dipMusic(t, 0);
+      },
+    };
+  }
+
+  /** where the listener hears another player's line from, and through what (every frame / 0.1 s) */
+  private placeSpeech(v: SpeechVoice, now: number, instant = false) {
+    const p = this.sourcePos?.(v.owner);
+    if (p) v.pos = { x: p.x, y: p.y + 0.5, z: p.z };
+    if (!v.pos) return;
+    const pos = v.pos;
+    if (instant) { v.pan.positionX.value = pos.x; v.pan.positionY.value = pos.y; v.pan.positionZ.value = pos.z; }
+    else { v.pan.positionX.setTargetAtTime(pos.x, now, 0.03); v.pan.positionY.setTargetAtTime(pos.y, now, 0.03); v.pan.positionZ.setTargetAtTime(pos.z, now, 0.03); }
+    if (!instant && now < v.next) return;
+    v.next = now + 0.1;
+    const path = this.path(pos, 0, 1.5);
+    const m = ENV_MIX[path.srcEnv];
+    // speech keeps more of its top end than a gunshot's air path; through a wall it is a muffled shout
+    const lp = path.blocked ? 1100 : Math.min(18000, path.lp * 1.4);
+    const occ = path.blocked ? 0.5 : 1;
+    const rv = m.world * (path.blocked ? 1.25 : 0.8);
+    if (instant) { v.lp.frequency.value = lp; v.occ.gain.value = occ; v.rv.gain.value = rv; }
+    else { v.lp.frequency.setTargetAtTime(lp, now, 0.06); v.occ.gain.setTargetAtTime(occ, now, 0.06); v.rv.gain.setTargetAtTime(rv, now, 0.06); }
+  }
+
+  /** dip music and ambience by MUSIC_DIP for `dur` seconds from `t0` (0 = come back now) */
+  private dipMusic(t0: number, dur: number) {
+    const g = this.voiceDip.gain;
+    const now = this.ctx!.currentTime;
+    const until = dur > 0 ? t0 + dur : now;
+    if (dur > 0 && until < this.duckUntil) return;
+    this.duckUntil = until;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    if (dur > 0) { g.linearRampToValueAtTime(MUSIC_DIP, t0 + 0.08); g.setValueAtTime(MUSIC_DIP, until); }
+    g.linearRampToValueAtTime(1, until + 0.45);
+  }
 
   // ---------------------------------------------------------------- live synthesis (creatures, machines, UI)
   /** Output node for the live-synthesised sounds: spatial panner (and occlusion) if pos given, otherwise direct. */

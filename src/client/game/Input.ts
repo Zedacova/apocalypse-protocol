@@ -2,6 +2,9 @@
 export class Input {
   readonly down = new Set<string>();
   private pressed = new Set<string>();
+  /** when each key went down, and how long its last press lasted (ms, from the events themselves) */
+  private downAt = new Map<string, number>();
+  private lastHold = new Map<string, number>();
   mouseDX = 0;
   mouseDY = 0;
   lmb = false;
@@ -26,11 +29,16 @@ export class Input {
 
   private kd = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
-    if (!e.repeat) this.pressed.add(e.code);
+    if (!e.repeat) { this.pressed.add(e.code); this.downAt.set(e.code, e.timeStamp || performance.now()); }
     this.down.add(e.code);
     if (this.locked && (e.code === 'Space' || e.code.startsWith('Control') || e.code === 'Tab' || e.code.startsWith('Alt'))) e.preventDefault();
   };
-  private ku = (e: KeyboardEvent) => { this.down.delete(e.code); };
+  private ku = (e: KeyboardEvent) => {
+    const t = this.downAt.get(e.code);
+    if (t !== undefined) this.lastHold.set(e.code, (e.timeStamp || performance.now()) - t);
+    this.downAt.delete(e.code);
+    this.down.delete(e.code);
+  };
   private md = (e: MouseEvent) => {
     if (!this.locked) return;
     if (e.button === 0) { this.lmb = true; this.lmbPressed = true; }
@@ -63,6 +71,11 @@ export class Input {
   unlock() { if (document.pointerLockElement) document.exitPointerLock(); }
 
   wasPressed(code: string) { return this.pressed.has(code); }
+  /** How long (ms) the key has been held, or how long its last press lasted once released. */
+  heldFor(code: string): number {
+    const t = this.downAt.get(code);
+    return t !== undefined ? performance.now() - t : this.lastHold.get(code) ?? 0;
+  }
   get firePressed() { return this.lmbPressed; }
   get adsPressed() { return this.rmbPressed; }
 

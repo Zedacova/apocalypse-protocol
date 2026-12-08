@@ -270,4 +270,58 @@ describe('multiplayer server', () => {
     const r = await fetch(`http://localhost:${PORT}/health`);
     expect(await r.text()).toBe('ok');
   });
+
+  it('dances are decided by the server and replicated to every player with the same start time', async () => {
+    const a = new TestClient();
+    const b = new TestClient();
+    await Promise.all([a.open(), b.open()]);
+    a.send({ t: 'create', name: 'Dani', character: 'vega' });
+    const lobby = await a.wait<Extract<ServerMsg, { t: 'lobby' }>>((m) => m.t === 'lobby');
+    b.send({ t: 'join', code: lobby.code, name: 'Edu', character: 'kade' });
+    await a.wait((m) => m.t === 'lobby' && m.players.length === 2);
+    b.send({ t: 'lobby', ready: true });
+    await a.wait((m) => m.t === 'lobby' && m.players.every((p) => p.ready));
+    a.send({ t: 'start' });
+    await a.wait((m) => m.t === 'start');
+    const startB = await b.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    a.send({ t: 'loaded' }); b.send({ t: 'loaded' });
+    const first = await a.wait<Extract<ServerMsg, { t: 'snap' }>>((m) => m.t === 'snap' && m.s.time > 0.1);
+    const bid = startB.you;
+    const seen = (by: TestClient, pred: (p: Extract<ServerMsg, { t: 'snap' }>['s']['players'][number]) => boolean) =>
+      by.wait<Extract<ServerMsg, { t: 'snap' }>>((m) => m.t === 'snap' && m.s.time > first.s.time && m.s.players.some((p) => p.id === bid && pred(p)), 3000);
+    const mark = () => { a.msgs.length = 0; b.msgs.length = 0; };
+
+    // B starts dance 2: A sees it, with the server's start time; B's own snapshot says the same
+    mark();
+    b.send({ t: 'emote', d: 2 });
+    const onA = (await seen(a, (p) => p.emo === 2)).s.players.find((p) => p.id === bid)!;
+    const onB = (await seen(b, (p) => p.emo === 2)).s.players.find((p) => p.id === bid)!;
+    expect(onA.emt).toBeGreaterThan(0);
+    expect(onB.emt).toBe(onA.emt);
+    // forged values are refused and change nothing
+    mark();
+    for (const d of [9, -5, 1.5, 'x', null]) b.send({ t: 'emote', d });
+    await new Promise((r) => setTimeout(r, 250));
+    const still = (await seen(a, () => true)).s.players.find((p) => p.id === bid)!;
+    expect(still.emo).toBe(2);
+    expect(still.emt).toBe(onA.emt);
+    // B shoots: the server ends the dance for everyone
+    mark();
+    const meB = first.s.players.find((p) => p.id === bid)!;
+    b.send({ t: 'fire', slot: 0, ox: meB.x, oy: meB.y + 1.6, oz: meB.z, dx: 0, dy: 0, dz: -1 });
+    await seen(a, (p) => p.emo === -1);
+    // B dances again and walks off: ended too
+    mark();
+    b.send({ t: 'emote', d: 4 });
+    const again = (await seen(a, (p) => p.emo === 4)).s.players.find((p) => p.id === bid)!;
+    b.send({ t: 'input', seq: 50, x: again.x + 0.6, y: again.y, z: again.z, yaw: 0, pitch: 0, crouch: false, sprint: false, ads: false });
+    await seen(a, (p) => p.emo === -1 && p.ack === 50);
+    // B presses B to stop: nothing to stop; then dance 0 and stop explicitly
+    mark();
+    b.send({ t: 'emote', d: 0 });
+    await seen(a, (p) => p.emo === 0);
+    b.send({ t: 'emote', d: -1 });
+    await seen(a, (p) => p.emo === -1);
+    a.close(); b.close();
+  }, 15000);
 });

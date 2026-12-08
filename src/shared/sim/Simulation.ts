@@ -20,6 +20,7 @@ import { PARTS, PART_COUNT, packWounds } from '../body';
 import { enemyFlags, updateEnemies } from './ai';
 import { doFire, doGrenade, doMelee, killEnemy, updateProjectiles } from './combat';
 import type { SimEnemy, SimPlayer, SimPowerup, SimProjectile } from './types';
+import { DANCE_LEASH, NO_DANCE, STOPS_DANCE, validDance } from '../dances';
 
 const PREGAME_TIME = 8;
 const INTERMISSION_TIME = 12;
@@ -92,6 +93,7 @@ export class Simulation {
       weapons: [this.makeWeapon(startingWeapon(character), 0, {})], slot: 0, reloadUntil: 0, reloadStart: 0, fireClock: 0, spray: 0, lastShot: -99, lastDamage: -99,
       perks: new Set(), upgrades: {}, grenades: 2, nextMelee: 0, nextGrenade: 0,
       choices: null, pendingPicks: 0, relicClaimed: false, lastStandUsed: false,
+      emote: NO_DANCE, emoteStart: 0, emoteX: 0, emoteY: 0, emoteZ: 0,
       stats: { kills: 0, headshots: 0, damage: 0, earned: 0, downs: 0, revives: 0, shots: 0, hits: 0 },
     };
     this.players.set(p.id, p);
@@ -138,8 +140,11 @@ export class Simulation {
   handle(pid: number, msg: ClientMsg) {
     const p = this.players.get(pid);
     if (!p || this.over || !msg || typeof msg !== 'object') return;
+    // anything that uses hands or weapons ends a dance
+    if (p.emote !== NO_DANCE && STOPS_DANCE.has(msg.t) && !(msg.t === 'revive' && msg.target < 0)) this.stopEmote(p);
     switch (msg.t) {
       case 'input': return this.onInput(p, msg);
+      case 'emote': return this.onEmote(p, msg.d);
       case 'fire': return doFire(this, p, msg);
       case 'reload': return this.startReload(p);
       case 'switch': return this.switchWeapon(p, msg.slot);
@@ -152,6 +157,17 @@ export class Simulation {
       case 'pick': return this.pickUpgrade(p, msg.index);
     }
   }
+
+  private onEmote(p: SimPlayer, d: unknown) {
+    if (d === NO_DANCE) return this.stopEmote(p);
+    if (!validDance(d) || p.state !== PS_ALIVE) return;
+    this.cancelReload(p);
+    p.emote = d;
+    p.emoteStart = this.time;
+    p.emoteX = p.x; p.emoteY = p.y; p.emoteZ = p.z;
+  }
+
+  stopEmote(p: SimPlayer) { p.emote = NO_DANCE; }
 
   private onInput(p: SimPlayer, m: Extract<ClientMsg, { t: 'input' }>) {
     if (![m.x, m.y, m.z, m.yaw, m.pitch].every(Number.isFinite)) return;
@@ -178,6 +194,8 @@ export class Simulation {
       return;
     }
     p.x = m.x; p.y = m.y; p.z = m.z;
+    // walking away, jumping, sprinting or aiming ends a dance
+    if (p.emote !== NO_DANCE && (Math.hypot(p.x - p.emoteX, p.z - p.emoteZ) > DANCE_LEASH || Math.abs(p.y - p.emoteY) > DANCE_LEASH || p.sprint || p.ads)) this.stopEmote(p);
   }
 
   startReload(p: SimPlayer) {
@@ -425,6 +443,7 @@ export class Simulation {
     p.bleed = BLEEDOUT_TIME;
     p.reviveProgress = 0;
     p.reviver = -1;
+    this.stopEmote(p);
     this.cancelReload(p);
     // lose perks (keep roguelite upgrades)
     p.perks.clear();
@@ -790,6 +809,7 @@ export class Simulation {
         rv: r3(p.reviveProgress), pts: this.shared ? this.teamPoints : p.points, slot: p.slot, w: p.weapons.map((w) => ({ ...w })),
         rl: p.reloadUntil > 0 ? r3(p.reloadUntil - this.time) : 0, perks: [...p.perks], up: { ...p.upgrades }, gren: p.grenades,
         choice: p.choices, picks: p.pendingPicks, kills: p.stats.kills, relic: p.relicClaimed, corr: p.corr, ack: p.seq, conn: p.connected,
+        emo: p.emote, emt: r3(p.emoteStart),
       });
     }
     const mark = this.lastFew() ? EF_MARKED : 0;

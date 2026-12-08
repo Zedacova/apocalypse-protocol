@@ -10,6 +10,8 @@
  *   from its first track.
  * - While O Colosso (the boss) is alive: BOSS_TRACK, from its beginning, over whatever the round had; when
  *   he falls, the round's music comes back where it left off.
+ * - Game over: OVER_TRACK starts from the top while the zombies dance, and keeps playing on the results
+ *   screen; leaving the results goes back to the menu track.
  * - Loading a match fades the menu out; a match always starts its track from the beginning, and coming back
  *   to the menu restarts the menu track.
  *
@@ -21,6 +23,7 @@ import stillnessUrl from '../assets/music/stillness-between-the-stones.mp3?url';
 import ironMawUrl from '../assets/music/iron-maw-closing.mp3?url';
 import heavySteelUrl from '../assets/music/beneath-the-heavy-steel.mp3?url';
 import titanUrl from '../assets/music/titan-at-the-threshold.mp3?url';
+import amebaUrl from '../assets/music/ameba-mode-on.mp3?url';
 import { Soundtrack, type MoodOptions, type MusicMood } from './Soundtrack';
 
 export const TRACKS = {
@@ -31,12 +34,16 @@ export const TRACKS = {
   heavySteel: new Soundtrack(heavySteelUrl, 'Beneath the Heavy Steel', { lufs: -13.4, tailDb: 18 }),
   // hard stop followed by a short reverb tail: the next loop starts as soon as the music falls away
   titan: new Soundtrack(titanUrl, 'Titan at the Threshold', { lufs: -12.4, tailDb: 9 }),
+  // ends on a hard stop: loops straight away
+  ameba: new Soundtrack(amebaUrl, 'Ameba Mode On', { lufs: -11.8, tailDb: 9 }),
 };
 export type TrackId = keyof typeof TRACKS;
 
 export const MENU_TRACK: TrackId = 'stillness';
 /** plays while O Colosso is alive */
 export const BOSS_TRACK: TrackId = 'titan';
+/** plays when the team falls and the zombies dance, through the results screen */
+export const OVER_TRACK: TrackId = 'ameba';
 
 /**
  * Tracks of each range of rounds, by first round of the range (sorted): one track loops, several play in
@@ -82,9 +89,19 @@ class MusicDirector {
   /** a match is being built: fade everything out; the match's track will start from its beginning */
   loading() { this.freshMatch = true; this.bossOn = false; this.play(null, 'silent'); }
 
+  /** fetch and decode the game-over track ahead of time (a player is down) */
+  prepareGameOver() { void TRACKS[OVER_TRACK].load(); }
+
+  /** the team fell: the dance track, from its beginning, once the game-over stinger has rung */
+  gameOver() {
+    if (this.active === OVER_TRACK) return;
+    this.bossOn = false;
+    this.play(OVER_TRACK, 'menu', { restart: true, delay: 0.8 });
+  }
+
   /** called with every snapshot of a match; `boss`: O Colosso is alive */
   match(round: number, phase: number, boss = false) {
-    if (phase === PHASE_OVER) { this.bossOn = false; this.play(null, 'silent'); return; }
+    if (phase === PHASE_OVER) { this.gameOver(); return; }
     const mood: MusicMood = phase === PHASE_ACTIVE ? 'round' : phase === PHASE_INTERMISSION || phase === PHASE_PREGAME ? 'calm' : 'silent';
     const list = tracksForRound(round);
     const restart = this.freshMatch;

@@ -4,7 +4,7 @@ import { CHARACTERS, MAX_PLAYERS, type CharacterId } from '../shared/constants';
 import type { LobbyPlayer, MatchSettings, ServerMsg } from '../shared/protocol';
 import { randomSeedString } from '../shared/rng';
 import { audio } from './audio/Audio';
-import { music } from './audio/Music';
+import { OVER_TRACK, music } from './audio/Music';
 import { Game, type MatchStats } from './game/Game';
 import { LocalTransport, WsTransport, type Transport } from './net/transport';
 import { survivorPortraits } from './render/portraits';
@@ -107,6 +107,8 @@ class App {
     if (this.game) return;
     if (s === 'loading') { music.loading(); return; }
     if (s === 'none' || s === 'pause') return;
+    // the results keep the game-over dance track; the menu track comes back when leaving them
+    if (s === 'over' && music.current === OVER_TRACK) return;
     const back = this.musicAfterMatch;
     this.musicAfterMatch = false;
     // back from a match: the piece starts over (after the results stinger on the results screen)

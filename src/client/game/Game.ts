@@ -337,6 +337,8 @@ export class Game {
       else if (me.corr !== this.lastCorr) { this.lastCorr = me.corr; this.ctrl.teleport(me.x, me.y, me.z); }
       if (me.st !== this.wasState) {
         if (me.st === PS_ALIVE && this.wasState === PS_DEAD) this.ctrl.teleport(me.x, me.y, me.z);
+        // going down may end the match: have the game-over track decoded before it is needed
+        if (me.st !== PS_ALIVE) music.prepareGameOver();
         this.wasState = me.st;
       }
       // reload start (server-driven)

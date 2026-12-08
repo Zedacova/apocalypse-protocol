@@ -134,6 +134,8 @@ Cinco danças: Dança Desengonçada, Hip Hop da Cobra, Twerk, Breakdance 1990 e 
 - **Zumbis:** quando a equipe perde, todo zumbi ainda de pé dança uma das cinco, sorteada pelo id do zumbi (a mesma em
   todos os computadores). A câmera sobe e circula a horda por alguns segundos antes dos resultados; clique ou Espaço
   pula para os resultados.
+- **Música:** nesse momento toca "Ameba Mode On" desde o começo, e ela continua na tela de resultados. Ao sair dos
+  resultados volta a música do menu.
 - **Arquivos:** as animações foram baixadas do Mixamo e convertidas para o esqueleto do jogo por
   `npx tsx scripts/convert-dances.mts <pasta com os .fbx>`. O script grava `src/client/assets/dances/*.bin` (só
   rotações das juntas, sem o modelo do Mixamo). Os `.fbx` originais não vão para o repositório.
@@ -158,7 +160,7 @@ src/client/
   audio/           som das armas sintetizado num Worker (dsp/synth/bank/foleyMap, ver docs/AUDIO.md), motor WebAudio
                    (posicional, oclusão, IRs por ambiente, limitador) + Music/Soundtrack: trilhas originais
                    (menu: "Stillness Between the Stones"; rodadas: "Iron Maw Closing" e "Beneath the Heavy Steel" se
-                   alternando; chefão: "Titan at the Threshold"; loop encadeado, fades,
+                   alternando; chefão: "Titan at the Threshold"; fim de jogo: "Ameba Mode On"; loop encadeado, fades,
                    volume/silenciar nas configurações; nova faixa = entrada em TRACKS e ROUND_PLAYLIST de Music.ts)
   ui/ e main.ts    HUD, menus, lobby, configurações, pausa, fim de jogo
 ```

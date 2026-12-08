@@ -139,7 +139,8 @@ src/client/
                    inimigos, máquinas, viewmodel (+ vmMotion: camada de corpo), efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
   audio/           som das armas sintetizado num Worker (dsp/synth/bank/foleyMap, ver docs/AUDIO.md), motor WebAudio
                    (posicional, oclusão, IRs por ambiente, limitador) + Music/Soundtrack: trilhas originais
-                   (menu: "Stillness Between the Stones"; rodadas 1 a 5: "The Last Shelter"; loop encadeado, fades,
+                   (menu: "Stillness Between the Stones"; rodadas: "Iron Maw Closing" e "Beneath the Heavy Steel" se
+                   alternando; chefão: "Titan at the Threshold"; loop encadeado, fades,
                    volume/silenciar nas configurações; nova faixa = entrada em TRACKS e ROUND_PLAYLIST de Music.ts)
   ui/ e main.ts    HUD, menus, lobby, configurações, pausa, fim de jogo
 ```

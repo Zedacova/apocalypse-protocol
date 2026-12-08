@@ -29,17 +29,43 @@ export const BLEEDOUT_TIME = 30;
 export const MAX_ALIVE_ENEMIES = 28;
 export const MAX_WEAPONS = 2;
 
+/**
+ * Economy. Every source of points in the match reads from here (shared by solo and the server).
+ * Points for hits fall as zombies need fewer shots, so the kill rewards carry most of the income
+ * and grow a little with the round (`killPerRound`, capped), alongside a bonus for clearing it.
+ */
 export const POINTS = {
+  /** every non-fatal hit */
   hit: 10,
-  kill: 60,
-  headKill: 100,
-  meleeKill: 130,
+  /** kill with a body shot / headshot / melee (before the round bonus and the special multiplier) */
+  kill: 75,
+  headKill: 125,
+  meleeKill: 160,
+  /** added to every kill for each round played, up to `killRoundCap` */
+  killPerRound: 1,
+  killRoundCap: 25,
+  /** paid to every living or downed player when a round is cleared: base + perRound x round, capped */
+  roundBonus: 50,
+  roundBonusPerRound: 20,
+  roundBonusCap: 600,
   startPoints: 500,
-  revive: 150,
-  bossKill: 2500,
+  revive: 200,
+  bossKill: 3000,
   nuke: 400,
   cash: 500,
 };
+
+/** Points for one kill: kind of kill, round reached and type of creature (specials pay more, up to 6x). */
+export function killPoints(kind: 'body' | 'head' | 'melee', round: number, pointsMult = 1): number {
+  const base = kind === 'melee' ? POINTS.meleeKill : kind === 'head' ? POINTS.headKill : POINTS.kill;
+  const late = Math.min(POINTS.killRoundCap, Math.max(0, round - 1) * POINTS.killPerRound);
+  return Math.round((base + late) * Math.min(Math.max(1, pointsMult), 6));
+}
+
+/** Bonus for clearing a round. */
+export function roundClearBonus(round: number): number {
+  return Math.min(POINTS.roundBonusCap, POINTS.roundBonus + POINTS.roundBonusPerRound * round);
+}
 
 export const ROGUELITE_EVERY = 3; // offer a pick after every Nth round
 

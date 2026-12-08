@@ -13,7 +13,7 @@ import {
 } from '../../shared/weapons';
 import { ARSENAL_IDS, recordObtained } from '../arsenal';
 import { World } from '../../shared/world';
-import { audio } from '../audio/Audio';
+import { audio, type EnvKind } from '../audio/Audio';
 import { music } from '../audio/Music';
 import type { Transport } from '../net/transport';
 import type { UserPrefs } from '../prefs';
@@ -105,6 +105,13 @@ export class Game {
   private pendingSlot = -1;
   private pendingSlotT = 0;
   private prevRl = 0;
+  /** weapon being reloaded (slot:id) and the real frame time, for the viewmodel's reload clock */
+  private rlKey = '';
+  private realDt = 0;
+  /** other players' last weapon / reload / state, for their positional foley */
+  private remoteAudio = new Map<number, { id: string; rl: number; st: number }>();
+  /** weapons whose sound banks were requested */
+  private audioReady = new Set<string>();
   private gunEnv: THREE.WebGLRenderTarget | null = null;
   /** character-bound weapons already written to the arsenal record this match */
   private arsenalSeen = new Set<string>();
@@ -191,6 +198,19 @@ export class Game {
     audio.init();
     audio.setVolume(o.prefs.volume, o.prefs.music);
     audio.startAmbient();
+    // the audio reads the world: the space a sound is in, walls between it and the listener, the floor it lands on
+    audio.setProbe({
+      env: (x, _y, z) => this.audioEnv(x, z),
+      los: (ax, ay, az, bx, by, bz) => this.world.lineOfSight(ax, ay, az, bx, by, bz),
+      surface: (x, z) => this.surface(x, z),
+    });
+    audio.sourcePos = (owner) => {
+      const id = owner.startsWith('p') ? +owner.slice(1) : NaN;
+      const p = this.latest?.players.find((q) => q.id === id);
+      return p ? { x: p.x, y: p.y + 1.1, z: p.z } : null;
+    };
+    // spent cases ring on the floor they land on (first impact; the baked sound carries its bounces)
+    this.fx.casings.onBounce = (x, y, z, speed, size, first) => { if (first) audio.casing(x, y, z, speed, size); };
   }
 
   start() {
@@ -227,8 +247,24 @@ export class Game {
     this.renderer.renderer.domElement.remove();
   }
 
-  private surface() {
-    const c = this.world.cellAt(this.ctrl.x, this.ctrl.z);
+  /** Acoustic space at a point: the room type (and open sky) decides the reverb and echo. */
+  private audioEnv(x: number, z: number): EnvKind {
+    const c = this.world.cellAt(x, z);
+    const r = c >= 0 && this.map.room[c] >= 0 ? this.map.rooms[this.map.room[c]] : null;
+    if (!r) return 'room';
+    if (r.ceil === 0 || r.type === 'yard') return 'outdoor';
+    switch (r.type) {
+      case 'corridor': case 'stairwell': return 'corridor';
+      case 'tunnel': return 'tunnel';
+      case 'hall': case 'depot': case 'garage': return 'hall';
+      case 'small': case 'secret': return 'small';
+    }
+    const area = r.w * r.h * CELL * CELL;
+    return area < 50 ? 'small' : area > 320 ? 'hall' : 'room';
+  }
+
+  private surface(x = this.ctrl.x, z = this.ctrl.z) {
+    const c = this.world.cellAt(x, z);
     const r = c >= 0 && this.map.room[c] >= 0 ? this.map.rooms[this.map.room[c]] : null;
     if (!r) return 'concrete';
     if (this.map.stairDir[c] >= 0 || this.map.floorH[c] > 0.5) return 'metal';
@@ -286,12 +322,22 @@ export class Game {
         // rounds going in (the single-loading revolver animates each one)
         const rounds = w && def ? Math.max(0, Math.min(tierMag(def, w.tier, 1 + 0.3 * (me.up.ammo ?? 0)) - this.displayMag(me), w.reserve)) : 0;
         this.vm.reload(me.rl, !!def?.shellReload, rounds);
-        // revolver foley is cued frame by frame by the viewmodel choreography instead
-        // (as is the foley of the long guns whose mechanisms the viewmodel animates step by step)
-        if (!isRevolver(w?.id) && !this.vm.cuedReload) audio.reloadSound(w?.id ?? '', me.rl, !!def?.shellReload, this.displayMag(me) <= 0);
-      } else if (me.rl <= 0 && this.prevRl > 0) this.vm.cancelReload();
+        this.rlKey = me.slot + ':' + (w?.id ?? '');
+        // the reload foley is cued frame by frame by the viewmodel choreography (takeCues): an interrupted
+        // reload simply stops cueing
+      } else if (me.rl <= 0 && this.prevRl > 0) {
+        // finished (same gun, and a shell-by-shell load got to a full tube or ran out of shells) -> let the
+        // animation play out its last sounds; switched away or a shell load stopped by firing -> cut it
+        const w = me.w[me.slot];
+        const def = w ? WEAPONS[w.id] : null;
+        const same = !!w && this.rlKey === me.slot + ':' + w.id;
+        const full = !!w && !!def && (!def.shellReload || w.reserve <= 0 || this.displayMag(me) >= tierMag(def, w.tier, 1 + 0.3 * (me.up.ammo ?? 0)));
+        if (same && full) this.vm.finishReload();
+        else this.vm.cancelReload();
+      }
       this.prevRl = me.rl;
     }
+    this.remoteFoley(s);
     this.handleEvents(s.ev, s);
     this.pickups.sync(s.powerups, s.proj);
     if (s.stats && s.phase === PHASE_OVER && !this.overSent) {
@@ -330,6 +376,34 @@ export class Game {
     this.shake = Math.min(1, this.shake + amount);
   }
 
+  /**
+   * Other players' reloads and weapon switches, heard where they stand: a reload starting plays its positional
+   * sequence (stopped if it is interrupted), a switch its holster / draw. Their weapons' sounds are baked ahead.
+   */
+  private remoteFoley(s: Snapshot) {
+    for (const p of s.players) {
+      if (p.id === this.myId) {
+        for (const w of p.w) if (!this.audioReady.has('me:' + w.id)) { this.audioReady.add('me:' + w.id); audio.prepareWeapon(w.id, true); }
+        continue;
+      }
+      const owner = 'p' + p.id;
+      const w = p.w[p.slot];
+      const id = w?.id ?? '';
+      if (id && !this.audioReady.has(id)) { this.audioReady.add(id); audio.prepareWeapon(id, false); }
+      const prev = this.remoteAudio.get(p.id);
+      if (prev) {
+        if (prev.id !== id && prev.id !== '') audio.remoteSwitch(owner, prev.id, id);
+        else if (p.rl > 0 && prev.rl <= 0 && w) {
+          const def = WEAPONS[w.id];
+          const rounds = def ? Math.max(1, Math.min(tierMag(def, w.tier, 1 + 0.3 * (p.up.ammo ?? 0)) - w.mag, w.reserve)) : 1;
+          audio.remoteReload(owner, w.id, p.rl, w.mag <= 0, rounds);
+        } else if (p.rl <= 0 && prev.rl > 0) audio.cancelOwner(owner);
+        if (p.st !== PS_ALIVE && prev.st === PS_ALIVE) audio.cancelOwner(owner);
+      }
+      this.remoteAudio.set(p.id, { id, rl: p.rl, st: p.st });
+    }
+  }
+
   private handleEvents(evs: GameEvent[], s: Snapshot) {
     const me = this.myId;
     for (const ev of evs) {
@@ -346,7 +420,15 @@ export class Game {
             if (shooter) {
               ox += -Math.sin(shooter.yaw) * 0.6; oz += -Math.cos(shooter.yaw) * 0.6; oy -= 0.15;
             }
-            audio.shot(ev.w, ev.tier, { x: ox, y: oy, z: oz });
+            // aim: from the muzzle towards the first ray's end (shapes the blast and the bullet's crack)
+            let dir: { x: number; y: number; z: number } | null = null;
+            if (ev.ends.length >= 3) {
+              const dx = ev.ends[0] - ev.o[0], dy = ev.ends[1] - ev.o[1], dz = ev.ends[2] - ev.o[2];
+              const dl = Math.hypot(dx, dy, dz);
+              if (dl > 1e-3) dir = { x: dx / dl, y: dy / dl, z: dz / dl };
+            }
+            if (!dir && shooter) dir = { x: -Math.sin(shooter.yaw), y: 0, z: -Math.cos(shooter.yaw) };
+            audio.shot(ev.w, ev.tier, { x: ox, y: oy, z: oz }, dir, 'p' + ev.p);
             if (!def?.suppressed) this.fx.muzzle(ox, oy, oz);
             if (shooter && def?.projectile?.kind === 'rocket') {
               const bx = Math.sin(shooter.yaw), bz = Math.cos(shooter.yaw);
@@ -415,7 +497,7 @@ export class Game {
         }
         case 'secret': {
           const sw = this.map.secrets[ev.id];
-          audio.explosion({ x: sw.x, y: 1.5, z: sw.z }, 2);
+          audio.explosion({ x: sw.x, y: 1.5, z: sw.z }, 2, 'secret');
           this.hud.showBanner('PASSAGEM SECRETA', 'Algo antigo aguarda lá dentro', '#ff5a3a', 3.5);
           break;
         }
@@ -453,7 +535,7 @@ export class Game {
           break;
         case 'explode': {
           this.fx.explosion(ev.x, ev.y, ev.z, ev.r, ev.k);
-          audio.explosion({ x: ev.x, y: ev.y, z: ev.z }, ev.r);
+          audio.explosion({ x: ev.x, y: ev.y, z: ev.z }, ev.r, ev.k);
           this.lights.flash(ev.x, ev.y + 0.5, ev.z, ev.k === 'plasma' ? 0x40ff90 : 0xff8a3a, 30, ev.r * 3, 0.35);
           this.addShake(0.15 + ev.r * 0.06, ev.x, ev.z);
           break;
@@ -672,6 +754,7 @@ export class Game {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.frame);
     const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.realDt = Math.min(0.5, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     this.time += dt;
     this.fpsAcc += dt; this.fpsFrames++;
@@ -791,6 +874,7 @@ export class Game {
     const interp = this.interpolated();
     if (interp) {
       if (this.latest) this.enemyViews.round = this.latest.round;
+      this.enemyViews.marks.setView(cam.fov, this.renderer.renderer.domElement.height);
       this.enemyViews.sync(interp.enemies, dt, cam.position);
       this.playerViews.update(interp.players, this.myId, dt, this.spectate);
     }
@@ -833,13 +917,13 @@ export class Game {
     this.renderer.syncViewmodelCamera();
     this.vm.root.visible = !dead && !over && this.spectate < 0;
     if (me && alive) this.vm.setAmmo(this.displayMag(me));
-    this.vm.update(dt, { ads: this.ads, sprint: this.ctrl.sprinting, speed: this.ctrl.speed, grounded: this.ctrl.grounded, crouch: this.ctrl.crouching, downed, lookDX: this.lookDX, lookDY: this.lookDY });
+    this.vm.update(dt, { ads: this.ads, sprint: this.ctrl.sprinting, speed: this.ctrl.speed, grounded: this.ctrl.grounded, crouch: this.ctrl.crouching, downed, lookDX: this.lookDX, lookDY: this.lookDY }, this.paused ? dt : this.realDt);
     const scoped = !!def?.scope && this.ads > 0.92 && !dead;
     if (scoped) this.vm.root.visible = false;
     // spent casings and barrel smoke from the (screen-matched) ejection port / muzzle
     this.vm.setFovRatio(Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) / Math.tan(THREE.MathUtils.degToRad(this.renderer.vmCamera.fov) / 2));
     const ejected = this.vm.takeEjects();
-    for (const c of this.vm.takeCues()) { if (isRevolver(def?.id)) audio.revolverCue(def?.id ?? '', c); else audio.mechCue(def?.id ?? '', c); }
+    for (const [id, c] of this.vm.takeCues()) audio.cue(id, c);
     // a survivor's own sidearm enters the arsenal record the first time they play with it
     if (me && def && def.id === startingWeapon(this.character) && ARSENAL_IDS.includes(def.id) && !this.arsenalSeen.has(def.id)) { this.arsenalSeen.add(def.id); recordObtained(def.id, Date.now(), 'character'); }
     if (ejected > 0 && def && !scoped) {
@@ -937,7 +1021,6 @@ export class Game {
     if (this.vm.currentKey !== key) {
       if (this.vm.currentKey === '') this.vm.setWeapon(cur?.id ?? null, cur?.tier ?? 0);
       else this.vm.switchTo(cur?.id ?? null, cur?.tier ?? 0);
-      if (cur) audio.switchWeapon();
     }
     if (!active || (!alive && !downed)) { this.burstLeft = 0; return; }
     const choosing = !!me.choice;
@@ -952,7 +1035,6 @@ export class Game {
       this.t.send({ t: 'switch', slot: want });
       const nw = me.w[want];
       this.vm.switchTo(nw.id, nw.tier);
-      audio.switchWeapon();
       this.burstLeft = 0;
       this.localMagKey = '';
     }

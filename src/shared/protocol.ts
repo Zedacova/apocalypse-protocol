@@ -77,6 +77,8 @@ export interface PlayerSnap {
 export type EnemySnap = number[];
 export const ES_SPAWN = 0, ES_CHASE = 1, ES_ATTACK = 2, ES_LEAP = 3, ES_STAGGER = 4, ES_VENT = 5, ES_CHARGE = 6, ES_ROAR = 7, ES_THROW = 8, ES_SLAM = 9, ES_IDLE = 10, ES_RETREAT = 11, ES_FALL = 12;
 export const EF_RUNNER = 1, EF_CRAWLING = 2, EF_NOARM_L = 4, EF_NOARM_R = 8, EF_PHASE2 = 16, EF_PHASE3 = 32, EF_LIMP = 64, EF_WOUNDED = 128;
+/** One of the last zombies of the round: every client outlines it (decided by the simulation, see HORDE.markLast). */
+export const EF_MARKED = 256;
 /** Knockdown lengths: falls and gets back up / falls and starts crawling. */
 export const FALL_GETUP = 2.1, FALL_CRAWL = 1.1;
 

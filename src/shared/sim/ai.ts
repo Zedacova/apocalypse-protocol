@@ -1,5 +1,5 @@
 import { CELL, PLAYER_RADIUS } from '../constants';
-import { GAITS, SPEED, aggression } from '../balance';
+import { GAITS, SPEED, aggression, lateDamageMult } from '../balance';
 import { ENEMY_DEFS, EnemyType } from '../enemies';
 import { armsLost, feetLost, handsLost, legsLost, ARM_L, ARM_R } from '../body';
 import {
@@ -173,14 +173,14 @@ export function updateEnemies(sim: Simulation, dt: number) {
           if (tAlive) {
             const d = Math.hypot(tAlive.x - e.x, tAlive.z - e.z);
             if (d <= def.reach * prof.reach + PLAYER_RADIUS + 0.35 && Math.abs(tAlive.y - e.y) < 2.2) {
-              sim.damagePlayer(tAlive, def.damage * prof.dmg, e.x, e.z);
+              sim.damagePlayer(tAlive, (def.damage * prof.dmg) * lateDamageMult(sim.round), e.x, e.z);
             }
           }
           if (e.type === EnemyType.Brute) {
             sim.events.push({ e: 'slam', x: e.x + Math.sin(e.yaw) * 1.2, z: e.z + Math.cos(e.yaw) * 1.2, r: 2.6 });
             for (const p of sim.players.values()) {
               if (p === tAlive || p.state !== PS_ALIVE) continue;
-              if (Math.hypot(p.x - e.x, p.z - e.z) < 2.8) sim.damagePlayer(p, def.damage * 0.6, e.x, e.z);
+              if (Math.hypot(p.x - e.x, p.z - e.z) < 2.8) sim.damagePlayer(p, (def.damage * 0.6) * lateDamageMult(sim.round), e.x, e.z);
             }
           }
         }
@@ -222,7 +222,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
           e.y = fl; e.vy = 0; e.grounded = true;
           // pounce
           for (const p of sim.players.values()) {
-            if (p.state === PS_ALIVE && Math.hypot(p.x - e.x, p.z - e.z) < def.reach + 0.6) { sim.damagePlayer(p, def.damage * 1.3, e.x, e.z); break; }
+            if (p.state === PS_ALIVE && Math.hypot(p.x - e.x, p.z - e.z) < def.reach + 0.6) { sim.damagePlayer(p, (def.damage * 1.3) * lateDamageMult(sim.round), e.x, e.z); break; }
           }
           e.specialCd = 3.5 + sim.rng.next() * 3;
           e.attackCd = 0.6;
@@ -242,7 +242,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
         for (const p of sim.players.values()) {
           if (p.state !== PS_ALIVE || e.anim < 0) continue;
           if (Math.hypot(p.x - e.x, p.z - e.z) < def.radius + 0.7) {
-            sim.damagePlayer(p, e.type === EnemyType.Boss ? 60 : 55, e.x, e.z);
+            sim.damagePlayer(p, (e.type === EnemyType.Boss ? 60 : 55) * lateDamageMult(sim.round), e.x, e.z);
             e.anim = -1 - e.anim;
           }
         }
@@ -270,7 +270,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
           for (const p of sim.players.values()) {
             if (p.state !== PS_ALIVE) continue;
             const d = Math.hypot(p.x - cx, p.z - cz);
-            if (d < 4.5) sim.damagePlayer(p, def.damage * (1 - d / 9), cx, cz);
+            if (d < 4.5) sim.damagePlayer(p, (def.damage * (1 - d / 9)) * lateDamageMult(sim.round), cx, cz);
           }
           for (const pr of sim.map.props) {
             if (pr.solid && sim.world.propAlive[pr.id] && pr.kind !== 'deadtree' && Math.hypot(pr.x - cx, pr.z - cz) < 4) destroyProp(sim, pr.id);

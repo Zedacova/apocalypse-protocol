@@ -87,6 +87,31 @@ paredes, até 3 por mapa. A bazuca dispara foguetes com dano em área e muniçã
 obtenção, balanceamento, modelos (com LOD) e animações por mecanismo em
 [`docs/ARSENAL_EXPANSAO.md`](docs/ARSENAL_EXPANSAO.md).
 
+## Som das armas
+
+Cada arma tem som próprio, sintetizado no navegador (nada é baixado ou enviado pela rede): disparo em camadas
+(transiente, corpo, estalo, cauda, mecânica), versões de primeira pessoa, terceira pessoa, estalo supersônico e
+distante; recargas feitas de foley separado sincronizado quadro a quadro com a animação e próprio de cada mecanismo
+(revólver nunca usa som de carregador); cápsulas no chão conforme a superfície; som 3D com diretividade, oclusão,
+absorção do ar e reverberação por tipo de sala; recargas e trocas de outros jogadores ouvidas na posição deles;
+nível consistente, limitador e limite de vozes para computadores fracos. Detalhes em [`docs/AUDIO.md`](docs/AUDIO.md).
+
+## Progressão e economia
+
+Todos os números da horda ficam em `src/shared/balance.ts`, e os da economia em `src/shared/constants.ts` (`POINTS`).
+O modo solo e o servidor multiplayer usam o mesmo código. `npm run balance` gera as tabelas em `docs/BALANCEAMENTO.md`,
+e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
+
+- **Vida:** cresce de forma linear até a rodada 9 e, depois, por um acréscimo fixo que diminui a cada rodada. Nada se
+  multiplica sobre si mesmo; a vida tem um teto configurável.
+- **Pressão nas rodadas avançadas:** vem de velocidade, agressividade, quantidade de zumbis, um pouco mais de zumbis
+  vivos ao mesmo tempo e golpes um pouco mais fortes a partir da rodada 15, e não de vida sem limite.
+- **Pontos:** acerto, abate (corpo, cabeça e corpo a corpo, com um pequeno bônus por rodada), abates especiais
+  (multiplicador por tipo) e bônus por rodada concluída, pago a todos os jogadores ainda na partida.
+- **Últimos 5 zumbis:** quando não há mais zumbis para surgir e restam 5 ou menos vivos, a simulação marca todos
+  (`EF_MARKED` no snapshot), e cada cliente desenha um contorno ao redor deles. O contorno respeita paredes e
+  continua visível no escuro e à distância.
+
 ## Arquitetura
 
 ```
@@ -104,7 +129,8 @@ src/client/
   game/            Game (interpolação, previsão de movimento, armas, interação, espectador), Input, PlayerController
   render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, rig humanoide + ragdoll,
                    inimigos, máquinas, viewmodel, efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
-  audio/           efeitos sintetizados com WebAudio (posicionais, reverb gerado) + Music/Soundtrack: trilhas originais
+  audio/           som das armas sintetizado num Worker (dsp/synth/bank/foleyMap, ver docs/AUDIO.md), motor WebAudio
+                   (posicional, oclusão, IRs por ambiente, limitador) + Music/Soundtrack: trilhas originais
                    (menu: "Stillness Between the Stones"; rodadas: "Iron Maw Closing" e "Beneath the Heavy Steel" se
                    alternando; chefão: "Titan at the Threshold"; loop encadeado, fades,
                    volume/silenciar nas configurações; nova faixa = entrada em TRACKS e ROUND_PLAYLIST de Music.ts)

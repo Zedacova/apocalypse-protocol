@@ -274,7 +274,7 @@ describe('arsenal expansion: viewmodel animation', () => {
   function play(vm: Viewmodel, dur: number, each?: (t: number) => void) {
     const cues: string[] = [];
     let ejects = 0;
-    for (let t = 0; t < dur; t += 1 / 120) { vm.update(1 / 120, idle); each?.(t); cues.push(...vm.takeCues()); ejects += vm.takeEjects(); }
+    for (let t = 0; t < dur; t += 1 / 120) { vm.update(1 / 120, idle); each?.(t); cues.push(...vm.takeCues().map(([, c]) => c)); ejects += vm.takeEjects(); }
     return { cues, ejects };
   }
 
@@ -292,14 +292,13 @@ describe('arsenal expansion: viewmodel animation', () => {
   it('the double gun breaks open, extracts both shells and closes, with its sounds in order', () => {
     const { vm, m } = vmFor('ferryman');
     vm.fire(7, 1); play(vm, 0.4); vm.fire(7, 0); play(vm, 0.4);
-    expect(vm.cuedReload).toBe(true);
     vm.setAmmo(0);
     vm.reload(D('ferryman').reload, false, 2);
     let broke = 0;
     const r = play(vm, D('ferryman').reload + 0.1, () => { broke = Math.max(broke, Math.abs(m.breech!.rotation.x)); });
     expect(broke).toBeGreaterThan(0.4);
     expect(Math.abs(m.breech!.rotation.x)).toBeLessThan(0.01);
-    expect(r.cues).toEqual(['breakOpen', 'extract', 'shellIn', 'shellIn', 'breakClose']);
+    expect(r.cues).toEqual(['breakOpen', 'extract', 'shellGrab', 'shellIn', 'shellGrab', 'shellIn', 'breakClose']);
     expect(r.ejects).toBe(2);
   });
 
@@ -321,7 +320,6 @@ describe('arsenal expansion: viewmodel animation', () => {
   it('single loaders call one sound per round going in', () => {
     for (const [id, rounds, cue] of [['goldcrest', 4, 'roundIn'], ['deadwood', 3, 'shellIn'], ['vanguard', 4, 'shellIn'], ['frontier', 3, 'roundIn']] as const) {
       const { vm } = vmFor(id);
-      expect(vm.cuedReload, id).toBe(true);
       vm.reload(1.6, false, rounds);
       const r = play(vm, 1.7);
       expect(r.cues.filter((c) => c === cue).length, id).toBe(rounds);

@@ -14,21 +14,28 @@
 import type { MatchSettings } from './protocol';
 
 // ------------------------------------------------------------------------------------ health
+/**
+ * Health of a common zombie: a gentle linear opening, then a flat amount added per round that
+ * shrinks a little every round (never below `incMin`). Nothing compounds, so the curve can never
+ * run away: round 10 is ~5.5x round 1, round 20 ~10x, round 30 ~13x (the previous curve reached
+ * 7.5x / 14x / 20x and turned the zombies into sponges). Later rounds get harder through speed,
+ * aggression, numbers and a slightly stronger bite instead (see SPEED, AGGRESSION, HORDE, LATE).
+ */
 export const HEALTH_CURVE = {
   /** health of a common zombie in round 1 */
-  base: 95,
+  base: 100,
   /** flat health added each round during the opening rounds */
-  linearPerRound: 70,
+  linearPerRound: 50,
   /** last round of the linear phase */
   linearUntil: 9,
-  /** percentage growth of the first round after the linear phase (0.09 = +9%) */
-  growthStart: 0.085,
-  /** each further round grows by this fraction of the previous round's rate (the curve flattens) */
-  growthDecay: 0.95,
-  /** the growth rate never drops below this, so late rounds still get tougher */
-  growthMin: 0.012,
+  /** health added by the first round after the linear phase */
+  incStart: 50,
+  /** each further round adds this fraction of the previous round's increment (the curve flattens) */
+  incDecay: 0.975,
+  /** the increment never drops below this, so late rounds still get tougher */
+  incMin: 22,
   /** hard ceiling for a common zombie */
-  max: 5000,
+  max: 3000,
 } as const;
 
 // ------------------------------------------------------------------------------------ speed
@@ -88,6 +95,21 @@ export const AGGRESSION = {
   cooldownMin: 0.6,
 } as const;
 
+// ------------------------------------------------------------------------------------ late rounds
+/**
+ * Pressure for the long run that does not come from more health: zombie hits get a little
+ * stronger and a few more zombies may be alive at the same time.
+ */
+export const LATE = {
+  /** zombie hits grow by `damagePerRound` per round after `damageFrom`, up to `damageMax` */
+  damageFrom: 15,
+  damagePerRound: 0.012,
+  damageMax: 1.3,
+  /** one more zombie may be alive at once every `aliveEvery` rounds after `aliveFrom` (MAX_ALIVE_ENEMIES still caps it) */
+  aliveFrom: 12,
+  aliveEvery: 4,
+} as const;
+
 // ------------------------------------------------------------------------------------ enemy types
 export interface EnemyBalance {
   /** health = hpMult x common health of the round + hpFlat */
@@ -120,7 +142,7 @@ export const ENEMY_BALANCE = {
 } satisfies Record<string, EnemyBalance>;
 
 export const BOSS = {
-  health: 26000,
+  health: 32000,
   /** extra health per additional player */
   perPlayer: 0.6,
   /** extra health for every boss already defeated in this match */
@@ -146,6 +168,8 @@ export const HORDE = {
   /** brutes alive at once: 1, plus one more every `bruteEvery` rounds after their introduction */
   bruteMaxBase: 1,
   bruteEvery: 12,
+  /** when no zombie is left to spawn and this many or fewer are alive, all of them are outlined for every player */
+  markLast: 5,
   /** zombies alive at the same time */
   aliveBase: 20,
   alivePerPlayer: 2,
@@ -160,19 +184,17 @@ export const DIFFICULTY: Record<MatchSettings['difficulty'], { health: number; s
 
 // ==================================================================================== helpers
 
-/** Health of a common zombie in a round (before difficulty). Linear opening, then a decaying growth rate, capped. */
+/** Health of a common zombie in a round (before difficulty). Linear opening, then a shrinking flat increment, capped. */
 export function commonHealth(round: number): number {
   const H = HEALTH_CURVE;
   const r = Math.max(1, Math.floor(round));
-  if (r <= H.linearUntil) return Math.min(H.max, H.base + H.linearPerRound * (r - 1));
-  let hp = H.base + H.linearPerRound * (H.linearUntil - 1);
-  let rate: number = H.growthStart;
+  let hp = H.base + H.linearPerRound * (Math.min(r, H.linearUntil) - 1);
+  let inc: number = H.incStart;
   for (let k = H.linearUntil + 1; k <= r; k++) {
-    hp *= 1 + rate;
-    if (hp >= H.max) return H.max;
-    rate = Math.max(H.growthMin, rate * H.growthDecay);
+    hp += inc;
+    inc = Math.max(H.incMin, inc * H.incDecay);
   }
-  return Math.round(hp);
+  return Math.min(H.max, Math.round(hp));
 }
 
 /** Share of each common gait in a round, normalised to 1. */
@@ -222,4 +244,14 @@ export function hordeCount(round: number, players: number): number {
 
 export function spawnDelay(round: number): number {
   return Math.max(HORDE.spawnMin, HORDE.spawnStart - round * HORDE.spawnPerRound);
+}
+
+/** Multiplier on every zombie hit on a player in a round (1 until LATE.damageFrom). */
+export function lateDamageMult(round: number): number {
+  return Math.min(LATE.damageMax, 1 + Math.max(0, round - LATE.damageFrom) * LATE.damagePerRound);
+}
+
+/** Zombies alive at the same time (before the global MAX_ALIVE_ENEMIES cap). */
+export function aliveCap(round: number, players: number): number {
+  return HORDE.aliveBase + Math.max(1, players) * HORDE.alivePerPlayer + Math.floor(Math.max(0, round - LATE.aliveFrom) / LATE.aliveEvery);
 }

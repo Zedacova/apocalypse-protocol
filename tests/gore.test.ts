@@ -101,8 +101,8 @@ describe('localized damage', () => {
   });
 
   it('wounds worsen progressively with repeated hits on the same spot and are synced in the snapshot', () => {
-    // round 3: one pistol round takes roughly a quarter of the chest's integrity
-    const { sim, p } = setup(3);
+    // round 5: one pistol round takes roughly a third of the chest's integrity
+    const { sim, p } = setup(5);
     const e = enemyInFront(sim, p);
     e.hp = 1e6; // part health stays the spawn value
     const levels: number[] = [];
@@ -121,7 +121,8 @@ describe('localized damage', () => {
 
 describe('dismemberment', () => {
   it('shooting an arm off keeps the zombie alive and weakens its attack; both arms leave only a bite', () => {
-    const { sim, p } = setup();
+    // round 5: tough enough to lose both arms to the starting pistol before it dies (round 1 zombies die first)
+    const { sim, p } = setup(5);
     const e = enemyInFront(sim, p);
     const base = attackProfile(e);
     let sever: Extract<GameEvent, { e: 'sever' }> | undefined;
@@ -175,7 +176,7 @@ describe('dismemberment', () => {
   });
 
   it('losing both legs makes it crawl; it keeps chasing and can still hurt a player', () => {
-    const { sim, p } = setup();
+    const { sim, p } = setup(5);
     const e = enemyInFront(sim, p, EnemyType.Common, 6);
     e.speed = 1.3;
     for (let k = 0; k < 6 && !(e.severed & LEG_L); k++) shoot(sim, p, e, Part.ThighL);

@@ -1,14 +1,14 @@
 import {
   BASE_HP, BLEEDOUT_TIME, CELL, CHARACTER_IDS, CROUCH_EYE_HEIGHT, DOWNED_EYE_HEIGHT, DOWNED_SPEED, EYE_HEIGHT, INTERACT_RANGE,
-  MAX_ALIVE_ENEMIES, MAX_WEAPONS, POINTS, REVIVE_RANGE, REVIVE_TIME, ROGUELITE_EVERY, SPRINT_SPEED,
+  MAX_ALIVE_ENEMIES, MAX_WEAPONS, POINTS, REVIVE_RANGE, REVIVE_TIME, ROGUELITE_EVERY, SPRINT_SPEED, roundClearBonus,
 } from '../constants';
-import { DIFFICULTY, GAITS, HORDE, SPEED, lateSpeedMult, pickGait } from '../balance';
+import { DIFFICULTY, GAITS, HORDE, SPEED, aliveCap, lateSpeedMult, pickGait } from '../balance';
 import { ENEMY_DEFS, EnemyType, enemyHealth, isBossRound, roundEnemyCount, spawnInterval } from '../enemies';
 import { generateMap, type MapData } from '../mapgen';
 import { FlowField } from '../nav';
 import { PERKS } from '../perks';
 import {
-  BOX_IDLE, BOX_MOVING, BOX_OFFER, BOX_ROLLING, ES_SPAWN, PAP_IDLE, PAP_READY, PAP_WORKING, PHASE_ACTIVE, PHASE_INTERMISSION, PHASE_OVER,
+  BOX_IDLE, BOX_MOVING, BOX_OFFER, BOX_ROLLING, EF_MARKED, ES_SPAWN, PAP_IDLE, PAP_READY, PAP_WORKING, PHASE_ACTIVE, PHASE_INTERMISSION, PHASE_OVER,
   PHASE_PREGAME, POWERUP_KINDS, PS_ALIVE, PS_DEAD, PS_DOWNED,
   type BoxSnap, type ClientMsg, type GameEvent, type MatchSettings, type PapSnap, type PlayerInfo, type PlayerSnap, type Snapshot,
 } from '../protocol';
@@ -490,7 +490,7 @@ export class Simulation {
     if (this.phase !== PHASE_ACTIVE) return;
     // spawning
     const alive = this.enemies.length;
-    const cap = Math.min(MAX_ALIVE_ENEMIES, HORDE.aliveBase + this.players.size * HORDE.alivePerPlayer);
+    const cap = Math.min(MAX_ALIVE_ENEMIES, aliveCap(this.round, this.players.size));
     this.spawnTimer -= dt;
     if (this.toSpawn > 0 && alive < cap && this.spawnTimer <= 0) {
       if (this.spawnEnemy(this.pickSpawnType())) {
@@ -547,6 +547,9 @@ export class Simulation {
     this.phase = PHASE_INTERMISSION;
     this.phaseT = INTERMISSION_TIME;
     this.events.push({ e: 'roundEnd', n: this.round });
+    // clearing the round pays everyone still in the match (into the team purse when the economy is shared)
+    const bonus = roundClearBonus(this.round);
+    for (const p of this.players.values()) if (p.state !== PS_DEAD) this.give(p, bonus);
     if (this.round % ROGUELITE_EVERY === 0) {
       for (const p of this.players.values()) {
         p.pendingPicks++;
@@ -772,6 +775,11 @@ export class Simulation {
     return p.state === PS_DOWNED ? DOWNED_EYE_HEIGHT : p.crouch ? CROUCH_EYE_HEIGHT : EYE_HEIGHT;
   }
 
+  /** The round is down to its last few zombies (nothing left to spawn): they get outlined on every client. */
+  lastFew(): boolean {
+    return this.phase === PHASE_ACTIVE && this.toSpawn <= 0 && this.enemies.length > 0 && this.enemies.length <= HORDE.markLast;
+  }
+
   // ------------------------------------------------------------------ snapshot
   snapshot(): Snapshot {
     const players: PlayerSnap[] = [];
@@ -784,7 +792,8 @@ export class Simulation {
         choice: p.choices, picks: p.pendingPicks, kills: p.stats.kills, relic: p.relicClaimed, corr: p.corr, ack: p.seq, conn: p.connected,
       });
     }
-    const enemies = this.enemies.map((e) => [e.id, e.type, r3(e.x), r3(e.y), r3(e.z), r3(e.yaw), Math.ceil((e.hp / e.maxHp) * 1000), e.state, enemyFlags(e), e.anim, e.severed, packWounds(e.wound)]);
+    const mark = this.lastFew() ? EF_MARKED : 0;
+    const enemies = this.enemies.map((e) => [e.id, e.type, r3(e.x), r3(e.y), r3(e.z), r3(e.yaw), Math.ceil((e.hp / e.maxHp) * 1000), e.state, enemyFlags(e) | mark, e.anim, e.severed, packWounds(e.wound)]);
     const snap: Snapshot = {
       tick: this.tick, time: r3(this.time), round: this.round, phase: this.phase, phaseT: r3(Math.max(0, this.phaseT)),
       left: this.toSpawn + this.enemies.length, team: this.teamPoints, eco: this.settings.economy,

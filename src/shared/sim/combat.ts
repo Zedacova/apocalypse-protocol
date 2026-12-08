@@ -1,4 +1,4 @@
-import { CELL, POINTS } from '../constants';
+import { CELL, POINTS, killPoints } from '../constants';
 import { ENEMY_DEFS, EnemyType, roundHealth } from '../enemies';
 import {
   Build, PARTS, PART_CORE, bodyBuild, PART_COUNT, POSE_PRONE, POSE_QUAD, POSE_STAND, Part, SEVER_MASK, bit, legsLost, localCapsules, partResist, rayCapsule, raySphere, severable,
@@ -226,8 +226,8 @@ export function killEnemy(sim: Simulation, e: SimEnemy, p: SimPlayer | null, reg
   const def = ENEMY_DEFS[e.type];
   let pts = 0;
   if (p) {
-    const base = kind === 'melee' ? POINTS.meleeKill : region === R_HEAD ? POINTS.headKill : POINTS.kill;
-    pts = sim.give(p, Math.round(base * (e.type === EnemyType.Common ? 1 : Math.min(def.pointsMult, 6))), true);
+    const how = kind === 'melee' ? 'melee' : region === R_HEAD ? 'head' : 'body';
+    pts = sim.give(p, killPoints(how, sim.round, e.type === EnemyType.Common ? 1 : def.pointsMult), true);
     p.stats.kills++;
     if (region === R_HEAD) p.stats.headshots++;
     if (p.upgrades.vamp && p.state === PS_ALIVE) p.hp = Math.min(p.maxHp, p.hp + 6 * p.upgrades.vamp);

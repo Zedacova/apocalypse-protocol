@@ -4,7 +4,7 @@ import { Build, PART_COUNT, Part, bodyBuild, enemyDims, SEVER_MASK, bit, legsLos
 import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
 import type { MapData } from '../../shared/mapgen';
 import {
-  EF_CRAWLING, EF_LIMP, EF_PHASE2, EF_PHASE3, EF_RUNNER, ES_ATTACK, ES_CHARGE, ES_FALL, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER,
+  EF_CRAWLING, EF_LIMP, EF_MARKED, EF_PHASE2, EF_PHASE3, EF_RUNNER, ES_ATTACK, ES_CHARGE, ES_FALL, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER,
   ES_THROW, ES_VENT, FALL_CRAWL,
 } from '../../shared/protocol';
 import { Rng } from '../../shared/rng';
@@ -13,6 +13,7 @@ import type { Effects } from './effects';
 import { BoneDecals, GoreMeshes, LimbPieces, W_GASH, W_HOLE, W_SOAK, W_WOUND, projectWound } from './gore';
 import type { Materials } from './materials';
 import { Ragdoll, joint, partLayout, resetPose, rigFromClone, type JointName, type PartLayout, type Rig, type RigDims } from './rig';
+import { MarkOutlines } from './outline';
 import { buildZombie, type ZombieSpec } from './zombieModel';
 
 /** sickly greens, teals and pale cyans (low-poly palette) */
@@ -80,6 +81,8 @@ export class EnemyViews {
   readonly decals: BoneDecals;
   readonly pieces: LimbPieces;
   private gore: GoreMeshes;
+  /** outlines of the last zombies of the round */
+  readonly marks = new MarkOutlines();
   private splatBudget = 0;
   onGrowl: ((v: { id: number; type: number; x: number; y: number; z: number }) => void) | null = null;
 
@@ -100,7 +103,7 @@ export class EnemyViews {
     this.decals = new BoneDecals(M.wounds);
     this.pieces = new LimbPieces(world, fx, this.decals);
     this.gore = new GoreMeshes(M);
-    this.group.add(this.decals.mesh, this.pieces.group);
+    this.group.add(this.decals.mesh, this.pieces.group, this.marks.group);
   }
 
   // ------------------------------------------------------------------ models
@@ -310,6 +313,7 @@ export class EnemyViews {
     // wounds follow the bones: world matrices must be current before the decals read them
     this.group.updateMatrixWorld(true);
     this.decals.update();
+    for (const v of this.views.values()) this.marks.update(v.id, v.meshes, v.root, (v.flags & EF_MARKED) !== 0);
   }
 
   private create(id: number, type: EnemyType, x: number, z: number, state: number, variant: number): View {
@@ -342,6 +346,7 @@ export class EnemyViews {
   }
 
   private disposeView(v: View) {
+    this.marks.remove(v.id);
     v.root.removeFromParent();
     v.shadow.removeFromParent();
   }
@@ -908,6 +913,7 @@ export class EnemyViews {
     const v = this.views.get(id);
     if (!v) return;
     this.views.delete(id);
+    this.marks.remove(id);
     v.shadow.removeFromParent();
     v.root.updateMatrixWorld(true);
     const l = Math.hypot(ix, iy, iz) || 1;

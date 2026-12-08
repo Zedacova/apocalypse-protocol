@@ -120,8 +120,9 @@ e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
 - **Pontos:** acerto, abate (corpo, cabeça e corpo a corpo, com um pequeno bônus por rodada), abates especiais
   (multiplicador por tipo) e bônus por rodada concluída, pago a todos os jogadores ainda na partida.
 - **Últimos 5 zumbis:** quando não há mais zumbis para surgir e restam 5 ou menos vivos, a simulação marca todos
-  (`EF_MARKED` no snapshot), e cada cliente desenha um contorno ao redor deles. O contorno respeita paredes e
-  continua visível no escuro e à distância.
+  (`EF_MARKED` no snapshot), e cada cliente desenha um contorno ao redor deles. Atrás de paredes eles aparecem
+  como uma silhueta brilhante, para o jogador saber onde estão; à vista, só o contorno. Continuam visíveis no
+  escuro e à distância.
 
 ## Danças
 

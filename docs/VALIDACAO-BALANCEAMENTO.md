@@ -122,7 +122,8 @@ caiu de 60 s para 30 s e os golpes sofridos, de 371 para 78. Com a arma em dia, 
   - Os pontos são pagos uma única vez, pelo servidor.
 - **Navegador (build de produção, software rendering):**
   - Solo: o contorno aparece em 5 de 5 zumbis, sai de cada um ao morrer e some no fim da rodada, sem erros no console.
-  - Zumbis atrás de uma parede não aparecem através dela.
+  - Zumbis marcados atrás de uma parede aparecem através dela como silhueta brilhante (pedido posterior; antes
+    o contorno ficava escondido pela parede).
   - O formato do contorno é o mesmo entre quadros seguidos (sem flickering).
   - Multiplayer: dois navegadores numa sala do servidor real. Nos 558 snapshots recebidos pelos dois, 154 tinham
     marcas, com **0 divergências** entre os jogadores. O número de contornos desenhados acompanhou as marcas nos

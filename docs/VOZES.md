@@ -151,3 +151,21 @@ Arquivos: `src/client/audio/voiceLines.ts` (catálogo, regras, leitura das pasta
   depois passa por um barramento próprio: corte de graves (110 Hz), realce de presença em 3,2 kHz para as
   palavras atravessarem os tiros e compressão leve; o limitador geral evita distorção.
 - **Configurações**: "Falas dos personagens" ajusta o volume; 0% desliga.
+
+## 6. Gravações atuais
+
+Geradas com ElevenLabs (modelo `eleven_v4`, tags de direção como `[shouting]`, `[screaming]`, `[laughs maniacally]`),
+cada categoria numa tomada só, separada por pausas e cortada por silêncio; depois passaram por
+`scripts/prepare-voices.mjs`. Vozes da biblioteca do ElevenLabs, uma por personagem (timbres diferentes, sem
+alterar o pitch de uma mesma gravação):
+
+| Voz do jogo | Voz ElevenLabs | Pronto | Falta |
+|---|---|---|---|
+| `kade` | Márcio (grave, intensa) | tudo, 2 takes por frase | — |
+| `vega` | Bianca (aguda, expressiva) | Grenade (2 takes), Downed, Reload, LegendaryWeapon | EpicWeapon |
+| `marlow` | Lucinda (médio-grave, rouca) | Grenade | Downed, Reload, EpicWeapon, LegendaryWeapon |
+| `ossian` | Nikolas (enérgico, debochado) | Grenade, EpicWeapon (também usado na lendária) | Downed, Reload, LegendaryWeapon |
+| `padrao` | — | — | vazia de propósito: com ela vazia, ninguém grita com a voz de outro personagem |
+
+Categoria sem gravação fica em silêncio para aquele personagem (a lendária usa a épica, se existir). Para
+completar, gere ou grave as frases que faltam e coloque-as como descrito na seção 3.

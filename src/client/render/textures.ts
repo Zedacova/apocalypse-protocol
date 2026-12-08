@@ -687,3 +687,29 @@ export function skyTex(): THREE.Texture {
   }
   return canvasTex(c);
 }
+
+/** One weathered plank (grain along u): sun-bleached patches, knots, dirty worn edges. For barricades. */
+export function boardTex(seed = 31): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const warp = fbm(u, v, 3, 2, seed + 5) * 0.08;
+    const grain = fbm(u * 0.25, v * 2.5 + warp * 6, 8, 4, seed);
+    const rings = Math.sin((v * 2.5 + warp * 4 + grain * 0.6) * 40) * 0.5 + 0.5;
+    let k = 0.55 + grain * 0.45 + rings * 0.12;
+    for (const [ku, kv] of [[0.23, 0.55], [0.71, 0.32]]) {
+      const d = Math.hypot((u - ku) * 3.5, v - kv);
+      if (d < 0.12) k *= 0.45 + d * 4.5;
+    }
+    b.set(i, 0.46 * k, 0.33 * k, 0.2 * k);
+    const weather = Math.max(0, (fbm(u, v, 5, 3, seed + 9) - 0.45) * 1.8);
+    b.mix(i, 0.4 * k, 0.38 * k, 0.35 * k, Math.min(0.7, weather * 0.6));
+    const dirt = fbm(u, v, 9, 3, seed + 13);
+    if (dirt > 0.62) b.mul(i, 1 - Math.min(0.45, (dirt - 0.62) * 2.5));
+    const edge = Math.min(v, 1 - v), end = Math.min(u, 1 - u);
+    if (edge < 0.07) b.mul(i, 0.5 + edge * 7);
+    if (end < 0.02) b.mul(i, 0.55);
+    b.height[i] = grain * 0.35 + rings * 0.05 - (edge < 0.04 ? 0.6 : 0);
+    b.rough[i] = 0.9;
+  });
+  return b.build(false, 2.2);
+}

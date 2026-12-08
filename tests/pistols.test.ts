@@ -258,7 +258,7 @@ describe('pistols: firing on the server', () => {
       p.perks.add('steady'); p.ads = true;
       const [sx, sz] = sim.map.playerStarts[0] as [number, number];
       p.x = sx; p.z = sz; p.y = sim.world.floorAt(sx, sz);
-      const e = sim.spawnEnemy(EnemyType.Common)!;
+      const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
       for (let a = 0; a < Math.PI * 2; a += 0.2) {
         const x = p.x + Math.sin(a) * 4, z = p.z + Math.cos(a) * 4;
         if (sim.world.lineOfSight(p.x, p.y + 1.5, p.z, x, p.y + 1.2, z)) { e.x = x; e.z = z; e.y = sim.world.floorAt(x, z); break; }

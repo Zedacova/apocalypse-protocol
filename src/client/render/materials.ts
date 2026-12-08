@@ -24,6 +24,10 @@ export class Materials {
   readonly gunMetal: THREE.MeshStandardMaterial;
   readonly polymer: THREE.MeshStandardMaterial;
   readonly wood: THREE.MeshStandardMaterial;
+  /** weathered single plank (barricades) */
+  readonly board: THREE.MeshStandardMaterial;
+  /** old stained timber for the barricade supports */
+  readonly boardFrame: THREE.MeshStandardMaterial;
   readonly hazard: THREE.MeshStandardMaterial;
   readonly concreteProp: THREE.MeshStandardMaterial;
   readonly rubber: THREE.MeshStandardMaterial;
@@ -82,6 +86,8 @@ export class Materials {
     this.gunMetal = std(T.paintedMetalTex(14, [0.13, 0.135, 0.14]), { metalness: 0.75 });
     this.polymer = std(T.paintedMetalTex(15, [0.11, 0.11, 0.1]), { metalness: 0.05 });
     this.wood = std(T.woodTex(9));
+    this.board = std(T.boardTex(31), { color: 0xc9b9a4 });
+    this.boardFrame = std(T.woodTex(9), { color: 0x5a4636 });
     this.hazard = std(T.hazardTex());
     this.concreteProp = std(concrete);
     this.rubber = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.95 });

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CELL } from '../../shared/constants';
-import { CELL_SOLID, type MapData, type Room, type Theme } from '../../shared/mapgen';
+import { CELL_ENTRY, CELL_SOLID, ENTRY_DEPTH, ENTRY_H, ENTRY_HALF_W, type MapData, type Room, type Theme } from '../../shared/mapgen';
 import type { MatKey, Materials } from './materials';
 
 const DIRS: [number, number][] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -121,7 +121,7 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
   const boxGeoms: THREE.BufferGeometry[] = [];
   for (let cz = 0; cz < map.h; cz++) for (let cx = 0; cx < W; cx++) {
     const c = cz * W + cx;
-    if (map.cells[c] === CELL_SOLID) continue;
+    if (map.cells[c] === CELL_SOLID || map.cells[c] === CELL_ENTRY) continue;
     const room = roomOf(c);
     const tm = themeMats(room.theme, room.type);
     const fh = map.floorH[c];
@@ -165,8 +165,57 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
     }
   }
 
+  // zombie entry passages: jambs narrowing the opening, then a short corridor fading into black
+  const backs: THREE.BufferGeometry[] = [];
+  {
+    const quad = (a: Acc, p: number[][], n: number[], uv: number[][], col: number[]) => {
+      const ids = p.map((q, i) => a.vert(q[0], q[1], q[2], n[0], n[1], n[2], uv[i][0], uv[i][1], col[i]));
+      // wind the triangles to face the normal
+      const ux = p[1][0] - p[0][0], uy = p[1][1] - p[0][1], uz = p[1][2] - p[0][2];
+      const vx = p[2][0] - p[0][0], vy = p[2][1] - p[0][1], vz = p[2][2] - p[0][2];
+      const face = (uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2];
+      if (face >= 0) { a.tri(ids[0], ids[1], ids[2]); a.tri(ids[0], ids[2], ids[3]); }
+      else { a.tri(ids[0], ids[2], ids[1]); a.tri(ids[0], ids[3], ids[2]); }
+    };
+    const HW = ENTRY_HALF_W, D = ENTRY_DEPTH, H = ENTRY_H;
+    const fade = (d: number) => 0.62 * Math.pow(1 - d / D, 1.6) + 0.035;
+    for (const en of map.entries) {
+      const room = map.rooms[en.room];
+      const tm = themeMats(room.theme, room.type);
+      const fh = map.floorH[en.cell];
+      const rx = en.nz, rz = -en.nx; // lateral axis
+      const P = (lat: number, y: number, d: number) => [en.x + rx * lat - en.nx * d, fh + y, en.z + rz * lat - en.nz * d];
+      const wuv = (q: number[]) => [(q[0] * rx + q[2] * rz) / tm.scale, q[1] / tm.scale];
+      // jambs on the wall face
+      for (const [l0, l1] of [[-CELL / 2, -HW], [HW, CELL / 2]]) {
+        const pts = [P(l0, 0, 0), P(l1, 0, 0), P(l1, H, 0), P(l0, H, 0)];
+        quad(acc(tm.wall), pts, [en.nx, 0, en.nz], pts.map(wuv), [0.5, 0.5, 0.95, 0.95]);
+      }
+      // side walls of the passage
+      for (const side of [-1, 1]) {
+        const pts = [P(side * HW, 0, 0), P(side * HW, 0, D), P(side * HW, H, D), P(side * HW, H, 0)];
+        const uv = pts.map((q, i) => [(i === 1 || i === 2 ? D : 0) / tm.scale, q[1] / tm.scale]);
+        quad(acc(tm.wall), pts, [-side * rx, 0, -side * rz], uv, [fade(0) * 0.7, fade(D), fade(D), fade(0)]);
+      }
+      // floor and ceiling
+      {
+        const fl = [P(-HW, 0, 0), P(HW, 0, 0), P(HW, 0, D), P(-HW, 0, D)];
+        quad(acc(tm.floor), fl, [0, 1, 0], fl.map((q) => [q[0] / 2, q[2] / 2]), [fade(0) * 0.8, fade(0) * 0.8, fade(D), fade(D)]);
+        const ce = [P(-HW, H, 0), P(HW, H, 0), P(HW, H, D), P(-HW, H, D)];
+        quad(acc(tm.wall), ce, [0, -1, 0], ce.map((q) => [q[0] / tm.scale, q[2] / tm.scale]), [fade(0) * 0.6, fade(0) * 0.6, fade(D), fade(D)]);
+      }
+      // the dark end
+      const back = new THREE.PlaneGeometry(HW * 2, H);
+      back.rotateY(Math.atan2(en.nx, en.nz));
+      const bp = P(0, H / 2, D);
+      back.translate(bp[0], bp[1], bp[2]);
+      backs.push(back);
+    }
+  }
+
   const group = new THREE.Group();
   group.name = 'map';
+  if (backs.length) group.add(new THREE.Mesh(mergeGeometries(backs), mats.black));
   for (const [k, a] of accs) {
     const mesh = new THREE.Mesh(a.geometry(), mats.world.get(k)!);
     mesh.receiveShadow = true;

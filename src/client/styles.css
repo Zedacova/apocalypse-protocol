@@ -195,6 +195,12 @@ kbd { font: inherit; background: #1a1b1e; border: 1px solid #3a3a3a; border-bott
 .key { display: inline-block; border: 1px solid var(--ink); padding: 0 6px; margin-right: 6px; font-size: 13px; }
 .hud-hold { position: absolute; left: 50%; top: 69%; width: 220px; height: 5px; transform: translateX(-50%); background: rgba(255, 255, 255, 0.15); opacity: 0; }
 .hud-hold.on { opacity: 1; }
+/* barricade rebuild: planks still up as small bars under the prompt, a short confirmation when whole */
+.hud-prompt .planks { display: flex; justify-content: center; gap: 4px; margin-top: 6px; }
+.hud-prompt .planks i { display: block; width: 18px; height: 5px; background: rgba(255, 255, 255, 0.14); transform: skewX(-18deg); }
+.hud-prompt .planks i.on { background: #c79a63; box-shadow: 0 0 4px rgba(199, 154, 99, 0.6); }
+.hud-prompt .done { color: #8dff9e; letter-spacing: 2px; text-shadow: 0 0 10px rgba(108, 255, 138, 0.6); }
+.hud.rebuilt .hud-prompt { border-color: #6cff8a; }
 .hud-hold div { height: 100%; background: #6cff8a; box-shadow: 0 0 8px #6cff8a; }
 
 .hud-dmg { position: absolute; left: 50%; top: 50%; }

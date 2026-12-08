@@ -6,6 +6,9 @@ import { LEG_R, Part } from '../src/shared/body';
 import { EnemyType } from '../src/shared/enemies';
 import { EF_MARKED, ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
 import { partCapsule } from '../src/shared/sim/combat';
+import { BOARD_FULL, enterPassage } from '../src/shared/sim/barricades';
+import { BARRICADE } from '../src/shared/balance';
+import type { GameEvent } from '../src/shared/protocol';
 
 let srv: ReturnType<typeof startServer>;
 const PORT = 18000 + Math.floor(Math.random() * 1000);
@@ -142,7 +145,7 @@ describe('multiplayer server', () => {
     p.hp = p.maxHp = 1e9; p.ads = true; p.perks.add('steady');
     p.weapons.push({ id: 'longshot', tier: 0, mag: 99, reserve: 99 });
     p.slot = p.weapons.length - 1;
-    const e = sim.spawnEnemy(EnemyType.Common)!;
+    const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
     for (let ang = 0; ang < Math.PI * 2; ang += 0.2) {
       const x = p.x + Math.sin(ang) * 4.5, z = p.z + Math.cos(ang) * 4.5;
       if (sim.world.lineOfSight(p.x, p.y + 1.5, p.z, x, p.y + 0.3, z)) { e.x = x; e.z = z; e.y = sim.world.floorAt(x, z); break; }
@@ -206,7 +209,7 @@ describe('multiplayer server', () => {
       const x = p.x + Math.sin(ang) * 4.5, z = p.z + Math.cos(ang) * 4.5;
       if (!sim.world.lineOfSight(p.x, p.y + 1.6, p.z, x, p.y + 1.6, z)) continue;
       if (zs.some((q) => Math.hypot(q!.x - x, q!.z - z) < 1.4)) continue;
-      const e = sim.spawnEnemy(EnemyType.Common)!;
+      const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
       e.x = x; e.z = z; e.y = sim.world.floorAt(x, z);
       e.yaw = Math.atan2(p.x - e.x, p.z - e.z);
       e.state = ES_CHASE; e.speed = 0; e.runner = false; e.attackCd = 99; e.specialCd = 99;
@@ -324,4 +327,77 @@ describe('multiplayer server', () => {
     await seen(a, (p) => p.emo === -1);
     a.close(); b.close();
   }, 15000);
+
+  it('barricades: the server owns their state, rebuilds and rewards, and every client sees the same planks', async () => {
+    const a = new TestClient();
+    const b = new TestClient();
+    await Promise.all([a.open(), b.open()]);
+    a.send({ t: 'create', name: 'Gil', character: 'vega' });
+    const lobby = await a.wait<Extract<ServerMsg, { t: 'lobby' }>>((m) => m.t === 'lobby');
+    b.send({ t: 'join', code: lobby.code, name: 'Hana', character: 'kade' });
+    await a.wait((m) => m.t === 'lobby' && m.players.length === 2);
+    b.send({ t: 'lobby', ready: true });
+    await a.wait((m) => m.t === 'lobby' && m.players.every((p) => p.ready));
+    a.send({ t: 'start' });
+    const startA = await a.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    const startB = await b.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    a.send({ t: 'loaded' }); b.send({ t: 'loaded' });
+    await a.wait((m) => m.t === 'snap' && m.s.time > 0.1);
+
+    type Snap = Extract<ServerMsg, { t: 'snap' }>;
+    const sim = srv.rooms.get(lobby.code)!.sim!;
+    sim.phase = PHASE_ACTIVE; sim.round = 3; sim.toSpawn = 1000; sim.spawnTimer = 1e9; sim.enemies.length = 0;
+    for (const q of sim.players.values()) { q.hp = q.maxHp = 1e9; }
+    const en = sim.map.entries.find((e) => e.room === sim.map.startRoom)!;
+    const pa = sim.players.get(startA.you)!, pb = sim.players.get(startB.you)!;
+    const place = (p: typeof pa, side: number) => {
+      p.x = en.x + en.nx * 0.9 + en.nz * side; p.z = en.z + en.nz * 0.9 - en.nx * side; p.y = sim.map.floorH[en.cell];
+    };
+    place(pa, -0.4); place(pb, 0.4);
+    const snapAfter = (c: TestClient, from: number, pred: (m: Snap) => boolean, ms = 4000) =>
+      c.wait<Snap>((m) => m.t === 'snap' && c.msgs.indexOf(m) >= from && pred(m as Snap), ms);
+    const barOf = (m: Snap) => { const i = m.s.bar.findIndex((v, k) => k % 2 === 0 && v === en.id); return i < 0 ? BOARD_FULL : m.s.bar[i + 1]; };
+
+    // a zombie tears planks off on the server: both clients get the same health and the hit events
+    const z = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
+    enterPassage(sim, z, en);
+    z.hp = z.maxHp = 1e9;
+    let fa = a.msgs.length, fb = b.msgs.length;
+    const bhit = (m: Snap) => m.s.ev.some((e) => e.e === 'bhit' && e.id === en.id && e.z === z.id);
+    const [ha, hb] = await Promise.all([snapAfter(a, fa, bhit, 8000), snapAfter(b, fb, bhit, 8000)]);
+    expect(barOf(ha)).toBeLessThan(BOARD_FULL);
+    expect(barOf(hb)).toBe(barOf(ha));
+    // freeze the state: the zombie goes away, the damage stays
+    sim.enemies.length = 0; sim.entryOccupants[en.id].length = 0;
+    sim.barHp[en.id] = 200;
+    fa = a.msgs.length; fb = b.msgs.length;
+    const [sa, sb] = await Promise.all([snapAfter(a, fa, (m) => barOf(m) === 200), snapAfter(b, fb, (m) => barOf(m) === 200)]);
+    expect(barOf(sa)).toBe(barOf(sb));
+
+    // a forged client message cannot set health or pay itself: only the hold request exists
+    b.send({ t: 'rebuild', id: en.id, hp: 600, pts: 99999 } as never);
+    b.send({ t: 'bar', id: en.id, hp: 600 } as never);
+    // both hold E together over the network
+    const ptsA = pa.points, ptsB = pb.points;
+    a.send({ t: 'rebuild', id: en.id });
+    b.send({ t: 'rebuild', id: en.id });
+    fa = a.msgs.length; fb = b.msgs.length;
+    const [fullA, fullB] = await Promise.all([snapAfter(a, fa, (m) => barOf(m) === BOARD_FULL, 8000), snapAfter(b, fb, (m) => barOf(m) === BOARD_FULL, 8000)]);
+    expect(barOf(fullA)).toBe(barOf(fullB));
+    const fixesSeen = a.msgs.slice(fa).flatMap((m) => (m.t === 'snap' ? m.s.ev : [])).filter((e) => e.e === 'bfix' && e.id === en.id) as Extract<GameEvent, { e: 'bfix' }>[];
+    expect(b.msgs.slice(fb).flatMap((m) => (m.t === 'snap' ? m.s.ev : [])).filter((e) => e.e === 'bfix' && e.id === en.id)).toEqual(fixesSeen);
+    expect(fixesSeen.length).toBe(4);
+    const byA = fixesSeen.filter((f) => f.p === pa.id).length, byB = fixesSeen.filter((f) => f.p === pb.id).length;
+    expect(byA + byB).toBe(4);
+    // each paid once, by the server, for exactly what they nailed; both clients agree
+    expect(pa.points - ptsA).toBe(byA * BARRICADE.boardPoints);
+    expect(pb.points - ptsB).toBe(byB * BARRICADE.boardPoints);
+    const later = await snapAfter(b, b.msgs.length, () => true);
+    expect(later.s.players.find((q) => q.id === pa.id)!.pts).toBe(pa.points);
+    // holding on a full barricade pays nothing more
+    a.send({ t: 'rebuild', id: en.id });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(pa.points - ptsA).toBe(byA * BARRICADE.boardPoints);
+    a.close(); b.close();
+  }, 20000);
 });

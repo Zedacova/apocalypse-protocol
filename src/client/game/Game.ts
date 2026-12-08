@@ -21,6 +21,9 @@ import { Effects } from '../render/effects';
 import { EnemyViews } from '../render/enemyViews';
 import { LightPool } from '../render/LightPool';
 import { Machines } from '../render/machines';
+import { Barricades } from '../render/barricades';
+import { inRebuildReach } from '../../shared/sim/barricades';
+import { BARRICADE, paidBoards } from '../../shared/balance';
 import { buildMap, type BuiltMap } from '../render/MapBuilder';
 import { Materials } from '../render/materials';
 import { Pickups } from '../render/pickups';
@@ -52,7 +55,7 @@ export interface GameOptions {
   onDisconnect: (reason: string) => void;
 }
 
-interface Interactable { text: string; cost: number; afford: boolean; send: ClientMsg | null; dist: number; revive?: number }
+interface Interactable { text: string; cost: number; afford: boolean; send: ClientMsg | null; dist: number; revive?: number; rebuild?: number }
 
 const tmpV = new THREE.Vector3();
 const isRevolver = (id: string | undefined) => !!id && (REVOLVER_IDS as readonly string[]).includes(id);
@@ -134,6 +137,13 @@ export class Game {
   private lookDX = 0;
   private lookDY = 0;
   private reviving = -1;
+  /** barricade this player is holding E on (-1 none), and how far the gun is lowered for it (0..1) */
+  private rebuilding = -1;
+  private rebuildLower = 0;
+  /** seconds left of the "barricade repaired" confirmation, and which one */
+  private rebuiltFlash = 0;
+  private rebuiltId = -1;
+  private barricades!: Barricades;
   private spectate = -1;
   private wasState = PS_ALIVE;
   private overSent = false;
@@ -195,6 +205,8 @@ export class Game {
     this.enemyViews.onGrowl = (v) => audio.growl(v.type, v);
     this.machines = new Machines(this.map, this.M, this.world, this.fx);
     scene.add(this.machines.group);
+    this.barricades = new Barricades(this.map, this.M, this.fx);
+    scene.add(this.barricades.group);
     this.playerViews = new PlayerViews(this.M);
     scene.add(this.playerViews.group);
     this.pickups = new Pickups(this.M, this.fx);
@@ -517,6 +529,28 @@ export class Game {
           if (p && e && Math.random() < 0.6) audio.growl(e[1], p);
           break;
         }
+        case 'bhit': {
+          this.barricades.hit(ev.id, ev.torn);
+          const c = this.barricades.center(ev.id);
+          if (c) { if (ev.torn) audio.woodBreak(c); else audio.woodHit(c, Math.random() < 0.5); }
+          break;
+        }
+        case 'bfix': {
+          this.barricades.fixed(ev.id);
+          const c = this.barricades.center(ev.id);
+          const done = ev.b >= BARRICADE.boards;
+          if (c) audio.boardFixed(c, ev.p === me, done);
+          if (ev.p === me) {
+            if (done) { this.rebuiltFlash = 1.4; this.rebuiltId = ev.id; }
+            else if (c) audio.woodHandle(c);
+          }
+          break;
+        }
+        case 'bswipe': {
+          const c = this.barricades.center(ev.id);
+          if (c) audio.woodHit(c, false);
+          break;
+        }
         case 'door': {
           const d = this.map.doors[ev.id];
           audio.door({ x: d.x, y: 1.5, z: d.z });
@@ -699,6 +733,13 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ interactions
+  /** Health of barricade `id` in snapshot `s` (full when it is not listed). */
+  private barHp(s: Snapshot, id: number): number {
+    const b = s.bar;
+    if (b) for (let i = 0; i + 1 < b.length; i += 2) if (b[i] === id) return b[i + 1];
+    return BARRICADE.boards * BARRICADE.boardHp;
+  }
+
   private findInteract(me: PlayerSnap, s: Snapshot): Interactable | null {
     const m = this.map;
     const x = this.ctrl.x, z = this.ctrl.z;
@@ -712,6 +753,19 @@ export class Game {
       if (p.id === this.myId || p.st !== PS_DOWNED) continue;
       const d = Math.hypot(p.x - x, p.z - z);
       if (d <= REVIVE_RANGE) consider({ text: `Segure ${key} para reanimar <b>${p.name}</b>`, cost: 0, afford: true, send: null, dist: d - 1, revive: p.id });
+    }
+    // damaged barricades in reach
+    for (const en of m.entries) {
+      const up = this.barricades.planksUp(en.id);
+      const hp = this.barHp(s, en.id);
+      if (hp >= BARRICADE.boards * BARRICADE.boardHp || !inRebuildReach(en, x, z)) continue;
+      const dist = Math.hypot(en.x + en.nx - x, en.z + en.nz - z);
+      const paid = me.rbn < paidBoards(s.round);
+      const pips = Array.from({ length: BARRICADE.boards }, (_, i) => `<i class="${i < up ? 'on' : ''}"></i>`).join('');
+      consider({
+        text: `SEGURE ${key} PARA RECONSTRUIR${paid ? ` <small>+${BARRICADE.boardPoints} por tábua</small>` : ''}<span class="planks">${pips}</span>`,
+        cost: 0, afford: true, send: null, dist: dist - 0.6, rebuild: en.id,
+      });
     }
     for (const d of m.doors) {
       if (this.world.doorOpen[d.id]) continue;
@@ -867,16 +921,29 @@ export class Game {
     this.ads += ((wantAds && !this.ctrl.sprinting ? 1 : 0) - this.ads) * Math.min(1, dt * adsRate);
 
     // ---------------- weapons
-    if (me && s && !over) this.weapons(dt, me, s, active && !this.wheel.open, alive, downed);
+    // hands busy nailing planks: no shooting (the server would let go of the barricade anyway)
+    if (me && s && !over) this.weapons(dt, me, s, active && !this.wheel.open && this.rebuilding < 0, alive, downed);
 
     // ---------------- interaction
     let prompt: Interactable | null = null;
     if (me && s && !over) {
       prompt = this.findInteract(me, s);
+      if (this.rebuilding >= 0 && prompt?.rebuild !== this.rebuilding) { this.rebuilding = -1; this.t.send({ t: 'rebuild', id: -1 }); }
       if (prompt?.revive !== undefined) {
         const holding = k('KeyE');
         if (holding && this.reviving !== prompt.revive) { this.reviving = prompt.revive; this.t.send({ t: 'revive', target: prompt.revive }); }
         if (!holding && this.reviving >= 0) { this.reviving = -1; this.t.send({ t: 'revive', target: -1 }); }
+      } else if (prompt?.rebuild !== undefined) {
+        // hold E: the server nails a plank on every time the bar fills; letting go stops it (the planks already up stay)
+        if (this.reviving >= 0) { this.reviving = -1; this.t.send({ t: 'revive', target: -1 }); }
+        const holding = active && k('KeyE');
+        if (holding && this.rebuilding !== prompt.rebuild) {
+          this.rebuilding = prompt.rebuild;
+          this.t.send({ t: 'rebuild', id: prompt.rebuild });
+          const c = this.barricades.center(prompt.rebuild);
+          if (c) audio.woodHandle(c);
+        }
+        if (!holding && this.rebuilding >= 0) { this.rebuilding = -1; this.t.send({ t: 'rebuild', id: -1 }); }
       } else {
         if (this.reviving >= 0) { this.reviving = -1; this.t.send({ t: 'revive', target: -1 }); }
         if (prompt?.send && active && inp.wasPressed('KeyE')) {
@@ -930,6 +997,8 @@ export class Game {
       }
     }
     this.machines.update(dt, s, this.myId);
+    if (s) this.barricades.sync(s.bar);
+    this.barricades.update(dt);
     this.pickups.update(dt);
     this.fx.update(dt);
     camoTime.value = this.time;
@@ -988,6 +1057,10 @@ export class Game {
         lookDX: this.lookDX, lookDY: this.lookDY, velX, velZ, vy: this.ctrl.vy, gaitPhase: this.ctrl.bobPhase,
       }, this.paused ? dt : this.realDt);
     }
+    // nailing planks: the gun goes down out of the way
+    this.rebuildLower += ((this.rebuilding >= 0 ? 1 : 0) - this.rebuildLower) * Math.min(1, dt * 9);
+    this.vm.root.position.y = -0.34 * this.rebuildLower;
+    this.vm.root.rotation.x = -0.75 * this.rebuildLower;
     const scoped = !!def?.scope && this.ads > 0.92 && !dead;
     if (scoped) this.vm.root.visible = false;
     // spent casings and barrel smoke from the (screen-matched) ejection port / muzzle
@@ -1051,8 +1124,17 @@ export class Game {
       let holdProgress = 0;
       if (this.reviving >= 0) holdProgress = s.players.find((p) => p.id === this.reviving)?.rv ?? 0;
       if (downed && me && me.rv > 0) holdProgress = me.rv;
+      if (this.rebuilding >= 0 && me && me.rb === this.rebuilding) holdProgress = Math.max(0.02, me.rbp);
+      let promptText = prompt ? prompt.text : null;
+      this.rebuiltFlash = Math.max(0, this.rebuiltFlash - dt);
+      if (this.rebuiltFlash > 0 && (!prompt || prompt.rebuild !== undefined)) {
+        // the barricade just got its last plank back: say so briefly, then the prompt goes away
+        const en = this.map.entries[this.rebuiltId];
+        if (en && Math.hypot(en.x - this.ctrl.x, en.z - this.ctrl.z) < 4) { promptText = '<span class="done">✔ BARRICADA REPARADA</span>'; holdProgress = 0; }
+      }
+      this.hud.root.classList.toggle('rebuilt', this.rebuiltFlash > 0 && promptText?.includes('class="done"') === true);
       const L: HudLocal = {
-        ammoMag: this.displayMag(me), reserve: w?.reserve ?? 0, reloading, prompt: prompt ? prompt.text : null, promptCost: prompt?.cost ?? 0,
+        ammoMag: this.displayMag(me), reserve: w?.reserve ?? 0, reloading, prompt: promptText, promptCost: prompt?.cost ?? 0,
         canAfford: prompt ? prompt.afford : true, holdProgress,
         spread: def ? (((this.ads > 0.5 ? def.adsSpread : def.spread) * (this.ctrl.sprinting ? 1.6 : 1) * (me?.perks.includes('steady') ? 0.45 : 1)) * 900 + this.spreadKick * 14 + this.ctrl.speed * 1.2) : 4,
         ads: this.ads, scoped, spectating: spectName, fps: this.fps, showFps: this.prefs.showFps, ping: 'rtt' in this.t ? (this.t as unknown as { rtt: number }).rtt : 0,

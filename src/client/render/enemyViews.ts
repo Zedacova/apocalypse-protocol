@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { aggression } from '../../shared/balance';
+import { BARRICADE, aggression } from '../../shared/balance';
 import { Build, PART_COUNT, Part, bodyBuild, enemyDims, SEVER_MASK, bit, legsLost, woundLevel } from '../../shared/body';
 import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
 import { zombieDance } from '../../shared/dances';
 import type { MapData } from '../../shared/mapgen';
 import {
   EF_CRAWLING, EF_LIMP, EF_MARKED, EF_PHASE2, EF_PHASE3, EF_RUNNER, ES_ATTACK, ES_CHARGE, ES_FALL, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER,
-  ES_THROW, ES_VENT, FALL_CRAWL,
+  ES_THROW, ES_VENT, FALL_CRAWL, ES_BREACH, ES_TEAR, ES_CLIMB,
 } from '../../shared/protocol';
 import { Rng } from '../../shared/rng';
 import type { World } from '../../shared/world';
@@ -748,6 +748,61 @@ export class EnemyViews {
         }
         break;
       }
+      case ES_BREACH: {
+        // in the passage: arms out towards the planks, clawing at the air while it waits its turn
+        if (v.type === EnemyType.Crawler || crawling) break;
+        const claw = Math.sin(now * 0.008 + v.id * 1.7);
+        if (armL) { J.shoulderL.rotation.x = -1.65 + claw * 0.28; J.elbowL.rotation.x = -0.35 - Math.max(0, claw) * 0.4; }
+        if (armR) { J.shoulderR.rotation.x = -1.55 - claw * 0.28; J.elbowR.rotation.x = -0.35 - Math.max(0, -claw) * 0.4; }
+        J.spine.rotation.x += 0.12;
+        J.jaw.rotation.x = 0.35 + Math.max(0, claw) * 0.35;
+        break;
+      }
+      case ES_TEAR: {
+        // reaches into the planks, grabs and yanks back (every third one shoves with both hands instead)
+        const wind = BARRICADE.swingWindup * aggression(this.round).windup;
+        const k = Math.min(1, t / wind);
+        const s = t > wind ? Math.min(1, (t - wind) / 0.18) : 0;
+        const back = t > wind + 0.18 ? Math.max(0, 1 - (t - wind - 0.18) / 0.35) : s;
+        if (v.type === EnemyType.Crawler || crawling) {
+          J.neck.rotation.x = -1.3 + s * 0.3; J.jaw.rotation.x = 0.4 + k * 0.4;
+          if (armL) J.shoulderL.rotation.x = -2.6 + Math.sin(t * 22) * 0.5;
+          if (armR) J.shoulderR.rotation.x = -2.5 - Math.sin(t * 22) * 0.5;
+          break;
+        }
+        const shove = v.id % 3 === 0 || v.type === EnemyType.Brute;
+        if (shove) {
+          // both palms against the wood, body weight behind them
+          const sh = -1.35 - k * 0.25 + s * 0.15;
+          if (armL) { J.shoulderL.rotation.x = sh; J.elbowL.rotation.x = -1.1 * (1 - s) - 0.1; }
+          if (armR) { J.shoulderR.rotation.x = sh; J.elbowR.rotation.x = -1.1 * (1 - s) - 0.1; }
+          J.spine.rotation.x = 0.15 - k * 0.12 + s * 0.45;
+          J.hips.position.z -= k * 0.12 - s * 0.22;
+          J.neck.rotation.x = -0.3 + s * 0.2;
+        } else {
+          // reach high into the gaps, then pull with the whole back
+          const reach = -2.25 * k;
+          const pull = back;
+          if (armL) { J.shoulderL.rotation.x = -1.2 + reach + pull * 1.7; J.elbowL.rotation.x = -0.15 - pull * 1.3; }
+          if (armR) { J.shoulderR.rotation.x = -1.1 + reach * 0.9 + pull * 1.5; J.elbowR.rotation.x = -0.2 - pull * 1.2; }
+          J.spine.rotation.x = 0.3 * k - pull * 0.45;
+          J.hips.position.z += k * 0.1 - pull * 0.18;
+          J.spine.rotation.y = Math.sin(v.id) * 0.25 * pull;
+        }
+        J.jaw.rotation.x = 0.25 + k * 0.55;
+        break;
+      }
+      case ES_CLIMB: {
+        // stepping over the splintered planks into the room
+        if (v.type === EnemyType.Crawler || crawling) break;
+        const c = Math.sin(t * 5.5);
+        J.spine.rotation.x += 0.35;
+        J.thighL.rotation.x = -0.9 * Math.max(0, c); J.kneeL.rotation.x = 1.3 * Math.max(0, c);
+        J.thighR.rotation.x = -0.9 * Math.max(0, -c); J.kneeR.rotation.x = 1.3 * Math.max(0, -c);
+        if (armL) J.shoulderL.rotation.x = -1.9; if (armR) J.shoulderR.rotation.x = -1.7;
+        v.root.position.y += Math.abs(c) * 0.12;
+        break;
+      }
       case ES_STAGGER: {
         // region-specific stagger
         const f = Math.max(0, 1 - t * 3);
@@ -826,7 +881,7 @@ export class EnemyViews {
     // ---------------- smooth transitions: every joint eases towards the new target pose
     const P = v.prev;
     const slow = v.state === ES_FALL || v.sinceFall < 0.6;
-    const rate = slow ? 7 : v.state === ES_ATTACK || v.state === ES_LEAP ? 24 : 15;
+    const rate = slow ? 7 : v.state === ES_ATTACK || v.state === ES_LEAP || v.state === ES_TEAR ? 24 : 15;
     const kb = v.posed ? 1 - Math.exp(-dt * rate) : 1;
     for (let i = 0; i < JOINTS.length; i++) {
       const o = J[JOINTS[i]].rotation;

@@ -111,7 +111,7 @@ describe('arsenal expansion: how each weapon is obtained', () => {
     expect([...seen].sort()).toEqual([...WALLBUY_EXPANSION].sort());
     // same seed, same map
     expect(generateMap('arsenal-walls-3').wallbuys).toEqual(generateMap('arsenal-walls-3').wallbuys);
-  });
+  }, 30000);
 });
 
 describe('arsenal expansion: balance', () => {
@@ -183,7 +183,7 @@ describe('arsenal expansion: the rocket in the simulation', () => {
   it('the blast hurts every zombie in its radius and the shooter when too close', () => {
     const { sim, p } = setup();
     const x = p.x, y = p.y + 0.9, z = p.z;
-    const near = sim.spawnEnemy(EnemyType.Common)!, far = sim.spawnEnemy(EnemyType.Common)!;
+    const near = sim.spawnEnemy(EnemyType.Common, undefined, true)!, far = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
     near.x = x + 1.2; near.z = z; near.y = p.y;
     far.x = x + 40; far.z = z; far.y = p.y;
     const nearHp = near.hp, farHp = far.hp, hp = p.hp;

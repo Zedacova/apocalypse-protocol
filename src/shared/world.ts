@@ -1,5 +1,5 @@
 import { CELL } from './constants';
-import { CELL_DOOR, CELL_SECRET, CELL_SOLID, edgeHeight, type MapData, type PropDef } from './mapgen';
+import { CELL_DOOR, CELL_ENTRY, CELL_SECRET, CELL_SOLID, edgeHeight, type MapData, type PropDef } from './mapgen';
 
 export const HIT_WALL = 0, HIT_FLOOR = 1, HIT_CEIL = 2, HIT_PROP = 3, HIT_DOOR = 4, HIT_SECRET = 5, HIT_NONE = -1;
 
@@ -36,7 +36,7 @@ export class World {
     this.blocked = new Uint8Array(N);
     for (let i = 0; i < N; i++) {
       const c = map.cells[i];
-      this.blocked[i] = c === CELL_SOLID || c === CELL_DOOR || c === CELL_SECRET ? 1 : 0;
+      this.blocked[i] = c === CELL_SOLID || c === CELL_DOOR || c === CELL_SECRET || c === CELL_ENTRY ? 1 : 0;
     }
     this.doorOpen = new Uint8Array(map.doors.length);
     this.secretOpen = new Uint8Array(map.secrets.length);
@@ -185,7 +185,8 @@ export class World {
       if (cx < 0 || cz < 0 || cx >= W || cz >= this.H) break;
       const c = cz * W + cx;
       const tExit = Math.min(tMaxX, tMaxZ, maxDist);
-      if (this.blocked[c]) {
+      // entry passages stop bodies, not bullets: zombies at the planks can be shot through the gaps
+      if (this.blocked[c] && m.cells[c] !== CELL_ENTRY) {
         const t = m.cells[c];
         hit.kind = t === CELL_DOOR ? HIT_DOOR : t === CELL_SECRET ? HIT_SECRET : HIT_WALL;
         hit.id = t === CELL_DOOR ? m.doorAt[c] : t === CELL_SECRET ? m.secrets.findIndex((s) => s.cell === c) : -1;

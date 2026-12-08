@@ -16,6 +16,11 @@ export const CELL_SOLID = 0;
 export const CELL_FLOOR = 1;
 export const CELL_DOOR = 2;
 export const CELL_SECRET = 3;
+/**
+ * Zombie entry passage: a short dark corridor cut into a wall behind a barricaded opening. Walls for
+ * players and navigation, open for bullets (so zombies at the boards can be shot through the gaps).
+ */
+export const CELL_ENTRY = 4;
 
 export type RoomType =
   | 'start' | 'corridor' | 'small' | 'hall' | 'depot' | 'lab' | 'garage' | 'yard' | 'tunnel' | 'stairwell' | 'secret';
@@ -59,6 +64,17 @@ export interface PropDef {
   variant: number;
 }
 
+/**
+ * Barricaded zombie entry. `cell` is the floor cell in front of the opening (where players stand to
+ * rebuild), `pocket` the passage cell behind it; (x, z) is the centre of the opening on the wall plane
+ * and (nx, nz) points from the passage into the room.
+ */
+export interface EntryDef { id: number; room: number; cell: number; pocket: number; x: number; z: number; nx: number; nz: number }
+/** Half width / height of an entry opening, and the depth of its passage (m). */
+export const ENTRY_HALF_W = 0.72;
+export const ENTRY_H = 2.25;
+export const ENTRY_DEPTH = 1.85;
+
 export interface SpawnerDef { id: number; room: number; cell: number; x: number; z: number; nx: number; nz: number; kind: 'window' | 'vent' | 'hole' }
 export interface LightDef { x: number; y: number; z: number; color: number; intensity: number; flicker: number; room: number; kind: 'panel' | 'lamp' | 'emergency' | 'tube' }
 export interface FeatureSpot { x: number; z: number; rot: number; room: number; cell: number; useX: number; useZ: number }
@@ -84,6 +100,8 @@ export interface MapData {
   openings: OpeningDef[];
   props: PropDef[];
   spawners: SpawnerDef[];
+  /** barricaded zombie entries (every regular zombie climbs in through one of these) */
+  entries: EntryDef[];
   lights: LightDef[];
   wallbuys: WallBuyDef[];
   perks: PerkSpot[];
@@ -141,29 +159,117 @@ const WALLBUY_GUARANTEED = ['marshal'];
  */
 export const WALLBUY_EXPANSION = ['trench', 'ferryman', 'frontier', 'garrison', 'thompson', 'parafal', 'scar', 'viper'];
 export const WALLBUY_EXPANSION_SLOTS = 3;
-const MAP_W = 68;
-const MAP_H = 68;
+
+/** Everything that sets the scale of a facility. */
+interface GenConfig {
+  w: number; h: number;
+  target: [number, number];
+  minRooms: number;
+  specs: Record<RoomType, RoomSpec>;
+  weights: [RoomType, number][];
+  /** chance that a connection between two wide enough rooms is 3 cells wide */
+  wide: number;
+  /** chance to add a door between two rooms that happen to touch (alternative routes) */
+  loop: number;
+}
+
+/** The original facility size: still generated, because it is where the start room comes from. */
+const LEGACY: GenConfig = { w: 68, h: 68, target: [15, 19], minRooms: 12, specs: SPECS, weights: TYPE_WEIGHTS, wide: 0.25, loop: 0.6 };
+
+/**
+ * Expanded facility: about three times the floor area of the original one, with more rooms, larger
+ * combat spaces, longer corridors, more open yards and more loops between neighbouring rooms.
+ * The start room is not part of this: it comes, untouched, from the original generator.
+ */
+const BIG_SPECS: Record<RoomType, RoomSpec> = {
+  start: SPECS.start,
+  corridor: { min: [8, 2], max: [15, 2], ceil: 4, theme: 'concrete', elongated: true },
+  small: { min: [6, 6], max: [8, 8], ceil: 4.2, theme: 'concrete' },
+  hall: { min: [11, 11], max: [16, 14], ceil: 6.5, theme: 'concrete' },
+  depot: { min: [9, 8], max: [12, 12], ceil: 5.5, theme: 'depot' },
+  lab: { min: [7, 7], max: [11, 9], ceil: 4.2, theme: 'lab' },
+  garage: { min: [10, 9], max: [14, 12], ceil: 4.6, theme: 'garage' },
+  yard: { min: [12, 11], max: [17, 15], ceil: 0, theme: 'yard' },
+  tunnel: { min: [9, 3], max: [15, 3], ceil: 4.2, theme: 'tunnel', elongated: true },
+  stairwell: { min: [9, 9], max: [12, 11], ceil: 6.5, theme: 'concrete' },
+  secret: SPECS.secret,
+};
+const BIG_WEIGHTS: [RoomType, number][] = [
+  ['corridor', 16], ['small', 8], ['hall', 10], ['depot', 8], ['lab', 8], ['garage', 7], ['yard', 8], ['tunnel', 7], ['stairwell', 5],
+];
+const EXPANDED: GenConfig = { w: 104, h: 104, target: [27, 32], minRooms: 23, specs: BIG_SPECS, weights: BIG_WEIGHTS, wide: 0.45, loop: 0.75 };
+export const MAP_SIZE = { legacy: LEGACY.w, expanded: EXPANDED.w };
+
+/**
+ * The start room exactly as the original generator builds it for a seed: size, name, doors (cells and
+ * prices), wall weapons, props and decoration, lights and zombie openings, all relative to its corner.
+ */
+export interface StartTemplate {
+  w: number; h: number; name: string;
+  conns: { side: number; cells: [number, number][]; open: boolean; cost: number }[];
+  wallbuys: { weapon: string; dx: number; dy: number; d: number }[];
+  props: (Omit<PropDef, 'id' | 'room' | 'cell' | 'x' | 'z'> & { dx: number; dy: number; rx: number; rz: number })[];
+  lights: (Omit<LightDef, 'room' | 'x' | 'z'> & { rx: number; rz: number })[];
+  openings: { dx: number; dy: number; d: number }[];
+}
 
 export function generateMap(seedText: string): MapData {
-  const baseSeed = hashSeed(seedText);
+  const tpl = startTemplate(generateLegacyMap(seedText));
+  const baseSeed = hashSeed(seedText + ':expanded');
   for (let attempt = 0; attempt < 30; attempt++) {
-    const m = tryGenerate(seedText, (baseSeed + attempt * 7919) >>> 0);
+    const m = tryGenerate(seedText, (baseSeed + attempt * 7919) >>> 0, EXPANDED, tpl);
     if (m) { const v = validateMap(m); if (v.ok) return m; GEN_DEBUG.push(...v.errors); }
   }
   throw new Error('map generation failed for seed ' + seedText);
 }
 
+/** The facility at its original size (the source of the start room; also kept for comparison tests). */
+export function generateLegacyMap(seedText: string): MapData {
+  const baseSeed = hashSeed(seedText);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const m = tryGenerate(seedText, (baseSeed + attempt * 7919) >>> 0, LEGACY, null);
+    if (m) { const v = validateMap(m); if (v.ok) return m; GEN_DEBUG.push(...v.errors); }
+  }
+  throw new Error('map generation failed for seed ' + seedText);
+}
+
+/** Extracts the start room of a map, relative to the room's corner. */
+export function startTemplate(m: MapData): StartTemplate {
+  const s = m.rooms[m.startRoom];
+  const W = m.w;
+  const cx = (c: number) => c % W, cy = (c: number) => Math.floor(c / W);
+  const sideOf = (c: number) => (cx(c) === s.x + s.w ? 0 : cy(c) === s.y + s.h ? 1 : cx(c) === s.x - 1 ? 2 : 3);
+  const inside = (c: number) => cx(c) >= s.x && cx(c) < s.x + s.w && cy(c) >= s.y && cy(c) < s.y + s.h;
+  const dirOf = (nx: number, nz: number) => DIRS.findIndex(([a, b]) => a === -nx && b === -nz);
+  const ox = s.x * CELL, oz = s.y * CELL;
+  return {
+    w: s.w, h: s.h, name: s.name,
+    conns: [
+      ...m.doors.filter((d) => d.a === s.id || d.b === s.id).map((d) => ({ cells: d.cells, open: false, cost: d.cost })),
+      ...m.openings.filter((o) => o.a === s.id || o.b === s.id).map((o) => ({ cells: o.cells, open: true, cost: 0 })),
+    ].map((c) => ({ side: sideOf(c.cells[0]), cells: c.cells.map((q) => [cx(q) - s.x, cy(q) - s.y] as [number, number]), open: c.open, cost: c.cost })),
+    wallbuys: m.wallbuys.filter((b) => b.room === s.id).map((b) => ({ weapon: b.weapon, dx: cx(b.cell) - s.x, dy: cy(b.cell) - s.y, d: dirOf(b.nx, b.nz) })),
+    props: m.props.filter((p) => inside(p.cell)).map(({ id: _i, room: _r, cell, x, z, ...rest }) => ({ ...rest, dx: cx(cell) - s.x, dy: cy(cell) - s.y, rx: x - ox, rz: z - oz })),
+    lights: m.lights.filter((l) => l.room === s.id).map(({ room: _r, x, z, ...rest }) => ({ ...rest, rx: x - ox, rz: z - oz })),
+    openings: m.spawners.filter((p) => p.room === s.id).map((p) => ({ dx: cx(p.cell) - s.x, dy: cy(p.cell) - s.y, d: dirOf(p.nx, p.nz) })),
+  };
+}
+
 export let GEN_DEBUG: string[] = [];
 function fail(r: string): null { GEN_DEBUG.push(r); return null; }
-function tryGenerate(seedText: string, seed: number): MapData | null {
+function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartTemplate | null): MapData | null {
   const rng = new Rng(seed);
-  const W = MAP_W, H = MAP_H, N = W * H;
+  const W = cfg.w, H = cfg.h, N = W * H;
+  const SPECS = cfg.specs;
+  /** rectangles no room may cover: the walls around the start room's zombie passages */
+  const forbid: { x0: number; y0: number; x1: number; y1: number }[] = [];
   const rooms: Room[] = [];
   const conns: { a: number; b: number; cells: number[]; open: boolean; axis: 'x' | 'z'; secret?: boolean }[] = [];
   const idx = (x: number, y: number) => y * W + x;
 
   const fits = (x: number, y: number, w: number, h: number) => {
     if (x < 2 || y < 2 || x + w > W - 2 || y + h > H - 2) return false;
+    for (const b of forbid) if (x < b.x1 && x + w > b.x0 && y < b.y1 && y + h > b.y0) return false;
     for (const r of rooms) {
       if (x - 1 < r.x + r.w && x + w + 1 > r.x && y - 1 < r.y + r.h && y + h + 1 > r.y) return false;
     }
@@ -183,19 +289,73 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
   };
 
   // start room in the middle
-  {
+  if (tpl) {
+    const st = mkRoom('start', Math.floor(W / 2 - tpl.w / 2), Math.floor(H / 2 - tpl.h / 2), tpl.w, tpl.h, -1, 0);
+    st.name = tpl.name;
+    // the walls behind its zombie openings stay solid: they become the entry passages
+    for (const o of tpl.openings) {
+      const px = st.x + o.dx + DIRS[o.d][0], py = st.y + o.dy + DIRS[o.d][1];
+      forbid.push({ x0: px - 1, y0: py - 1, x1: px + 2, y1: py + 2 });
+    }
+  } else {
     const s = SPECS.start;
     const w = rng.int(s.min[0], s.max[0]), h = rng.int(s.min[1], s.max[1]);
     mkRoom('start', Math.floor(W / 2 - w / 2), Math.floor(H / 2 - h / 2), w, h, -1, 0);
   }
 
-  const target = rng.int(15, 19);
+  const target = rng.int(cfg.target[0], cfg.target[1]);
   const connCount = new Map<number, number>();
+  const pickType = (parent: Room): RoomType => rng.weighted(cfg.weights, (t) => {
+    let wgt = t[1];
+    if ((parent.type === 'corridor' || parent.type === 'tunnel') && (t[0] === 'corridor' || t[0] === 'tunnel')) wgt *= 0.35;
+    if (rooms.some((r) => r.type === t[0]) && (t[0] === 'yard' || t[0] === 'stairwell')) wgt *= 0.4;
+    return wgt;
+  })[0];
+  const tplCosts = new Map<string, number>();
+  if (tpl) {
+    // rooms behind the start room's original doors, through exactly the same door cells
+    const st = rooms[0];
+    for (const tc of tpl.conns) {
+      const cells = tc.cells.map(([dx, dy]) => idx(st.x + dx, st.y + dy));
+      const [ax, ay] = DIRS[tc.side];
+      const far = tc.cells.map(([dx, dy]) => [st.x + dx + ax, st.y + dy + ay]);
+      const lo = Math.min(...far.map((f) => (tc.side % 2 === 0 ? f[1] : f[0]))), hi = Math.max(...far.map((f) => (tc.side % 2 === 0 ? f[1] : f[0])));
+      let other = rooms.find((r) => r.id !== st.id && far.every(([fx, fy]) => fx >= r.x && fx < r.x + r.w && fy >= r.y && fy < r.y + r.h));
+      for (let tries = 0; !other && tries < 300; tries++) {
+        const type = pickType(st);
+        const spec = SPECS[type];
+        let w = rng.int(spec.min[0], spec.max[0]), h = rng.int(spec.min[1], spec.max[1]);
+        if (spec.elongated) {
+          const along = rng.int(spec.min[0], spec.max[0]);
+          if (tc.side === 0 || tc.side === 2) { w = along; h = Math.max(spec.min[1], hi - lo + 1); } else { h = along; w = Math.max(spec.min[1], hi - lo + 1); }
+        }
+        let x: number, y: number;
+        if (tc.side === 0 || tc.side === 2) {
+          if (h < hi - lo + 1) continue;
+          x = tc.side === 0 ? st.x + st.w + 1 : st.x - 1 - w;
+          y = rng.int(hi - h + 1, lo);
+        } else {
+          if (w < hi - lo + 1) continue;
+          y = tc.side === 1 ? st.y + st.h + 1 : st.y - 1 - h;
+          x = rng.int(hi - w + 1, lo);
+        }
+        if (!fits(x, y, w, h)) continue;
+        other = mkRoom(type, x, y, w, h, st.id, 1);
+      }
+      if (!other) return fail('start door');
+      conns.push({ a: st.id, b: other.id, cells, open: tc.open, axis: tc.side % 2 === 0 ? 'x' : 'z' });
+      tplCosts.set(cells.join(','), tc.cost);
+      connCount.set(st.id, (connCount.get(st.id) ?? 0) + 1);
+      connCount.set(other.id, (connCount.get(other.id) ?? 0) + 1);
+    }
+  }
   let attempts = 0;
   while (rooms.length < target && attempts++ < 4000) {
-    // prefer start room early and rooms with few connections
-    const parent = rooms.length < 3 ? rooms[0] : rng.weighted(rooms, (r) => (r.type === 'secret' ? 0 : 1 / (1 + (connCount.get(r.id) ?? 0) * 1.5)));
-    const type: RoomType = rng.weighted(TYPE_WEIGHTS, (t) => {
+    // prefer start room early and rooms with few connections (the original start room keeps its own doors)
+    const parent = tpl
+      ? rng.weighted(rooms, (r) => (r.type === 'secret' || r.type === 'start' ? 0 : 1 / (1 + (connCount.get(r.id) ?? 0) * 1.5)))
+      : rooms.length < 3 ? rooms[0] : rng.weighted(rooms, (r) => (r.type === 'secret' ? 0 : 1 / (1 + (connCount.get(r.id) ?? 0) * 1.5)));
+    const type: RoomType = tpl ? pickType(parent) : rng.weighted(TYPE_WEIGHTS, (t) => {
       let wgt = t[1];
       if ((parent.type === 'corridor' || parent.type === 'tunnel') && (t[0] === 'corridor' || t[0] === 'tunnel')) wgt *= 0.35;
       if (rooms.some((r) => r.type === t[0]) && (t[0] === 'yard' || t[0] === 'stairwell')) wgt *= 0.4;
@@ -231,7 +391,7 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
     connCount.set(parent.id, (connCount.get(parent.id) ?? 0) + 1);
     connCount.set(room.id, 1);
   }
-  if (rooms.length < 12) return fail("rooms " + rooms.length);
+  if (rooms.length < cfg.minRooms) return fail("rooms " + rooms.length);
   if ((connCount.get(0) ?? 0) < 2) return fail("startconn");
 
   function connectRooms(a: Room, b: Room, side: number): { a: number; b: number; cells: number[]; open: boolean; axis: 'x' | 'z'; secret?: boolean } | null {
@@ -242,7 +402,7 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
       const gx = side === 0 ? a.x + a.w : a.x - 1;
       const lo = Math.max(a.y, b.y), hi = Math.min(a.y + a.h, b.y + b.h);
       if (hi - lo < 2) return null;
-      const width = Math.min(hi - lo, rng.chance(0.25) && hi - lo >= 3 ? 3 : 2);
+      const width = Math.min(hi - lo, rng.chance(cfg.wide) && hi - lo >= 3 ? 3 : 2);
       const start = rng.int(lo, hi - width);
       for (let i = 0; i < width; i++) cells.push(idx(gx, start + i));
       axis = 'x';
@@ -250,7 +410,7 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
       const gy = side === 1 ? a.y + a.h : a.y - 1;
       const lo = Math.max(a.x, b.x), hi = Math.min(a.x + a.w, b.x + b.w);
       if (hi - lo < 2) return null;
-      const width = Math.min(hi - lo, rng.chance(0.25) && hi - lo >= 3 ? 3 : 2);
+      const width = Math.min(hi - lo, rng.chance(cfg.wide) && hi - lo >= 3 ? 3 : 2);
       const start = rng.int(lo, hi - width);
       for (let i = 0; i < width; i++) cells.push(idx(start + i, gy));
       axis = 'z';
@@ -264,6 +424,7 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
   for (const a of rooms) {
     for (const b of rooms) {
       if (a.id >= b.id || connected.has(key(a.id, b.id))) continue;
+      if (tpl && (a.type === 'start' || b.type === 'start')) continue;
       let side = -1;
       if (a.x + a.w + 1 === b.x) side = 0;
       else if (b.x + b.w + 1 === a.x) side = 2;
@@ -271,7 +432,7 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
       else if (b.y + b.h + 1 === a.y) side = 3;
       if (side < 0) continue;
       const c = connectRooms(a, b, side);
-      if (!c || !rng.chance(0.6)) continue;
+      if (!c || !rng.chance(cfg.loop)) continue;
       conns.push(c);
       connected.add(key(a.id, b.id));
     }
@@ -360,7 +521,8 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
       sz += (Math.floor(cell / W) + 0.5) * CELL;
     }
     const depth = Math.max(ra.depth, rb.depth);
-    const cost = Math.min(2750, 750 + (depth - 1) * 250 + (rng.chance(0.4) ? 250 : 0));
+    const rolled = Math.min(2750, 750 + (depth - 1) * 250 + (rng.chance(0.4) ? 250 : 0));
+    const cost = tplCosts.get(c.cells.join(',')) ?? rolled;
     doors.push({ id, cells: c.cells, cost, a: c.a, b: c.b, axis: c.axis, x: sx / c.cells.length, z: sz / c.cells.length, width: c.cells.length * CELL });
   }
   for (const r of rooms) r.zone = find(r.id);
@@ -378,6 +540,46 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
   for (const d of doors) d.cells.forEach(markApproach);
   for (const o of openings) o.cells.forEach(markApproach);
   for (const s of secrets) markApproach(s.cell);
+
+  const props: PropDef[] = [];
+  const entries: EntryDef[] = [];
+  const cellCenter = (i: number): [number, number] => [(i % W + 0.5) * CELL, (Math.floor(i / W) + 0.5) * CELL];
+  /** Is the wall behind floor cell `cell` (direction d) a closed block a passage can be cut into? */
+  const passageOk = (cell: number, d: number): boolean => {
+    const x = cell % W + DIRS[d][0], y = Math.floor(cell / W) + DIRS[d][1];
+    if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1 || cells[idx(x, y)] !== CELL_SOLID) return false;
+    for (let k = 0; k < 4; k++) {
+      if (k === (d + 2) % 4) continue;
+      if (cells[idx(x + DIRS[k][0], y + DIRS[k][1])] !== CELL_SOLID) return false;
+    }
+    return true;
+  };
+  const addEntry = (r: Room, cell: number, d: number) => {
+    const pocket = cell + DIRS[d][0] + DIRS[d][1] * W;
+    cells[pocket] = CELL_ENTRY;
+    room[pocket] = r.id;
+    navBlock[pocket] = 1;
+    floorH[pocket] = floorH[cell];
+    ceilH[pocket] = ENTRY_H;
+    const [cx, cz] = cellCenter(cell);
+    entries.push({ id: entries.length, room: r.id, cell, pocket, x: cx + DIRS[d][0] * CELL / 2, z: cz + DIRS[d][1] * CELL / 2, nx: -DIRS[d][0], nz: -DIRS[d][1] });
+    reserved[cell] = 1;
+  };
+  if (tpl) {
+    // the original start room, stamped as it was: furniture, decoration and its two zombie openings
+    const st = rooms[0];
+    for (const tp of tpl.props) {
+      const { dx, dy, rx, rz, ...rest } = tp;
+      const cell = idx(st.x + dx, st.y + dy);
+      props.push({ ...rest, id: props.length, x: st.x * CELL + rx, z: st.y * CELL + rz, room: st.id, cell });
+      if (tp.solid) { navBlock[cell] = 1; reserved[cell] = 1; }
+    }
+    for (const o of tpl.openings) {
+      const cell = idx(st.x + o.dx, st.y + o.dy);
+      if (!passageOk(cell, o.d)) return fail('start passage');
+      addEntry(st, cell, o.d);
+    }
+  }
 
   // stairwell platforms
   for (const r of rooms) {
@@ -418,10 +620,9 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
     // keep the platform edge cells near stairs clear too
   }
 
-  const props: PropDef[] = [];
   const map: MapData = {
     seed, seedText, w: W, h: H, cells, room, floorH, ceilH, stairDir, stairH0, stairH1, navBlock, doorAt,
-    rooms, doors, openings, props, spawners: [], lights: [], wallbuys: [], perks: [], boxSpots: [],
+    rooms, doors, openings, props, spawners: [], entries, lights: [], wallbuys: [], perks: [], boxSpots: [],
     pap: null as unknown as FeatureSpot, relic: null, secrets, playerStarts: [], zoneOfRoom, startRoom: 0,
   };
 
@@ -439,7 +640,6 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
   }
 
   // helpers
-  const cellCenter = (i: number): [number, number] => [(i % W + 0.5) * CELL, (Math.floor(i / W) + 0.5) * CELL];
   const isPlainFloor = (i: number) => cells[i] === CELL_FLOOR && stairDir[i] < 0 && !navBlock[i] && !reserved[i];
   /** floor cells of room that touch an exterior wall: returns [cell, dirToWall] */
   const wallCells = (r: Room) => {
@@ -542,9 +742,15 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
   {
     const used = new Set<number>();
     const start = rooms[0];
-    const startWalls = rng.shuffle(wallCells(start));
+    const startWalls = tpl ? [] : rng.shuffle(wallCells(start));
     const startWeapons = ['deacon', 'wasp'];
-    for (const w of startWeapons) {
+    if (tpl) {
+      for (const b of tpl.wallbuys) {
+        const cell = idx(start.x + b.dx, start.y + b.dy);
+        used.add(cell);
+        addWallBuy(b.weapon, cell, b.d, start);
+      }
+    } else for (const w of startWeapons) {
       const s = startWalls.find(([c]) => !used.has(c));
       if (!s) break;
       used.add(s[0]);
@@ -601,8 +807,43 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
     }
   }
 
-  // spawners
-  for (const r of rooms) {
+  // zombie entries: barricaded passages cut into the walls, spread over every side of each room
+  if (tpl) for (const r of rooms) {
+    if (r.type === 'secret' || r.type === 'start') continue;
+    const area = r.w * r.h;
+    const count = r.type === 'corridor' || r.type === 'tunnel' ? 1 : r.type === 'small' ? 2 : Math.min(5, 2 + Math.floor(area / 70));
+    const cand = rng.shuffle(wallCells(r)).filter(([cell, d]) => passageOk(cell, d));
+    const perSide = [0, 0, 0, 0];
+    const chosen: number[] = [];
+    while (chosen.length < count) {
+      // the next one goes on the wall facing the least used direction, away from the others
+      let best: [number, number] | null = null, bestScore = -Infinity;
+      for (const [cell, d] of cand) {
+        if (reserved[cell] || !passageOk(cell, d)) continue;
+        let near = Infinity;
+        for (const c of chosen) near = Math.min(near, Math.abs((c % W) - (cell % W)) + Math.abs(Math.floor(c / W) - Math.floor(cell / W)));
+        if (near < 4) continue;
+        const score = -perSide[d] * 10 + Math.min(near, 12);
+        if (score > bestScore) { bestScore = score; best = [cell, d]; }
+      }
+      if (!best) break;
+      chosen.push(best[0]);
+      perSide[best[1]]++;
+      addEntry(r, best[0], best[1]);
+      markApproach(best[0]);
+    }
+    // crawlers still travel through ventilation ducts
+    if (r.type === 'lab' || r.type === 'tunnel' || (r.type !== 'corridor' && rng.chance(0.3))) {
+      const v = rng.shuffle(wallCells(r))[0];
+      if (v) {
+        const [cell, d] = v;
+        const [cx, cz] = cellCenter(cell);
+        map.spawners.push({ id: map.spawners.length, room: r.id, cell, kind: 'vent', x: cx + DIRS[d][0] * (CELL / 2), z: cz + DIRS[d][1] * (CELL / 2), nx: -DIRS[d][0], nz: -DIRS[d][1] });
+        reserved[cell] = 1;
+      }
+    }
+  }
+  else for (const r of rooms) {
     if (r.type === 'secret') continue;
     const count = r.type === 'start' ? 2 : r.type === 'corridor' ? 1 : Math.min(4, 2 + Math.floor((r.w * r.h) / 60));
     const kind: SpawnerDef['kind'] = r.type === 'yard' ? 'hole' : r.type === 'lab' || r.type === 'tunnel' ? 'vent' : 'window';
@@ -623,7 +864,7 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
   }
 
   // props
-  for (const r of rooms) placeProps(r);
+  for (const r of rooms) if (!tpl || r.type !== 'start') placeProps(r);
   function addProp(kind: string, cell: number, opts: { hx: number; hz: number; h: number; solid: boolean; rot?: number; ox?: number; oz?: number; y?: number; breakable?: boolean }) {
     const [cx, cz] = cellCenter(cell);
     props.push({
@@ -695,6 +936,10 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
     concrete: 0xbfd4ea, lab: 0xc8fff2, garage: 0xffb36b, yard: 0x8fa6c9, tunnel: 0xffd9a0, depot: 0xd8e6ff, emergency: 0xff2a1a,
   };
   for (const r of rooms) {
+    if (tpl && r.type === 'start') {
+      for (const { rx, rz, ...l } of tpl.lights) map.lights.push({ ...l, x: r.x * CELL + rx, z: r.y * CELL + rz, room: r.id });
+      continue;
+    }
     const color = LIGHT_COLORS[r.theme];
     if (r.type === 'yard') {
       // lamp posts at corners
@@ -829,9 +1074,11 @@ export function validateMap(m: MapData): ValidationResult {
   if (m.relic) usable(m.relic.useX, m.relic.useZ, 'relic');
   for (const w of m.wallbuys) if (!reach[w.cell]) errors.push('wallbuy unreachable');
   for (const s of m.spawners) if (!reach[s.cell]) errors.push('spawner unreachable');
+  for (const e of m.entries) if (!reach[e.cell]) errors.push('entry unreachable');
   for (const [x, z] of m.playerStarts) usable(x, z, 'player start');
   if (m.perks.length < PERK_IDS.length) errors.push('missing perks');
-  if (m.spawners.filter((s) => m.zoneOfRoom[s.room] === m.zoneOfRoom[m.startRoom]).length < 2) errors.push('start zone needs spawners');
+  const ways: { room: number }[] = m.entries.length ? m.entries : m.spawners;
+  if (ways.filter((s) => m.zoneOfRoom[s.room] === m.zoneOfRoom[m.startRoom]).length < 2) errors.push('start zone needs spawners');
   // start zone must have a purchasable exit
   if (!m.doors.some((d) => m.zoneOfRoom[d.a] === m.zoneOfRoom[0] || m.zoneOfRoom[d.b] === m.zoneOfRoom[0])) errors.push('start zone has no door');
   return { ok: errors.length === 0, errors };

@@ -255,3 +255,74 @@ export function lateDamageMult(round: number): number {
 export function aliveCap(round: number, players: number): number {
   return HORDE.aliveBase + Math.max(1, players) * HORDE.alivePerPlayer + Math.floor(Math.max(0, round - LATE.aliveFrom) / LATE.aliveEvery);
 }
+
+// ------------------------------------------------------------------------------------ barricades
+/**
+ * Boarded zombie entries. Every regular zombie climbs in through a short passage in a wall, blocked by
+ * planks it has to tear off first; players hold the use key in front of it to nail planks back on.
+ * Early rounds give time to learn the rebuild (one zombie at a time, two swings per plank); later
+ * rounds bring more zombies per entry, harder swings and more entries working at once.
+ */
+export const BARRICADE = {
+  boards: 6,
+  boardHp: 100,
+  /** damage of one swing on the planks: base + perRound x round, capped (100 = one plank per swing) */
+  hitBase: 50,
+  hitPerRound: 5,
+  hitMax: 100,
+  /** a brute tears this many planks' worth with one swing */
+  bruteMult: 3,
+  /** a swing at the planks: wind-up (scaled by the round's aggression) and recovery, in seconds */
+  swingWindup: 0.6,
+  swingRecover: 0.55,
+  /** pause between swings (scaled by the round's aggression) */
+  swingCooldown: 0.65,
+  /** zombies working on the planks at once: 1 until `pairFrom`, then 2 */
+  pairFrom: 5,
+  /** zombies waiting in the passage behind them: 1 until `queueFrom`, then 2 */
+  queueFrom: 12,
+  /** entries receiving zombies at the same time: base + 1 per `activeEvery` rounds + 1 per extra player, capped */
+  activeBase: 2,
+  activeEvery: 4,
+  activeMax: 9,
+  /** zombies at the planks can swing at a player standing at the opening once only this many planks are left */
+  windowBoards: 3,
+  /** seconds to nail one plank back: base + perRound x round, capped; Mãos Rápidas makes it faster */
+  rebuildBase: 0.7,
+  rebuildPerRound: 0.012,
+  rebuildMax: 1.0,
+  rebuildQuick: 0.65,
+  /** points for each plank nailed back (the same as a hit), paid up to a per-round number of planks per player */
+  boardPoints: 10,
+  paidBase: 6,
+  paidPerRound: 1,
+  paidMax: 40,
+} as const;
+
+/** Damage of one swing at the planks. */
+export function barricadeHit(round: number, brute: boolean): number {
+  const h = Math.min(BARRICADE.hitMax, BARRICADE.hitBase + BARRICADE.hitPerRound * Math.max(0, round - 1));
+  return brute ? h * BARRICADE.bruteMult : h;
+}
+
+/** Zombies that may tear at one barricade at once, and the most that fit in its passage. */
+export function entrySlots(round: number): { attackers: number; capacity: number } {
+  const attackers = round >= BARRICADE.pairFrom ? 2 : 1;
+  return { attackers, capacity: attackers + (round >= BARRICADE.queueFrom ? 2 : 1) };
+}
+
+/** Entries that receive zombies at the same time. */
+export function activeEntries(round: number, players: number): number {
+  return Math.min(BARRICADE.activeMax, BARRICADE.activeBase + Math.floor(Math.max(0, round - 1) / BARRICADE.activeEvery) + Math.max(0, players - 1));
+}
+
+/** Seconds to nail one plank back. */
+export function boardRebuildTime(round: number, quick: boolean): number {
+  const t = Math.min(BARRICADE.rebuildMax, BARRICADE.rebuildBase + BARRICADE.rebuildPerRound * Math.max(0, round - 1));
+  return quick ? t * BARRICADE.rebuildQuick : t;
+}
+
+/** Planks a player is paid for in a round (rebuilding past this still works, for free). */
+export function paidBoards(round: number): number {
+  return Math.min(BARRICADE.paidMax, BARRICADE.paidBase + BARRICADE.paidPerRound * Math.max(1, round));
+}

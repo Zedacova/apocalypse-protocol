@@ -97,7 +97,7 @@ export function partMult(e: SimEnemy, part: number, headMult: number): number {
 /** Knocks the creature down; it gets back up (or keeps crawling) after `dur`. */
 export function knockDown(sim: Simulation, e: SimEnemy, dur: number) {
   if (e.type === EnemyType.Boss || e.type === EnemyType.Brute) return;
-  if (e.state === ES_SPAWN || e.state === ES_VENT) return;
+  if (e.state === ES_SPAWN || e.state === ES_VENT || e.entry >= 0) return;
   e.state = ES_FALL;
   e.stateT = 0;
   e.fallDur = dur;

@@ -3,6 +3,45 @@
 Os números da horda ficam em `src/shared/balance.ts`, e os da economia em `src/shared/constants.ts` (`POINTS`).
 As tabelas completas por rodada e por arma ficam em `docs/BALANCEAMENTO.md` (`npm run balance`).
 
+## Mapas expandidos e barricadas (dezembro de 2026)
+
+Constantes em `BARRICADE` (`src/shared/balance.ts`); comportamento em `src/shared/sim/barricades.ts`.
+
+### Tamanho dos mapas (30 sementes)
+
+| | Antes | Agora |
+|---|---|---|
+| Grade | 68×68 | 104×104 |
+| Salas | 16–20 (média 18) | 28–33 (média 30) |
+| Área de chão | 1× | 1,9×–3,4× (média 2,4×) |
+| Entradas com barricada | — | 59–73 (média 66); 2 na área inicial |
+
+A sala inicial é a mesma do gerador original, campo a campo (`tests/barricades.test.ts`, 25 sementes).
+
+### Progressão das barricadas (6 tábuas × 100 de vida)
+
+Tempo para quebrar = um Infectado sozinho, do surgimento até a última tábua cair (simulado).
+
+| Rodada | Dano por golpe | Atacantes / espera | Entradas ativas (1 jogador) | Tempo p/ quebrar | Tempo por tábua | Tábuas pagas na rodada |
+|---|---|---|---|---|---|---|
+| 1 | 50 | 1 / 1 | 2 | 22,0 s | 0,70 s | 7 |
+| 3 | 60 | 1 / 1 | 2 | 17,4 s | 0,72 s | 9 |
+| 5 | 70 | 2 / 1 | 3 | 15,6 s | 0,75 s | 11 |
+| 8 | 85 | 2 / 1 | 3 | 13,6 s | 0,78 s | 14 |
+| 12 | 100 | 2 / 2 | 4 | 9,6 s | 0,83 s | 18 |
+| 16 | 100 | 2 / 2 | 5 | 9,2 s | 0,88 s | 22 |
+| 20 | 100 | 2 / 2 | 6 | 8,9 s | 0,93 s | 26 |
+| 25 | 100 | 2 / 2 | 8 | 8,7 s | 0,99 s | 31 |
+| 30 | 100 | 2 / 2 | 9 | 8,3 s | 1,00 s | 36 |
+
+- Cada jogador a mais abre uma entrada ativa a mais (máximo 9). O Brutamontes tira 3 tábuas por golpe (rodada 10:
+  4,8 s para abrir uma entrada sozinho).
+- As primeiras rodadas dão tempo de aprender: 22 s por barricada e um só zumbi por abertura.
+- Reconstruir paga 10 pontos por tábua até o limite da rodada (6 + rodada, no máximo 40); acima disso continua
+  funcionando, sem pagar. O limite zera a cada rodada.
+- Desempenho: rodada 30 com 4 jogadores e 28 zumbis em fluxo contínuo pelas barricadas por 90 s simulados,
+  média abaixo de 3 ms por passo da simulação (teste automatizado).
+
 ## Rebalanceamento de progressão (dezembro de 2026)
 
 ### O que causava os zumbis "esponja"

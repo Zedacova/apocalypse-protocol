@@ -44,6 +44,10 @@ export interface SimPlayer {
   emote: number;
   emoteStart: number;
   emoteX: number; emoteY: number; emoteZ: number;
+  /** barricade held for rebuilding (-1 none), progress of the plank in hand (0..1), planks paid this round */
+  rebuild: number;
+  rebuildT: number;
+  rebuildPaid: number;
   stats: { kills: number; headshots: number; damage: number; earned: number; downs: number; revives: number; shots: number; hits: number };
 }
 
@@ -76,6 +80,12 @@ export interface SimEnemy {
   stagger: number;
   dead: boolean;
   anim: number;
+  /** entry passage the zombie is breaking in through (-1 once inside), its place at the barricade, arrival order */
+  entry: number;
+  slot: number;
+  queue: number;
+  /** player it swings at through the gaps during this ES_TEAR (-1: the swing goes into the planks) */
+  tearPlayer: number;
   // ---- localized damage
   /** remaining health of each body part (see shared/body.ts) */
   partHp: number[];

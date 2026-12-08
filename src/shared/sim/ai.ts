@@ -8,6 +8,7 @@ import {
   PROJ_KINDS, PS_ALIVE,
 } from '../protocol';
 import { destroyProp, explode } from './combat';
+import { assignSlots, enterPassage, pickEntry, updateBreach } from './barricades';
 import type { Simulation } from './Simulation';
 import type { SimEnemy, SimPlayer } from './types';
 
@@ -94,6 +95,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
     b.push(e);
   }
   const W = sim.world.W;
+  assignSlots(sim);
 
   for (const e of [...sim.enemies]) {
     if (e.dead) continue;
@@ -111,6 +113,12 @@ export function updateEnemies(sim: Simulation, dt: number) {
     const tgt = sim.players.get(e.target);
     const tAlive = tgt && tgt.state === PS_ALIVE ? tgt : null;
     let desiredX = 0, desiredZ = 0, speed = 0, faceTarget = false;
+
+    // breaking in through a barricaded entry: scripted on the passage line until it climbs out
+    if (e.entry >= 0) {
+      e.stagger = 0;
+      if (updateBreach(sim, e, dt, injuredSpeed(e, e.speed), attackProfile(e))) continue;
+    }
 
     if (e.stagger > 0 && e.state !== ES_SPAWN && e.state !== ES_LEAP && e.state !== ES_VENT && e.state !== ES_FALL) {
       e.stagger -= dt;
@@ -381,8 +389,15 @@ export function updateEnemies(sim: Simulation, dt: number) {
           if (dist < 6) speed *= 1.2;
         }
         desiredX = wx - e.x; desiredZ = wz - e.z;
-        // stuck: teleport to a spawner near the target
-        if (sim.time - e.lastProgress > 9 && dist > 14 && e.type !== EnemyType.Boss) {
+        // stuck: start over from an entry near the target (it has to break in again if the planks are up)
+        if (sim.time - e.lastProgress > 9 && dist > 14 && e.type !== EnemyType.Boss && sim.map.entries.length) {
+          const en = pickEntry(sim, { x: tAlive.x, z: tAlive.z });
+          if (en) {
+            enterPassage(sim, e, en);
+            e.lastProgress = sim.time; e.bestDist = Infinity;
+            continue;
+          }
+        } else if (sim.time - e.lastProgress > 9 && dist > 14 && e.type !== EnemyType.Boss) {
           const sp = sim.pickSpawner({ x: tAlive.x, z: tAlive.z });
           if (sp) {
             e.ox = sp.x; e.oz = sp.z; e.x = sp.x; e.z = sp.z;
@@ -487,7 +502,8 @@ function bossSpecial(sim: Simulation, e: SimEnemy, t: SimPlayer, dist: number) {
       sim.events.push({ e: 'roar', id: e.id });
       const n = 3 + sim.players.size;
       for (let i = 0; i < n; i++) {
-        const m = sim.spawnEnemy(EnemyType.Common, { x: e.x, z: e.z });
+        // minions rise from the floor around the Colosso
+        const m = sim.spawnEnemy(EnemyType.Common, { x: e.x + Math.sin(i * 2.1) * 2.5, z: e.z + Math.cos(i * 2.1) * 2.5 }, true);
         if (m) { m.runner = true; m.speed = (GAITS.runner.min + GAITS.runner.max) / 2; }
       }
       break;

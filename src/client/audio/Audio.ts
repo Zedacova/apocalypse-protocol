@@ -786,6 +786,98 @@ export class Audio {
     this.noiseBurst('lowpass', 400, 1, 0.5, 0.9, o);
   }
 
+  // ---------------------------------------------------------------- barricades
+  /** Wood creaking under load: a rough, slightly wavering tone through a narrow resonance. */
+  private creak(o: AudioNode, t: number, dur: number, f = 150) {
+    const ctx = this.ctx!;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(f * (0.9 + Math.random() * 0.2), t);
+    osc.frequency.linearRampToValueAtTime(f * (0.7 + Math.random() * 0.2), t + dur);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 25 + Math.random() * 20;
+    const lg = ctx.createGain(); lg.gain.value = f * 0.12;
+    lfo.connect(lg).connect(osc.frequency);
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 700 + Math.random() * 500; bp.Q.value = 9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.3, t + dur * 0.3);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(bp).connect(g).connect(o);
+    osc.start(t); lfo.start(t); osc.stop(t + dur + 0.02); lfo.stop(t + dur + 0.02);
+  }
+
+  /** A zombie's blow on the planks: a dull knock on wood, planks rattling on their nails, sometimes a creak. */
+  woodHit(pos: Vec, crack: boolean) {
+    if (!this.ctx || this.voices > 14) return;
+    this.voices++;
+    setTimeout(() => this.voices--, 300);
+    const o = this.out(pos, 0.9, 0.35);
+    const t = this.ctx.currentTime;
+    this.tone('sine', 150 + Math.random() * 30, 70, 0.13, 0.9, o, t);
+    this.noiseBurst('bandpass', 380 + Math.random() * 120, 2.5, 0.09, 0.9, o, t);
+    this.noiseBurst('bandpass', 1100 + Math.random() * 300, 5, 0.05, 0.35, o, t + 0.004);
+    for (let k = 0; k < 3; k++) this.noiseBurst('bandpass', 1800 + Math.random() * 1400, 9, 0.02, 0.16, o, t + 0.05 + k * (0.03 + Math.random() * 0.03));
+    if (crack) {
+      this.noiseBurst('highpass', 2600, 0.8, 0.035, 0.45, o, t + 0.02);
+      this.creak(o, t + 0.04, 0.22 + Math.random() * 0.15);
+    }
+  }
+
+  /** A plank torn off: fibres snapping, a sharp crack, the board clattering down. */
+  woodBreak(pos: Vec) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 1.15, 0.45);
+    const t = this.ctx.currentTime;
+    this.tone('sine', 120, 45, 0.2, 0.9, o, t);
+    this.noiseBurst('highpass', 3000, 0.7, 0.05, 0.9, o, t);
+    this.noiseBurst('bandpass', 520, 2, 0.12, 0.8, o, t + 0.005);
+    for (let k = 0; k < 9; k++) {
+      this.noiseBurst('bandpass', 1500 + Math.random() * 3000, 4, 0.02 + Math.random() * 0.03, 0.55 * (1 - k / 11), o, t + 0.01 + k * 0.018 + Math.random() * 0.01);
+    }
+    this.creak(o, t + 0.02, 0.18, 240);
+    // the plank hits the floor
+    const land = t + 0.32 + Math.random() * 0.15;
+    this.noiseBurst('bandpass', 600 + Math.random() * 150, 3, 0.06, 0.55, o, land);
+    this.tone('sine', 220, 170, 0.05, 0.4, o, land);
+    this.noiseBurst('bandpass', 700, 3, 0.04, 0.25, o, land + 0.09);
+  }
+
+  /** Picking a plank up and fitting it (starting to rebuild). */
+  woodHandle(pos: Vec) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.5, 0.2);
+    const t = this.ctx.currentTime;
+    this.noiseBurst('bandpass', 1200, 1.2, 0.22, 0.25, o, t, 0.07);
+    this.noiseBurst('bandpass', 450, 2, 0.06, 0.35, o, t + 0.18);
+  }
+
+  /** One hammer blow on a nail: the steel ring, the strike and the wood taking it. */
+  private nail(o: AudioNode, t: number, last: boolean) {
+    this.tone('triangle', 2600 + Math.random() * 200, 2450, last ? 0.12 : 0.06, 0.22, o, t);
+    this.noiseBurst('bandpass', 3800, 6, 0.02, 0.4, o, t);
+    this.tone('sine', 240, 120, 0.05, 0.5, o, t);
+    this.noiseBurst('lowpass', 700, 1, 0.04, 0.45, o, t);
+  }
+
+  /** A plank slapped against the posts and nailed (`done`: the barricade is whole again). */
+  boardFixed(pos: Vec, local: boolean, done: boolean) {
+    if (!this.ctx) return;
+    const o = this.out(pos, local ? 0.95 : 0.8, 0.3);
+    const t = this.ctx.currentTime;
+    this.noiseBurst('lowpass', 900, 1, 0.07, 0.75, o, t);
+    this.noiseBurst('bandpass', 420, 3, 0.1, 0.6, o, t);
+    this.tone('sine', 160, 90, 0.08, 0.6, o, t);
+    const n = done ? 3 : 2;
+    for (let k = 0; k < n; k++) this.nail(o, t + 0.12 + k * 0.11, k === n - 1);
+    if (done && local) {
+      // a short wooden "that's it": two dry knocks rising
+      const u = this.out(null, 0.18, 0.1);
+      this.tone('triangle', 660, 655, 0.07, 0.5, u, t + 0.5);
+      this.tone('triangle', 990, 985, 0.12, 0.5, u, t + 0.59);
+    }
+  }
+
   // ---------------------------------------------------------------- machines & music
   buy() {
     if (!this.ctx) return;

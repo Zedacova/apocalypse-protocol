@@ -41,7 +41,7 @@ npm test             # vitest: mapas, simulação, economia, anti-cheat, servido
 | R | recarregar |
 | T | inspecionar a arma |
 | 1 2 3, roda do mouse, Q | trocar arma |
-| E | interagir / comprar (segure para reanimar) |
+| E | interagir / comprar (segure para reanimar ou para reconstruir uma barricada) |
 | V / G / F | faca / granada / lanterna |
 | B | dançar: toque repete a última dança (ou para); segure, aponte o mouse e solte para escolher |
 | 1 2 3 (quando oferecido) | escolher mutação |
@@ -124,6 +124,29 @@ e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
   como uma silhueta brilhante, para o jogador saber onde estão; à vista, só o contorno. Continuam visíveis no
   escuro e à distância.
 
+## Mapas e barricadas
+
+- **Mapas maiores:** a instalação tem 104×104 células (antes 68×68): em média 30 salas (antes 18), 2,4 vezes mais
+  área de chão, mais portas, corredores largos e rotas alternativas. Detalhes em `docs/VALIDACAO-BALANCEAMENTO.md`.
+- **Sala inicial preservada:** o gerador original continua rodando com a mesma semente; a sala inicial dele (tamanho,
+  nome, piso, paredes, portas e preços, armas de parede, móveis, decoração, luzes e as duas aberturas) é copiada
+  intacta para o mapa expandido, e as salas novas se ligam nas portas originais. Um teste compara as duas, campo a
+  campo, em 25 sementes.
+- **Entradas com barricadas:** os zumbis surgem no fundo escuro de passagens estreitas abertas nas paredes (em média
+  65 por mapa, viradas para os quatro lados; 2 na área inicial), fechadas por 6 tábuas pregadas numa moldura. Eles
+  andam até as tábuas, arrancam uma por golpe (intacta → danificada → muito danificada → destruída), passam pela
+  abertura e caçam os jogadores. Com 3 tábuas ou menos eles alcançam quem estiver colado na abertura pelas frestas.
+  Tiros passam pelas frestas.
+- **Reconstruir:** segure **E** em frente à abertura. Cada tábua leva 0,7 s (até 1 s nas rodadas altas; Mãos
+  Rápidas encurta para 65%) e paga 10 pontos, até um limite de tábuas pagas por rodada (7 na rodada 1, até 40). Soltar
+  o E, se afastar, atirar, recarregar, trocar de arma ou cair interrompe: as tábuas já pregadas ficam, a que estava na
+  mão é perdida. Dois jogadores podem reconstruir juntos; cada um recebe pelas tábuas que pregou.
+- **Dificuldade:** dano por golpe nas tábuas, zumbis por entrada (1 atacante até a rodada 4, depois 2, com fila maior
+  a partir da 12) e número de entradas ativas ao mesmo tempo sobem com a rodada (tabela em
+  `docs/VALIDACAO-BALANCEAMENTO.md`). O Brutamontes arranca três tábuas por golpe.
+- **Multiplayer:** o servidor decide a vida de cada barricada, os golpes, as reconstruções e os pontos. O cliente só
+  manda "estou segurando E na barricada N" ou "soltei"; o snapshot traz apenas as barricadas danificadas.
+
 ## Danças
 
 Cinco danças: Dança Desengonçada, Hip Hop da Cobra, Twerk, Breakdance 1990 e Flair.
@@ -145,18 +168,20 @@ Cinco danças: Dança Desengonçada, Hip Hop da Cobra, Twerk, Breakdance 1990 e 
 
 ```
 src/shared/        código usado pelo servidor E pelo cliente
-  mapgen.ts        gerador procedural por semente (salas, portas, escadas, segredos, máquinas) + validação de navegabilidade
+  mapgen.ts        gerador procedural por semente (salas, portas, escadas, segredos, máquinas, entradas com barricada;
+                   sala inicial copiada do gerador original) + validação de navegabilidade
   world.ts         colisão de cilindro, chão/escadas, raycast em grade com props
   nav.ts           flow fields (Dijkstra) para a IA
   sim/             simulação autoritativa: Simulation (rodadas, economia, caixa, altar, vantagens, mutações,
-                   quedas/reanimação), combat.ts (tiros, projéteis, explosões, regiões de acerto), ai.ts (6 classes de inimigos + chefe)
+                   quedas/reanimação), combat.ts (tiros, projéteis, explosões, regiões de acerto), ai.ts (6 classes de inimigos + chefe),
+                   barricades.ts (entradas: filas, golpes nas tábuas, passagem, reconstrução e recompensa)
   protocol.ts      mensagens cliente/servidor e snapshot
   validate.ts      validação estrita de toda mensagem do cliente
 src/server/        Node + ws: salas por código, lobby, prontos, 30 Hz de simulação, 20 Hz de snapshots, rate limiting
 site/              site de apresentação (copiado para dist/client na build; o jogo vai para dist/client/jogo)
 src/client/
   game/            Game (interpolação, previsão de movimento, armas, interação, espectador), Input, PlayerController
-  render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, rig humanoide + ragdoll,
+  render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, barricades (tábuas instanciadas), rig humanoide + ragdoll,
                    inimigos, máquinas, viewmodel (+ vmMotion: camada de corpo), efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
   audio/           som das armas sintetizado num Worker (dsp/synth/bank/foleyMap, ver docs/AUDIO.md), motor WebAudio
                    (posicional, oclusão, IRs por ambiente, limitador) + Music/Soundtrack: trilhas originais

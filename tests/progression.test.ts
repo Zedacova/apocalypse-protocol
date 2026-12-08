@@ -22,7 +22,7 @@ function sim(round: number, players = 1, economy: 'individual' | 'shared' = 'ind
 function frozen(s: Simulation, n: number): SimEnemy[] {
   const out: SimEnemy[] = [];
   for (let i = 0; i < n; i++) {
-    const e = s.spawnEnemy(EnemyType.Common)!;
+    const e = s.spawnEnemy(EnemyType.Common, undefined, true)!;
     e.state = ES_CHASE; e.speed = 0; e.attackCd = 99; e.specialCd = 99;
     out.push(e);
   }
@@ -86,7 +86,7 @@ describe('zombie progression', () => {
     for (const players of [1, 2, 4]) {
       const s = sim(12, players);
       for (const type of [EnemyType.Common, EnemyType.Crawler, EnemyType.Brute]) {
-        const e = s.spawnEnemy(type)!;
+        const e = s.spawnEnemy(type, undefined, true)!;
         const d = ENEMY_DEFS[type];
         expect(e.maxHp).toBe(Math.round(commonHealth(12) * d.hpMult + d.hpFlat));
       }
@@ -106,7 +106,7 @@ describe('zombie progression', () => {
     const hurt = (round: number) => {
       const s = sim(round);
       const p = s.players.get(1)!;
-      const e = s.spawnEnemy(EnemyType.Common)!;
+      const e = s.spawnEnemy(EnemyType.Common, undefined, true)!;
       e.x = p.x + 0.9; e.z = p.z; e.y = p.y; e.yaw = Math.atan2(p.x - e.x, p.z - e.z);
       e.state = ES_CHASE; e.speed = 0; e.attackCd = 0; e.runner = false;
       let dmg = 0;

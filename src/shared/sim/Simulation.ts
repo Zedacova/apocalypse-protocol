@@ -21,7 +21,9 @@ import { enemyFlags, updateEnemies } from './ai';
 import { doFire, doGrenade, doMelee, killEnemy, updateProjectiles } from './combat';
 import type { SimEnemy, SimPlayer, SimPowerup, SimProjectile } from './types';
 import { DANCE_LEASH, NO_DANCE, STOPS_DANCE, validDance } from '../dances';
+import { BOARD_FULL, assignSlots, enterPassage, pickEntry, setRebuild, updateRebuilds } from './barricades';
 
+const REBUILD_STOPS = new Set<ClientMsg['t']>(['fire', 'reload', 'switch', 'use', 'melee', 'grenade', 'emote']);
 const PREGAME_TIME = 8;
 const INTERMISSION_TIME = 12;
 const BOX_ROLL_TIME = 4.2;
@@ -56,6 +58,11 @@ export class Simulation {
   zoneOpen = new Set<number>();
   destroyed: number[] = [];
   secretHp: number[];
+  /** health of every barricade (index = map.entries), BOARD_FULL when intact */
+  barHp: number[];
+  /** zombies inside each entry passage, in arrival order (rebuilt every tick by assignSlots) */
+  entryOccupants: SimEnemy[][];
+  entryQueue = 0;
   buffs = { double: 0, insta: 0 };
   box: BoxSnap;
   boxRolls = 0;
@@ -75,6 +82,8 @@ export class Simulation {
     this.rng = new Rng(hashSeed(settings.seed + ':sim'));
     this.zoneOpen.add(this.map.zoneOfRoom[this.map.startRoom]);
     this.secretHp = this.map.secrets.map(() => 500);
+    this.barHp = this.map.entries.map(() => BOARD_FULL);
+    this.entryOccupants = this.map.entries.map(() => []);
     this.box = { spot: this.rng.int(0, this.map.boxSpots.length - 1), state: BOX_IDLE, t: 0, weapon: '', owner: -1, uses: 0 };
     players.forEach((p, i) => this.addPlayer(p, i));
   }
@@ -94,6 +103,7 @@ export class Simulation {
       perks: new Set(), upgrades: {}, grenades: 2, nextMelee: 0, nextGrenade: 0,
       choices: null, pendingPicks: 0, relicClaimed: false, lastStandUsed: false,
       emote: NO_DANCE, emoteStart: 0, emoteX: 0, emoteY: 0, emoteZ: 0,
+      rebuild: -1, rebuildT: 0, rebuildPaid: 0,
       stats: { kills: 0, headshots: 0, damage: 0, earned: 0, downs: 0, revives: 0, shots: 0, hits: 0 },
     };
     this.players.set(p.id, p);
@@ -142,9 +152,12 @@ export class Simulation {
     if (!p || this.over || !msg || typeof msg !== 'object') return;
     // anything that uses hands or weapons ends a dance
     if (p.emote !== NO_DANCE && STOPS_DANCE.has(msg.t) && !(msg.t === 'revive' && msg.target < 0)) this.stopEmote(p);
+    // hands are busy nailing planks: anything else done with them lets go of the barricade
+    if (p.rebuild >= 0 && REBUILD_STOPS.has(msg.t)) { p.rebuild = -1; p.rebuildT = 0; }
     switch (msg.t) {
       case 'input': return this.onInput(p, msg);
       case 'emote': return this.onEmote(p, msg.d);
+      case 'rebuild': return setRebuild(this, p, msg.id);
       case 'fire': return doFire(this, p, msg);
       case 'reload': return this.startReload(p);
       case 'switch': return this.switchWeapon(p, msg.slot);
@@ -437,6 +450,7 @@ export class Simulation {
   }
 
   downPlayer(p: SimPlayer) {
+    p.rebuild = -1; p.rebuildT = 0;
     p.hp = 0;
     p.stats.downs++;
     p.state = PS_DOWNED;
@@ -491,6 +505,7 @@ export class Simulation {
     this.tick++;
     this.updatePhase(dt);
     this.updatePlayers(dt);
+    updateRebuilds(this, dt);
     this.updateFields(dt);
     updateEnemies(this, dt);
     updateProjectiles(this, dt);
@@ -543,6 +558,7 @@ export class Simulation {
     this.forceBruteAt = !boss && n >= 10 && n % 5 === 0 ? Math.floor(this.toSpawn / 2) : -1;
     // respawn dead players
     for (const p of this.players.values()) {
+      p.rebuildPaid = 0;
       if (p.state === PS_DEAD) {
         const alive = [...this.players.values()].find((q) => q.state === PS_ALIVE);
         const [sx, sz] = alive ? [alive.x, alive.z] : this.map.playerStarts[0];
@@ -592,9 +608,18 @@ export class Simulation {
     });
   }
 
-  spawnEnemy(type: EnemyType, near?: { x: number; z: number }): SimEnemy | null {
-    const sp = this.pickSpawner(near);
-    if (!sp) return null;
+  /**
+   * Spawns a creature. Regular zombies come in through a barricaded entry near `near` (or the survivors);
+   * `inside` puts it straight on the floor at `near` instead (the boss's summoned minions, test setups);
+   * the boss appears in the largest open room.
+   */
+  spawnEnemy(type: EnemyType, near?: { x: number; z: number }, inside = false): SimEnemy | null {
+    const viaEntry = !inside && type !== EnemyType.Boss && this.map.entries.length > 0;
+    const en = viaEntry ? pickEntry(this, near) : null;
+    if (viaEntry && !en) return null;
+    const at = inside ? this.insideSpot(near) : null;
+    const sp = viaEntry ? null : at ?? this.pickSpawner(near) ?? this.bossSpot();
+    if (!sp && !en) return null;
     const def = ENEMY_DEFS[type];
     const r = this.round;
     // every number comes from balance.ts, applied exactly once here
@@ -607,16 +632,20 @@ export class Simulation {
       runner = g !== GAITS.walker;
     } else speed = this.rng.range(def.speedMin, def.speedMax);
     speed = Math.min(SPEED.cap, speed * lateSpeedMult(r) * DIFFICULTY[this.settings.difficulty].speed);
-    const cx = (sp.cell % this.map.w + 0.5) * CELL, cz = (Math.floor(sp.cell / this.map.w) + 0.5) * CELL;
+    const o = sp ?? { x: en!.x, z: en!.z, nx: en!.nx, nz: en!.nz, cell: en!.cell };
+    const cx = (o.cell % this.map.w + 0.5) * CELL, cz = (Math.floor(o.cell / this.map.w) + 0.5) * CELL;
     const e: SimEnemy = {
-      id: this.nextId++, type, x: sp.x + sp.nx * 0.2, y: this.world.floorAt(cx, cz), z: sp.z + sp.nz * 0.2,
-      vx: 0, vy: 0, vz: 0, yaw: Math.atan2(sp.nx, sp.nz), hp, maxHp: hp, state: ES_SPAWN, stateT: 0, target: -1,
+      id: this.nextId++, type, x: o.x + o.nx * 0.2, y: this.world.floorAt(cx, cz), z: o.z + o.nz * 0.2,
+      vx: 0, vy: 0, vz: 0, yaw: Math.atan2(o.nx, o.nz), hp, maxHp: hp, state: ES_SPAWN, stateT: 0, target: -1,
       speed, runner, crawling: false, flags: 0,
       attackCd: 0, specialCd: 2 + this.rng.next() * 3, grounded: true, spawnX: cx, spawnZ: cz, lastProgress: this.time, bestDist: Infinity,
-      side: this.rng.chance(0.5) ? 1 : -1, phase: 1, ox: sp.x, oz: sp.z, leapTx: 0, leapTz: 0, invuln: 0, stagger: 0, dead: false, anim: this.rng.int(0, 255),
+      side: this.rng.chance(0.5) ? 1 : -1, phase: 1, ox: o.x, oz: o.z, leapTx: 0, leapTz: 0, invuln: 0, stagger: 0, dead: false, anim: this.rng.int(0, 255),
       partHp: PARTS.map((d) => d.hp * hp), partHits: new Array(PART_COUNT).fill(0), wound: new Array(PART_COUNT).fill(0),
       severed: 0, critMask: 0, headGone: 0, fallDur: 0, lastPart: -1,
+      entry: -1, slot: 99, queue: 0, tearPlayer: -1,
     };
+    if (en) enterPassage(this, e, en);
+    if (at) { e.x = e.ox = e.spawnX = at.x; e.z = e.oz = e.spawnZ = at.z; e.y = this.world.floorAt(at.x, at.z); }
     if (type === EnemyType.Boss) {
       // boss appears at the center of the largest open room
       const rooms = this.map.rooms.filter((q) => this.zoneOpen.has(this.map.zoneOfRoom[q.id]) && q.type !== 'corridor' && q.type !== 'tunnel' && q.type !== 'secret');
@@ -635,6 +664,26 @@ export class Simulation {
     }
     this.enemies.push(e);
     return e;
+  }
+
+  /** A free floor spot at or around `near` (the first player's start when not given). */
+  private insideSpot(near?: { x: number; z: number }) {
+    const [sx, sz] = near ? [near.x, near.z] : this.map.playerStarts[0];
+    for (let k = 0; k < 24; k++) {
+      const a = k * 2.4, r = k === 0 ? 0 : 1.2 + (k % 4) * 0.5;
+      const x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r;
+      const c = this.world.cellAt(x, z);
+      if (c >= 0 && !this.world.blocked[c] && !this.map.navBlock[c]) return { x, z, nx: 0, nz: 0, cell: c };
+    }
+    const c = this.world.cellAt(sx, sz);
+    return { x: sx, z: sz, nx: 0, nz: 0, cell: c };
+  }
+
+  /** Fallback origin for the boss when the map has no vents (it is moved to the largest room anyway). */
+  private bossSpot() {
+    const s = this.map.rooms[this.map.startRoom];
+    const cell = (s.y + 1) * this.map.w + s.x + 1;
+    return { x: (s.x + 1.5) * CELL, z: (s.y + 1.5) * CELL, nx: 0, nz: 1, cell };
   }
 
   pickSpawner(near?: { x: number; z: number }, kind?: 'vent') {
@@ -810,6 +859,7 @@ export class Simulation {
         rl: p.reloadUntil > 0 ? r3(p.reloadUntil - this.time) : 0, perks: [...p.perks], up: { ...p.upgrades }, gren: p.grenades,
         choice: p.choices, picks: p.pendingPicks, kills: p.stats.kills, relic: p.relicClaimed, corr: p.corr, ack: p.seq, conn: p.connected,
         emo: p.emote, emt: r3(p.emoteStart),
+        rb: p.rebuild, rbp: r3(p.rebuildT), rbn: p.rebuildPaid,
       });
     }
     const mark = this.lastFew() ? EF_MARKED : 0;
@@ -822,6 +872,7 @@ export class Simulation {
       doors: [...this.world.doorOpen].flatMap((v, i) => (v ? [i] : [])),
       secrets: [...this.world.secretOpen].flatMap((v, i) => (v ? [i] : [])),
       destroyed: this.destroyed,
+      bar: this.barHp.flatMap((hp, i) => (hp < BOARD_FULL ? [i, Math.round(hp)] : [])),
       box: { ...this.box, t: r3(this.box.t) },
       pap: { ...this.pap, t: r3(this.pap.t) },
       powerups: this.powerups.map((q) => [q.id, q.kind, r3(q.x), r3(q.y), r3(q.z), r3(q.ttl)]),

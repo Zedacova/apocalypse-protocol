@@ -36,6 +36,8 @@ export type ClientMsg =
   | { t: 'pick'; index: number }
   /** start a dance (index into DANCES) or stop it (-1) */
   | { t: 'emote'; d: number }
+  /** hold to rebuild barricade `id` (index into map.entries); -1 lets go */
+  | { t: 'rebuild'; id: number }
   | { t: 'ping'; time: number }
   | { t: 'loaded' };
 
@@ -76,11 +78,17 @@ export interface PlayerSnap {
   /** dance being played (index into DANCES, -1 none) and the simulation time it began: every client plays it in step */
   emo: number;
   emt: number;
+  /** barricade being rebuilt (-1 none), progress of the plank in hand (0..1), planks paid this round */
+  rb: number;
+  rbp: number;
+  rbn: number;
 }
 
 /** Packed enemy: [id, type, x, y, z, yaw, hpFrac(0..1000), state, flags, anim, severedMask, packedWounds] */
 export type EnemySnap = number[];
 export const ES_SPAWN = 0, ES_CHASE = 1, ES_ATTACK = 2, ES_LEAP = 3, ES_STAGGER = 4, ES_VENT = 5, ES_CHARGE = 6, ES_ROAR = 7, ES_THROW = 8, ES_SLAM = 9, ES_IDLE = 10, ES_RETREAT = 11, ES_FALL = 12;
+/** In an entry passage: walking up to / waiting at the barricade; tearing at the planks (or swinging through the gaps); climbing in. */
+export const ES_BREACH = 13, ES_TEAR = 14, ES_CLIMB = 15;
 export const EF_RUNNER = 1, EF_CRAWLING = 2, EF_NOARM_L = 4, EF_NOARM_R = 8, EF_PHASE2 = 16, EF_PHASE3 = 32, EF_LIMP = 64, EF_WOUNDED = 128;
 /** One of the last zombies of the round: every client outlines it (decided by the simulation, see HORDE.markLast). */
 export const EF_MARKED = 256;
@@ -133,7 +141,13 @@ export type GameEvent =
   | { e: 'throw'; p: number }
   | { e: 'pick'; p: number; up: string }
   | { e: 'msg'; text: string; p?: number }
-  | { e: 'over' };
+  | { e: 'over' }
+  /** zombie `z` swung at barricade `id`: `b` planks left; `torn` when that swing pulled a plank off */
+  | { e: 'bhit'; id: number; z: number; b: number; torn: boolean }
+  /** player `p` nailed a plank back on barricade `id` (`b` planks now) */
+  | { e: 'bfix'; id: number; p: number; b: number }
+  /** a zombie swung at player `p` through the gaps of barricade `id` */
+  | { e: 'bswipe'; id: number; z: number; p: number };
 
 export interface PlayerStats {
   id: number;
@@ -164,6 +178,8 @@ export interface Snapshot {
   doors: number[];
   secrets: number[];
   destroyed: number[];
+  /** barricades below full strength: [entryId, hp, ...] (hp out of BARRICADE.boards x boardHp; missing = intact) */
+  bar: number[];
   box: BoxSnap;
   pap: PapSnap;
   powerups: number[][]; // [id, kindIndex, x, y, z, ttl]

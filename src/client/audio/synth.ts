@@ -121,87 +121,162 @@ function renderShot(id: string, layer: string, rng: D.Rng, sr: number): Rendered
   return gun(id, P, layer === 'fp', rng, sr);
 }
 
-/** The report, as heard by the shooter (fp, stereo, with the gun's action) or by someone nearby (tp, mono). */
+/**
+ * Sound identity of each class: how the five layers of the report are balanced. Times in seconds, frequencies in Hz.
+ *  atk  — attack band (the mid-heavy blast that hits first) centre, relative to the profile's bark
+ *  boom — body: low boom centre as a multiple of the profile's body frequency, and its decay
+ *  wash — texture: the dense, grainy early field the blast leaves in the air and the near surfaces
+ *         (level against the attack, hold, decay, centre)
+ *  slap — the first big reflection (wall / ground / building), level and delay range
+ *  drive— how hard the close "microphone" (the ear) is overloaded; comp — how much the wash is pulled up
+ */
+interface Voice {
+  atk: number; atkQ: number; boom: number; boomTau: number; boomG: number;
+  wash: number; washHold: number; washTau: number; washF: number; washQ: number;
+  slap: number; slapAt: [number, number]; drive: number; comp: number; width: number; tail: number;
+}
+const VOICE: Record<string, Voice> = {
+  // reference weapon (measured against the reference recording): mid blast, deep boom, ~200 ms dense wash, late slap
+  rifle:    { atk: 0.2, atkQ: 0.6, boom: 0.64, boomTau: 0.023, boomG: 1, wash: 0.62, washHold: 0.1, washTau: 0.15, washF: 300, washQ: 0.6, slap: 0.4, slapAt: [0.15, 0.2], drive: 1.6, comp: 0.75, width: 0.08, tail: 0.5 },
+  battle:   { atk: 0.32, atkQ: 0.55, boom: 0.62, boomTau: 0.055, boomG: 1.15, wash: 0.68, washHold: 0.06, washTau: 0.085, washF: 270, washQ: 0.6, slap: 0.45, slapAt: [0.16, 0.22], drive: 1.8, comp: 0.8, width: 0.18, tail: 0.6 },
+  lmg:      { atk: 0.33, atkQ: 0.55, boom: 0.62, boomTau: 0.05, boomG: 1.1, wash: 0.62, washHold: 0.045, washTau: 0.075, washF: 280, washQ: 0.6, slap: 0.4, slapAt: [0.16, 0.21], drive: 1.8, comp: 0.75, width: 0.18, tail: 0.55 },
+  // handguns: snappier, higher pop, shorter field; the revolver rings and booms longer
+  pistol:   { atk: 0.5, atkQ: 0.7, boom: 0.7, boomTau: 0.03, boomG: 0.75, wash: 0.5, washHold: 0.03, washTau: 0.055, washF: 380, washQ: 0.7, slap: 0.36, slapAt: [0.12, 0.18], drive: 1.3, comp: 0.6, width: 0.14, tail: 0.4 },
+  revolver: { atk: 0.42, atkQ: 0.6, boom: 0.66, boomTau: 0.045, boomG: 1, wash: 0.58, washHold: 0.045, washTau: 0.075, washF: 330, washQ: 0.6, slap: 0.42, slapAt: [0.14, 0.2], drive: 1.6, comp: 0.7, width: 0.16, tail: 0.6 },
+  // SMG: tight and quick so every round of a burst stays distinct
+  smg:      { atk: 0.46, atkQ: 0.65, boom: 0.7, boomTau: 0.026, boomG: 0.7, wash: 0.44, washHold: 0.02, washTau: 0.045, washF: 400, washQ: 0.7, slap: 0.3, slapAt: [0.12, 0.17], drive: 1.3, comp: 0.55, width: 0.14, tail: 0.35 },
+  // lever guns: round, slower boom, little crack
+  repeater: { atk: 0.38, atkQ: 0.55, boom: 0.62, boomTau: 0.05, boomG: 1.05, wash: 0.6, washHold: 0.05, washTau: 0.08, washF: 290, washQ: 0.6, slap: 0.45, slapAt: [0.15, 0.21], drive: 1.6, comp: 0.7, width: 0.17, tail: 0.65 },
+  // precision rifles: the heaviest crack + blast, a long rolling field
+  sniper:   { atk: 0.3, atkQ: 0.5, boom: 0.6, boomTau: 0.07, boomG: 1.25, wash: 0.72, washHold: 0.08, washTau: 0.12, washF: 250, washQ: 0.55, slap: 0.5, slapAt: [0.18, 0.26], drive: 2, comp: 0.85, width: 0.2, tail: 0.8 },
+  antimat:  { atk: 0.28, atkQ: 0.5, boom: 0.6, boomTau: 0.09, boomG: 1.35, wash: 0.78, washHold: 0.1, washTau: 0.15, washF: 220, washQ: 0.55, slap: 0.55, slapAt: [0.2, 0.28], drive: 2.2, comp: 0.9, width: 0.22, tail: 0.9 },
+  // shotgun: broad low-mid "whump", less crack, thick field
+  shotgun:  { atk: 0.3, atkQ: 0.45, boom: 0.66, boomTau: 0.065, boomG: 1.3, wash: 0.7, washHold: 0.06, washTau: 0.1, washF: 230, washQ: 0.5, slap: 0.48, slapAt: [0.16, 0.23], drive: 1.9, comp: 0.8, width: 0.2, tail: 0.7 },
+};
+const voiceOf = (P: ShotProfile) => VOICE[P.cls] ?? VOICE.rifle;
+
+/**
+ * The report, as heard by the shooter (fp, stereo, with the gun's action) or by someone nearby (tp, mono).
+ * Five layers, each with one job:
+ *   1. attack  — the mid-heavy broadband blast and (supersonic) crack: where the shot is
+ *   2. body    — the deep noise boom under it: the weight felt in the chest
+ *   3. texture — the dense, grainy early field (gas, ground, near surfaces): what makes it sound like a real
+ *                gun in a real place, and not a clean synthetic hit
+ *   4. tail    — the decay into the space and the first big slap off a wall
+ *   5. action  — the mechanism cycling (shooter only)
+ * then the "microphone": a compressor pulls the field up under the blast and an asymmetric overload flattens
+ * the peaks, as a gunshot heard (or recorded) at the muzzle does.
+ */
 function gun(id: string, P: ShotProfile, fp: boolean, rng: D.Rng, sr: number): Rendered {
   const auto = isAutoWeapon(id);
   const supp = !!P.suppressed;
+  const V = voiceOf(P);
   const pw = P.power * rng.jit(0.04);
   const body = P.body * rng.jit(0.035), bark = P.bark * rng.jit(0.06);
-  const dur = auto ? 0.36 + 0.14 * pw : 0.32 + P.tail * (fp ? 0.6 : 0.5);
+  const shotgun = P.cls === 'shotgun';
+  // in a burst the next round masks the field: keep the single-shot field but let the runtime's tail carry the rest
+  const washHold = V.washHold * (supp ? 0.4 : 1) * rng.jit(0.15);
+  const washTau = V.washTau * (supp ? 0.5 : 1) * rng.jit(0.12);
+  const dur = Math.max(auto ? 0.42 : 0.5, 0.06 + washHold + washTau * 5, 0.25 + P.tail * (fp ? 0.6 : 0.5)) + (fp ? V.slapAt[1] * 0.4 : 0);
   const n = D.secs(dur, sr);
-  const C = new Float32Array(n); // centred: pressure wave, crack, body
-  const W = new Float32Array(n); // diffuse: gas, tail, reflections
+  const C = new Float32Array(n); // centred core: blast, crack, boom, most of the field
+  const W = new Float32Array(n); // diffuse: part of the field, slap, tail
 
-  // 1. muzzle pressure wave (the punch)
-  const pulse = D.friedlander(n, sr, (0.00035 + 0.0011 * pw) * (supp ? 3 : 1) * rng.jit(0.08), supp ? 1.3 : 1.8);
-  D.bq(pulse, 'lp', supp ? 1100 : 6000 + 5000 * P.bright, 0.6, sr);
-  D.mixInto(C, pulse, supp ? 0.45 : 1);
+  // ------------------------------------------------------------------------------------------- 1. attack
+  // muzzle pressure wave: the leading edge (short, so it does not turn into a synthetic "thump")
+  const pulse = D.friedlander(n, sr, (0.00025 + 0.0006 * pw) * (supp ? 3 : 1) * rng.jit(0.08), supp ? 1.3 : 1.8);
+  D.bq(D.bq(pulse, 'lp', supp ? 1100 : 3500 + 4000 * P.bright, 0.6, sr), 'hp', 160, 0.7, sr);
+  D.mixInto(C, pulse, (supp ? 0.3 : 0.25));
   if (P.cls === 'gl') return glReport(P, fp, rng, sr, n, C, W);
-
-  // 2. supersonic crack: N-wave and its snap (the shooter hears it at the muzzle)
-  if (P.crack > 0 && fp) {
-    const nw = D.bq(D.nWave(n, sr, (P.bullet / 1000) * rng.jit(0.05), 0.0002), 'hp', 1200, 0.7, sr);
-    D.mixInto(C, nw, 0.5 * P.crack);
-    const snap = D.bq(D.envAD(D.white(n, rng), sr, 0, 0.00005, 0.0006), 'hp', 3500, 0.7, sr);
-    D.mixInto(C, snap, 0.3 * P.crack);
-  }
-  // 3. blast "bark": the defined mids of the report
-  const blast = D.envAD(D.white(n, rng), sr, 0, 0.0002, (0.006 + 0.014 * pw) * (supp ? 1.6 : 1) * rng.jit(0.1));
-  D.bq(D.bq(blast, 'bp', bark, supp ? 0.9 : 0.7, sr), 'lp', supp ? 1500 : 3500 + 6000 * P.bright, 0.7, sr);
-  D.mixInto(C, blast, (supp ? 0.9 : 1.6) * 0.7);
-  D.mixInto(W, blast, (supp ? 0.9 : 1.6) * 0.3);
+  // blast: broadband noise burst, its energy in the low mids (250 Hz – 1.5 kHz), a moderate top
+  const atkTau = (0.0035 + 0.005 * pw) * (supp ? 1.8 : 1) * rng.jit(0.12);
+  const blast = D.envAD(D.white(n, rng), sr, 0, 0.00015, atkTau);
+  const lo = D.bq(blast.slice(), 'bp', bark * V.atk * rng.jit(0.08), V.atkQ, sr);
+  D.envAD(lo, sr, 0, 0.0004, atkTau * 1.6); // the low-mid of the blast rings a little longer than its edge
+  const hi = D.bq(D.bq(blast, 'bp', bark * rng.jit(0.06), 0.8, sr), 'lp', supp ? 1400 : 4000 + 6000 * P.bright, 0.7, sr);
+  D.mixInto(C, lo, (supp ? 2.5 : 6));
+  D.mixInto(C, hi, (supp ? 0.35 : 1.2) * (0.6 + 0.5 * P.bright));
+  D.mixInto(W, lo, 0.12);
   if (!supp) {
-    const sizzle = D.bq(D.envAD(D.white(n, rng), sr, 0, 0.0001, 0.003), 'hp', 2200, 0.7, sr);
-    D.mixInto(C, sizzle, 0.35 * P.bright);
+    // the hiss / crackle of the blast: the presence that tells a gunshot from a thump (2–8 kHz, a few ms)
+    const fizz = D.bq(D.bq(D.envAD(D.white(n, rng), sr, 0, 0.0002, atkTau * 0.7), 'hp', 1800, 0.7, sr), 'lp', 6500, 0.7, sr);
+    D.mixInto(C, fizz, 0.4 * (0.5 + 0.6 * P.bright));
+    // the very first fraction of a millisecond: unfiltered "edge", what separates a gun from a door slam
+    const edge = D.bq(D.envAD(D.white(n, rng), sr, 0, 0.00005, 0.0009), 'hp', 1800, 0.7, sr);
+    D.mixInto(C, edge, 0.9 * P.bright);
   }
-  // 4. propellant gas leaving the muzzle (the "whoosh"; a suppressor turns it into a "pfft")
-  const gas = D.envAD(D.pink(n, rng), sr, 0, 0.001, (0.02 + 0.05 * pw) * rng.jit(0.12));
-  D.bq(gas, 'lp', supp ? 900 : 1800 + 1800 * P.bright, 0.6, sr);
-  D.mixInto(W, gas, supp ? 1.1 : 0.9);
-  // 5. low body: the chest thump (pitch-dropping fundamental + sub noise)
-  const isShotgun = P.cls === 'shotgun';
-  const bTau = (0.025 + 0.05 * pw) * (isShotgun ? 1.4 : 1) * (supp ? 0.6 : 1);
-  D.mixInto(C, D.sweptSine(n, sr, body * 2.3, body * 0.72, 0.03 + 0.05 * pw, bTau, rng.next() * 6), (supp ? 0.45 : 0.85) * (fp ? 1 : 0.75));
-  const sub = D.envAD(D.bq(D.brown(n, rng), 'hp', 45, 0.7, sr), sr, 0, 0.002, 0.022 + 0.05 * pw);
-  D.mixInto(C, D.bq(sub, 'lp', 160 + body, 0.7, sr), 0.45 * pw * (supp ? 0.4 : 1));
-  if (isShotgun) {
-    // the shotgun's wide "whump": a chunky low-mid bloom
-    const whump = D.bq(D.envAD(D.white(n, rng), sr, 0, 0.002, 0.07 * rng.jit(0.1)), 'bp', 240 * rng.jit(0.06), 1, sr);
-    D.mixInto(C, whump, 0.7);
+  // supersonic crack: N-wave and its snap (the shooter hears it right at the muzzle)
+  if (P.crack > 0 && fp && !supp) {
+    const nw = D.bq(D.nWave(n, sr, (P.bullet / 1000) * rng.jit(0.05), 0.0002), 'hp', 1200, 0.7, sr);
+    D.mixInto(C, nw, 0.28 * P.crack);
   }
-  // 6. cylinder-gap jet and compensator / brake side blast
+  // cylinder-gap jet and compensator / brake side blast
   if (P.gap) {
-    const jet = D.bq(D.envAD(D.white(n, rng), sr, 0.0003, 0.0002, 0.004), 'hp', 4500, 0.7, sr);
-    D.mixInto(C, jet, 0.42 * P.gap);
-    D.mixInto(W, D.bq(jet.slice(), 'bp', 7000, 2, sr), 0.25 * P.gap);
+    const jet = D.bq(D.envAD(D.white(n, rng), sr, 0.0003, 0.0002, 0.005), 'bp', 4200, 0.9, sr);
+    D.mixInto(C, jet, 0.32 * P.gap);
+    D.mixInto(W, D.bq(jet.slice(), 'bp', 6500, 2, sr), 0.18 * P.gap);
   }
   if (P.brake) {
-    const side = D.bq(D.envAD(D.white(n, rng), sr, 0.0004, 0.0002, 0.008 + 0.01 * P.brake), 'bp', 2400 * rng.jit(0.05), 1.1, sr);
-    D.mixInto(C, side, 0.5 * P.brake);
-    D.mixInto(W, side, 0.45 * P.brake, 0.0016 * sr);
+    const side = D.bq(D.envAD(D.white(n, rng), sr, 0.0004, 0.0002, 0.008 + 0.01 * P.brake), 'bp', 1900 * rng.jit(0.05), 1, sr);
+    D.mixInto(C, side, 0.45 * P.brake);
+    D.mixInto(W, side, 0.4 * P.brake, 0.0016 * sr);
   }
-  // 7. rolling low thunder of the big cartridges
-  if (P.roll > 0) {
-    const roll = D.brown(n, rng);
-    let g = 0.7, tgt = 0.7, left = 0;
-    for (let i = 0; i < n; i++) {
-      if (left-- <= 0) { tgt = rng.range(0.3, 1); left = D.secs(rng.range(0.02, 0.08), sr); }
-      g += (tgt - g) * 0.0008;
-      roll[i] *= g;
-    }
-    D.bq(roll, 'hp', 40, 0.7, sr);
-    D.envAHD(roll, sr, 0.03, 0.04, 0.04 + 0.08 * P.roll, P.tail * 0.25);
-    D.mixInto(W, D.bq(roll, 'lp', 240, 0.7, sr), 0.2 * P.roll);
-  }
-  // 8. the gun's own decay (gas, near surfaces); the room itself comes from the runtime reverb
-  const tail = D.envAD(D.pink(n, rng), sr, 0.004, 0.006, auto && fp ? 0.06 : P.tail * 0.18);
-  D.mixInto(W, D.bq(tail, 'lp', 1400 + 1500 * P.bright, 0.6, sr), supp ? 0.08 : 0.16);
-  // 9. early reflections (ground below the muzzle, nearby surfaces)
-  const core = C.slice();
-  D.reflections(W, core, sr, fp
-    ? [[0.0045 * rng.jit(0.1), 0.3, 5000], [0.012 * rng.jit(0.15), 0.18, 3500], [0.021 * rng.jit(0.15), 0.13, 2500], [0.034 * rng.jit(0.15), 0.09, 1800]]
-    : [[0.003 * rng.jit(0.1), 0.38, 4500], [0.017 * rng.jit(0.15), 0.17, 3000], [0.029 * rng.jit(0.15), 0.11, 2000]]);
 
+  // ------------------------------------------------------------------------------------------- 2. body
+  // a band of low noise rather than a pure sine: weight without the arcade "boing"
+  const bf = body * V.boom;
+  const bTau = V.boomTau * (0.7 + 0.3 * pw) * (supp ? 0.6 : 1) * rng.jit(0.1);
+  const boom = D.envAD(D.brown(n, rng), sr, 0.004, 0.009, bTau);
+  D.bq(D.bq(D.bq(D.bq(boom, 'hp', bf * 0.72, 0.8, sr), 'hp', bf * 0.72, 0.6, sr), 'lp', bf * 2.2, 0.7, sr), 'peak', bf, 1.2, sr, 4);
+  D.mixInto(C, boom, V.boomG * (supp ? 0.4 : 1) * (fp ? 1 : 0.8) * 2.6);
+  if (shotgun) {
+    // the shotgun's chunky low-mid bloom
+    const whump = D.bq(D.envAD(D.white(n, rng), sr, 0, 0.002, 0.05 * rng.jit(0.1)), 'bp', 200 * rng.jit(0.06), 0.9, sr);
+    D.mixInto(C, whump, 0.8);
+  }
+
+  // ------------------------------------------------------------------------------------------- 3. texture
+  // dense grainy field: gas venting, the ground, the walls next to you. Low-mid centred, dark on top.
+  const wash = D.envAHD(D.pink(n, rng), sr, 0.002, 0.004, washHold, washTau);
+  // flat-ish octave bands from the centre up to ~600 Hz, then ~6 dB/oct down (the measured early field)
+  D.bq(D.lp1(D.bq(wash, 'hp', V.washF * 0.55 * rng.jit(0.08), V.washQ, sr), supp ? 450 : 1000 + 900 * P.bright, sr), 'peak', V.washF, 0.8, sr, 3);
+  D.mixInto(wash, D.bq(D.envAHD(D.white(n, rng), sr, 0.002, 0.003, washHold * 0.6, washTau * 0.7), 'bp', bark * 1.1, 0.5, sr), 0.5 + 0.3 * P.bright);
+  D.bq(wash, 'lp', 4500 + 2500 * P.bright, 0.6, sr);
+  D.grain(wash, sr, rng, 0.55, 90 + 60 * rng.next());
+  const washG = V.wash * (supp ? 0.45 : 1) * 6.5;
+  D.mixInto(C, wash, washG * (1 - V.width));
+  D.mixInto(W, wash, washG * V.width * 1.5);
+  // dense early taps of the blast (muzzle → ground → near walls), darkening with each bounce
+  const core = D.bq(C.slice(), 'hp', 140, 0.7, sr); // the boom does not survive the bounces as a boom
+  const taps: [number, number, number][] = [];
+  for (let k = 0, t = 0.0035; k < 10; k++) {
+    t += rng.range(0.003, 0.007) * (1 + k * 0.25);
+    taps.push([t, 0.32 * Math.pow(0.82, k) * rng.jit(0.3), 3500 * Math.pow(0.85, k)]);
+  }
+  D.reflections(C, core, sr, taps.filter((_, k) => k % 2 === 0));
+  D.reflections(W, core, sr, taps.filter((_, k) => k % 2 === 1));
+  // rolling low thunder of the big cartridges
+  if (P.roll > 0) {
+    const roll = D.grain(D.bq(D.brown(n, rng), 'hp', 42, 0.7, sr), sr, rng, 0.7, 25);
+    D.envAHD(roll, sr, 0.02, 0.03, 0.04 + 0.1 * P.roll, P.tail * 0.22);
+    D.bq(roll, 'lp', 220, 0.7, sr);
+    D.mixInto(W, roll, 0.12 * P.roll * P.roll);
+    D.mixInto(C, roll, 0.08 * P.roll * P.roll);
+  }
+
+  // ------------------------------------------------------------------------------------------- 4. tail + slap
+  const tail = D.envAHD(D.pink(n, rng), sr, 0.01, 0.02, washHold, (auto && fp ? 0.6 : 1) * (0.08 + P.tail * 0.12));
+  D.mixInto(W, D.bq(D.bq(tail, 'lp', 900 + 500 * P.bright, 0.6, sr), 'hp', 90, 0.7, sr), V.tail * (supp ? 0.35 : 1) * 3.2);
+  if (fp && !supp) {
+    // the first big reflection: a darkened copy of the blast off the nearest wall / building
+    const at = rng.range(V.slapAt[0], V.slapAt[1]);
+    const slap = D.bq(D.lp1(core.slice(0, Math.max(0, n - D.secs(at, sr))), 2600, sr), 'hp', 180, 0.7, sr);
+    const g = V.slap * rng.range(0.7, 1.1);
+    D.mixInto(C, slap, g * 0.5, at * sr);
+    D.mixInto(W, slap, g * 0.6, (at + 0.0013) * sr);
+  }
+
+  // ------------------------------------------------------------------------------------------- the "microphone"
   let chs: Buf[];
   if (fp) {
     const L = C.slice(), R = C.slice();
@@ -211,14 +286,19 @@ function gun(id: string, P: ShotProfile, fp: boolean, rng: D.Rng, sr: number): R
     D.mixInto(C, W);
     chs = [C];
   }
-  // density: drive the sum into a soft saturator (what a real recording chain does to a gunshot)
   const pk = D.peak(...chs) || 1;
-  for (const c of chs) { D.scale(c, 1 / pk); D.saturate(c, supp ? 0.3 : 0.5 + 0.6 * pw); }
-  // the action of the gun, after the report (shooter only)
+  for (const c of chs) {
+    D.scale(c, 1 / pk);
+    // pull the field up under the blast (fast attack, ~80 ms release), then overload the peaks asymmetrically
+    D.compress(c, sr, 0.42 - 0.3 * V.comp, 3 + 4 * V.comp, 0.0015, 0.09);
+    D.scale(c, 1 / (D.peak(c) || 1));
+    D.overload(c, (supp ? 0.5 : V.drive) * (0.85 + 0.3 * Math.min(1.5, pw)) * rng.jit(0.08), supp ? 0.04 : 0.08);
+  }
+  // ------------------------------------------------------------------------------------------- 5. action
   if (fp && P.mech !== 'none' && P.mech !== 'manual') {
     const m = new Float32Array(n);
     mechSound(P, m, sr, rng);
-    const g = P.mechGain * 0.5 * rng.jit(0.1);
+    const g = P.mechGain * 0.42 * rng.jit(0.1);
     D.mixInto(chs[0], m, g * 0.75, (P.mechT / 1000) * rng.jit(0.08) * sr);
     D.mixInto(chs[1], m, g, (P.mechT / 1000) * rng.jit(0.08) * sr);
   }
@@ -251,9 +331,10 @@ function master(chs: Buf[], sr: number, targetDb: number, fp: boolean) {
   for (const c of chs) {
     D.dcBlock(c, 24, sr);
     D.bq(c, 'hp', 38, 0.6, sr);
-    D.bq(c, 'ls', 110, 0.7, sr, fp ? 1.5 : 0.5);   // strong, controlled lows
-    D.bq(c, 'peak', 3200, 1.1, sr, -2.2);        // tame the harsh presence band
-    D.bq(c, 'hs', 9500, 0.7, sr, -3);           // no fizz on top
+    D.bq(c, 'ls', 90, 0.7, sr, fp ? 1 : 0);      // weight, controlled
+    D.bq(c, 'peak', 260, 0.9, sr, 1.5);          // the low-mid "chest" of the report forward
+    D.bq(c, 'peak', 3200, 1.1, sr, -2.5);        // tame the harsh presence band
+    D.bq(c, 'hs', 9000, 0.7, sr, -4);           // dark top: a gunshot is not fizz
   }
   level(chs, sr, targetDb, 0.89);
 }
@@ -290,7 +371,10 @@ function distLayer(P: ShotProfile, rng: D.Rng): Rendered {
   const n = D.secs(1.2 + 1.2 * P.roll + 0.4 * P.power, sr);
   const x = new Float32Array(n);
   const pop = D.bq(D.friedlander(n, sr, 0.0025 * rng.jit(0.1)), 'lp', 600 + 500 * P.bright, 0.7, sr);
-  D.mixInto(pop, D.sweptSine(n, sr, P.body * 0.95, P.body * 0.6, 0.08, 0.12, rng.next() * 6), 0.7);
+  // the far boom is a band of low noise (the ground and the air smear the blast), not a tone
+  const boom = D.envAD(D.brown(n, rng), sr, 0.004, 0.012, 0.09 + 0.05 * P.power);
+  D.bq(D.bq(D.bq(boom, 'hp', P.body * 0.45, 0.7, sr), 'lp', P.body * 1.4, 0.7, sr), 'peak', P.body * 0.7, 1, sr, 3);
+  D.mixInto(pop, D.grain(boom, sr, rng, 0.4, 40), 0.5 / (D.peak(boom) || 1));
   D.mixInto(pop, D.bq(D.envAD(D.pink(n, rng), sr, 0, 0.002, 0.04 + 0.05 * P.power), 'lp', 900, 0.7, sr), 0.8);
   if (P.crack > 0.5) D.mixInto(pop, D.bq(D.nWave(n, sr, 0.0004), 'lp', 3000, 0.7, sr), 0.25 * P.crack);
   D.mixInto(x, pop);
@@ -410,7 +494,11 @@ function rocket(P: ShotProfile, layer: string, rng: D.Rng, sr0: number): Rendere
   D.mixInto(W, D.bq(roar, 'lp', far ? 900 : 2200, 0.6, sr), 0.9);
   const rumble = D.envAHD(D.brown(n, rng), sr, 0, 0.01, 0.15, 0.5);
   D.mixInto(C, D.bq(rumble, 'lp', 180, 0.7, sr), 1);
-  D.mixInto(C, D.sweptSine(n, sr, 70, 40, 0.2, 0.3), 0.7);
+  // the back-blast: a deep band of noise with a rough, rolling grain (not a tone)
+  const blastLow = D.grain(D.envAHD(D.brown(n, rng), sr, 0.002, 0.008, 0.05, 0.22), sr, rng, 0.5, 30);
+  D.bq(D.bq(blastLow, 'hp', 30, 0.7, sr), 'lp', 110, 0.7, sr);
+  D.mixInto(C, blastLow, 0.9 / (D.peak(blastLow) || 1));
+  D.mixInto(C, D.bq(D.envAD(D.pink(n, rng), sr, 0, 0.001, 0.03), 'bp', 320, 0.6, sr), 0.6);
   if (!far) {
     const motor = D.envAHD(D.white(n, rng), sr, 0.02, 0.03, 0.3, 0.4);
     D.mixInto(W, D.bqSweep(motor, 'bp', 2600, 500, 1.2, sr, D.secs(0.9, sr)), 0.45);

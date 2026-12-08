@@ -20,29 +20,86 @@ src/client/audio/
 
 ## Disparo em camadas
 
-Cada tiro é montado a partir de camadas renderizadas para aquela arma:
+### Referência
+
+O timbre foi reconstruído a partir de uma gravação de referência (fuzil de assalto, tiro simples e rajada), medida —
+não "de ouvido" — com espectro por bandas de oitava em quatro janelas (ataque 0–8 ms, corpo 8–60 ms, campo inicial
+60–200 ms, final 200–400 ms), envelope, largura estéreo e detecção de reflexões, com o piso da música subtraído.
+O que a referência mostra, e o que o som antigo não tinha:
+
+| Traço | Referência | Som antigo |
+|---|---|---|
+| Ataque | blast largo com energia em 250 Hz–1 kHz, topo moderado (4 kHz −13, 8 kHz −19 dB) | médios 16–20 dB abaixo, quase só grave |
+| Corpo | boom grave de ruído com centro em ~63 Hz | senoide limpa de ~110 Hz (o "boing" sintético) |
+| Campo inicial | parede densa e granulada de ~200 ms, pico em 250 Hz, a 2–4 dB do ataque | caía ~10 dB em 60 ms |
+| Estéreo | quase mono (lado/meio −20 dB ou menos) | largo (−7 dB) |
+| Reflexão | "slap" escuro a 150–200 ms | ausente |
+| Forma de onda | picos achatados e assimétricos (microfone/ouvido saturado) | limpa |
+| Rajada | cada tiro é um transiente distinto (+2 a +8 dB) sobre um "wash" contínuo | — |
+
+Limites honestos da análise: a referência é um vídeo com música por baixo de todo o áudio, AAC a 32 kbps (corte em
+~16 kHz) e limitação forte; depois de ~200 ms a cauda fica mascarada pela música, e o disparo de pistola do vídeo
+ficou encoberto. A comparação foi feita por medição acústica.
+
+### As cinco camadas (`gun()` em `synth.ts`)
+
+Cada camada tem uma função, não só volume:
+
+1. **Ataque** — onda de pressão curta + blast de ruído com energia nos médios-graves (banda centrada em
+   `bark × VOICE.atk`), presença 2–8 kHz curta, a "borda" sub-milissegundo, o estalo supersônico (onda-N) para o atirador,
+   jato do tambor (revólver) e o sopro lateral do freio de boca.
+2. **Corpo** — boom de ruído grave filtrado em torno de `body × VOICE.boom` (≈ 63 Hz no AK), que começa alguns ms depois
+   do blast. Sem senoide: peso sem som de brinquedo.
+3. **Textura** — o campo denso e granulado (gás, chão, paredes próximas): ruído rosa com bandas planas até ~600 Hz e
+   −6 dB/oitava acima, modulação de amplitude aleatória (`grain`), mais ~10 reflexões iniciais escurecendo a cada
+   salto; o "rolar" grave dos cartuchos grandes.
+4. **Cauda** — decaimento grave-médio no espaço e o primeiro "slap" (cópia escura do blast a 120–280 ms, por classe).
+5. **Mecânica** — ferrolho/slide/tambor/correia depois do disparo (só para o atirador).
+
+Depois, o **"microfone"**: um compressor rápido (1,5 ms / 90 ms) puxa o campo para perto do blast e uma saturação
+assimétrica (`overload`) achata os picos como na referência. EQ final: médios-graves (260 Hz) à frente, presença
+domada, topo escuro.
+
+O AK-47 foi a arma de referência; medido nas mesmas janelas, fica dentro de ~1–3 dB da gravação na maioria das
+bandas (ataque com pico em 250–500 Hz, 4 kHz −13, 8 kHz −20; corpo com pico em 63 Hz; campo com pico em 250 Hz).
+
+### Identidade por categoria (`VOICE`)
+
+| Classe | Caráter |
+|---|---|
+| Fuzil (referência) | blast médio, boom profundo, campo de ~200 ms, slap tardio |
+| Fuzil de batalha / metralhadora | mais grave e mais pesado, campo mais longo; LMG um pouco mais curto para a cadência |
+| Pistola | "pop" mais agudo e seco, campo curto |
+| Revólver | boom maior, jato do tambor, campo mais longo |
+| SMG | apertado e rápido: cada tiro da rajada fica distinto |
+| Alavanca (repeater) | boom redondo e lento, pouco estalo |
+| Precisão / antimaterial | o estalo e o blast mais fortes, campo longo e "rolante" |
+| Escopeta | "whump" grave-médio largo, pouco estalo, campo grosso |
+| Suprimidas | blast e topo cortados, campo curto, mecânica em evidência |
+| Lançadores / bazuca | receitas próprias (tubo "thoonk"; back-blast de ruído grave + rugido do motor, sem tom) |
+
+### Arquivos de cada arma
 
 | Camada | Chave | Conteúdo |
 |---|---|---|
-| Primeira pessoa | `shot/<id>/fp/<v>` (4 variações) | transiente (Friedlander), corpo grave, "bark" médio, ar/brilho, mecânica da ação (ferrolho, slide, tambor, gás), ressonância do aço — estéreo |
-| Cauda | `shot/<id>/tail/<v>` | reflexões e decaimento próprios da arma, cortado pelo tiro seguinte em rajada |
-| Terceira pessoa | `shot/<id>/tp/<v>` | mesmo timbre visto de fora (menos mecânica, mais corpo da boca do cano) |
+| Primeira pessoa | `shot/<id>/fp/<v>` (4 variações) | as cinco camadas, núcleo quase mono com campo levemente largo |
+| Cauda | `shot/<id>/tail/<v>` | decaimento da rajada, cortado pelo tiro seguinte |
+| Terceira pessoa | `shot/<id>/tp/<v>` | o mesmo timbre visto de fora (mono, sem mecânica nem slap — o espaço vem da reverberação) |
 | Estalo | `shot/<id>/crack/<v>` | onda-N supersônica — só toca quando o ouvinte está perto da trajetória |
-| Distante | `shot/<id>/dist/<v>` | relatório filtrado pelo ar com trem de ecos, para quem ouve de longe |
+| Distante | `shot/<id>/dist/<v>` | estampido abafado pelo ar (boom de ruído, não tom) com trem de ecos |
 
-Assinaturas por categoria: pistolas secas e curtas, revólveres com estalo do cilindro e corpo maior, SMGs leves e
-rápidas, fuzis com estalo forte e cauda média, DMR/precisão com corpo grave e cauda longa, escopetas largas e graves,
-metralhadoras com corpo pesado e mecânica de ferrolho aberto, armas suprimidas (Hush, Wraith) com o "tuf" do supressor e o
-ferrolho em evidência, lançadores com o "thump" e a mecânica, plasma/arco com camadas próprias. Cada arma tem perfil
-ajustado à mão (46 perfis), então duas armas da mesma categoria não soam iguais.
+Cada arma tem perfil ajustado à mão (46 perfis) sobre a identidade da classe, então duas armas da mesma categoria não
+soam iguais.
 
 **Nível**: cada camada é nivelada por loudness (janela de ~50 ms) para um alvo comum (1ª pessoa −10,5, 3ª −11,5,
 distante −15 dB) mais uma fração (`LOUD_K`) da diferença natural da arma, e passa por um limitador. Resultado: o
 arsenal fica coerente (diferença de poucos dB entre uma pistola e um .50) sem aumentar o volume de tudo.
 
 **Variação**: as variações têm o mesmo nível e o mesmo caráter; a mesma variação nunca toca duas vezes seguidas e há
-uma leve variação de altura/ganho. Em fogo automático cada atirador mantém só as últimas vozes soando (choke), e a
-cauda de rajada é agendada e cancelada pelo tiro seguinte — a cadência continua nítida.
+uma leve variação de altura/ganho; dentro de cada variação o ruído, o grão, as reflexões e o slap mudam. Em fogo
+automático cada atirador mantém só as últimas vozes soando (choke), cada tiro novo **mascara** o campo dos anteriores
+(−4,4 dB por tiro, como o ouvido faz) — o resultado é um transiente distinto a cada tiro sobre um "wash" estável, sem
+acumular em ronco — e a cauda de rajada é agendada e cancelada pelo tiro seguinte.
 
 ## Foley sincronizado com a animação
 
@@ -95,7 +152,8 @@ O banco é preparado ao equipar a arma (e para as armas dos outros jogadores), e
 ## Testes
 
 - `tests/audio.test.ts`: todas as camadas de todas as armas renderizam sem NaN e sem clip; nível dentro do alvo e
-  com dispersão pequena; assinaturas por categoria; cada relatório é único; variações diferentes com o mesmo nível;
+  com dispersão pequena; assinaturas por categoria; o relatório é realista (campo denso a poucos dB do ataque,
+  núcleo quase mono, ataque nos médios e não em sub-grave); compressor / saturação assimétrica / grão; cada relatório é único; variações diferentes com o mesmo nível;
   estalo e distante; IRs; foley e explosões; cada cue de cada recarga (cheia e tática) tem som da própria arma e já
   foi preparado com ela; revólveres nunca usam carregador; ciclo de pump/alavanca/ferrolho; troca; inspeção;
   recarga interrompida; roteiros de terceira pessoa.

@@ -4,7 +4,7 @@ import type { ClientMsg, ServerMsg } from '../src/shared/protocol';
 import { startServer } from '../src/server/server';
 import { LEG_R, Part } from '../src/shared/body';
 import { EnemyType } from '../src/shared/enemies';
-import { ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
+import { EF_MARKED, ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
 import { partCapsule } from '../src/shared/sim/combat';
 
 let srv: ReturnType<typeof startServer>;
@@ -174,6 +174,86 @@ describe('multiplayer server', () => {
     expect(ea[10]).toBe(eb[10]);
     expect(ea[11]).toBe(eb[11]);
     expect(ea[11]).toBeGreaterThan(0);
+    a.close(); b.close();
+  }, 15000);
+
+  it('marks the same last five zombies for every player, and kills over the network update the marks on both', async () => {
+    const a = new TestClient();
+    const b = new TestClient();
+    await Promise.all([a.open(), b.open()]);
+    a.send({ t: 'create', name: 'Ana', character: 'vega' });
+    const lobby = await a.wait<Extract<ServerMsg, { t: 'lobby' }>>((m) => m.t === 'lobby');
+    b.send({ t: 'join', code: lobby.code, name: 'Beto', character: 'kade' });
+    await a.wait((m) => m.t === 'lobby' && m.players.length === 2);
+    b.send({ t: 'lobby', ready: true });
+    await a.wait((m) => m.t === 'lobby' && m.players.every((p) => p.ready));
+    a.send({ t: 'start' });
+    const start = await a.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    await b.wait((m) => m.t === 'start');
+    a.send({ t: 'loaded' }); b.send({ t: 'loaded' });
+    await a.wait((m) => m.t === 'snap' && m.s.time > 0.1);
+
+    // fixture: the spawner is empty and six frozen zombies stand around player A
+    const sim = srv.rooms.get(lobby.code)!.sim!;
+    sim.phase = PHASE_ACTIVE; sim.round = 6; sim.toSpawn = 0; sim.enemies.length = 0;
+    const p = sim.players.get(start.you)!;
+    for (const q of sim.players.values()) { q.hp = q.maxHp = 1e9; }
+    p.ads = true; p.perks.add('steady');
+    p.weapons.push({ id: 'longshot', tier: 0, mag: 99, reserve: 99 });
+    p.slot = p.weapons.length - 1;
+    const zs: ReturnType<typeof sim.spawnEnemy>[] = [];
+    for (let ang = 0; ang < Math.PI * 2 && zs.length < 6; ang += 0.15) {
+      const x = p.x + Math.sin(ang) * 4.5, z = p.z + Math.cos(ang) * 4.5;
+      if (!sim.world.lineOfSight(p.x, p.y + 1.6, p.z, x, p.y + 1.6, z)) continue;
+      if (zs.some((q) => Math.hypot(q!.x - x, q!.z - z) < 1.4)) continue;
+      const e = sim.spawnEnemy(EnemyType.Common)!;
+      e.x = x; e.z = z; e.y = sim.world.floorAt(x, z);
+      e.yaw = Math.atan2(p.x - e.x, p.z - e.z);
+      e.state = ES_CHASE; e.speed = 0; e.runner = false; e.attackCd = 99; e.specialCd = 99;
+      zs.push(e);
+    }
+    expect(zs.length).toBe(6);
+
+    type Snap = Extract<ServerMsg, { t: 'snap' }>;
+    const markedIn = (m: Snap) => m.s.enemies.filter((q) => (q[8] & EF_MARKED) !== 0).map((q) => q[0]).sort((x, y) => x - y);
+    const fresh = (c: TestClient) => c.msgs.length;
+    const snapAfter = (c: TestClient, from: number, pred: (m: Snap) => boolean) =>
+      c.wait<Snap>((m) => m.t === 'snap' && c.msgs.indexOf(m) >= from && pred(m as Snap));
+    const shootHead = (e: NonNullable<(typeof zs)[number]>) => {
+      const c = partCapsule(e, Part.Head)!;
+      const tx = (c[0] + c[3]) / 2, ty = (c[1] + c[4]) / 2, tz = (c[2] + c[5]) / 2;
+      const ox = p.x, oy = p.y + sim.eyeHeight(p), oz = p.z;
+      const l = Math.hypot(tx - ox, ty - oy, tz - oz);
+      p.fireClock = 0;
+      a.send({ t: 'fire', slot: p.slot, ox, oy, oz, dx: (tx - ox) / l, dy: (ty - oy) / l, dz: (tz - oz) / l });
+    };
+
+    // six alive: nobody marked on either client
+    let fa = fresh(a), fb = fresh(b);
+    const six = (m: Snap) => m.s.enemies.length === 6;
+    const [s6a, s6b] = await Promise.all([snapAfter(a, fa, six), snapAfter(b, fb, six)]);
+    expect(markedIn(s6a)).toEqual([]);
+    expect(markedIn(s6b)).toEqual([]);
+
+    // A kills one over the network: the five left are marked, the same ids on both clients
+    fa = fresh(a); fb = fresh(b);
+    shootHead(zs[0]!);
+    const five = (m: Snap) => m.s.enemies.length === 5;
+    const [s5a, s5b] = await Promise.all([snapAfter(a, fa, five), snapAfter(b, fb, five)]);
+    const alive5 = zs.slice(1).map((e) => e!.id).sort((x, y) => x - y);
+    expect(markedIn(s5a)).toEqual(alive5);
+    expect(markedIn(s5b)).toEqual(alive5);
+
+    // one more: four marked, the dead one is gone from both
+    fa = fresh(a); fb = fresh(b);
+    shootHead(zs[1]!);
+    const four = (m: Snap) => m.s.enemies.length === 4;
+    const [s4a, s4b] = await Promise.all([snapAfter(a, fa, four), snapAfter(b, fb, four)]);
+    const alive4 = zs.slice(2).map((e) => e!.id).sort((x, y) => x - y);
+    expect(markedIn(s4a)).toEqual(alive4);
+    expect(markedIn(s4b)).toEqual(alive4);
+    // the kill was paid once, by the server, to the shooter only
+    expect(s4a.s.players.find((q) => q.id === start.you)!.pts).toBe(s4b.s.players.find((q) => q.id === start.you)!.pts);
     a.close(); b.close();
   }, 15000);
 

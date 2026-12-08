@@ -1,54 +1,134 @@
-# Validação do rebalanceamento (horda simulada)
+# Validação do balanceamento
 
-Os valores do balanceamento vivem em `src/shared/balance.ts`. As tabelas por rodada
-(vida, velocidade, tiros para abater) estão em `docs/BALANCEAMENTO.md`, que é gerado com `npm run balance`.
+Os números da horda ficam em `src/shared/balance.ts`, e os da economia em `src/shared/constants.ts` (`POINTS`).
+As tabelas completas por rodada e por arma ficam em `docs/BALANCEAMENTO.md` (`npm run balance`).
 
-Este documento registra a validação jogável. Um bot parado no centro da sala atirou na
-cabeça/peito do zumbi mais próximo, com a mesma `Simulation` do servidor multiplayer,
-dificuldade normal e 1 jogador. Rodadas jogadas do início ao fim (limite: 600 s).
-"Golpes sofridos" = dano recebido ÷ 45 (um golpe de zumbi comum).
+## Rebalanceamento de progressão (dezembro de 2026)
 
-## Depois do rebalanceamento
+### O que causava os zumbis "esponja"
 
-| Rodada | Arma | Abates | Duração | Tiros/abate | Vel. média (m/s) | Golpes sofridos |
-|---|---|---|---|---|---|---|
-| R1 | Warden M9 | 6 | 12 s | 1.6 | 1.75 | 0 |
-| R5 | Warden M9 | 17 | 28 s | 4.1 | 2.96 | 0 |
-| R5 | AR-7 Ranger | 17 | 27 s | 4.6 | 2.91 | 0 |
-| R10 | AR-7 Ranger | 34 | 40 s | 9.1 | 4.26 | 12 |
-| R10 | AR-7 Ranger +1 | 34 | 40 s | 5.3 | 4.35 | 0.4 |
-| R15 (chefe) | AR-7 Ranger +2 | 28 | 19 s | 7.5 | 4.75 | 21.6 |
-| R20 | AR-7 Ranger +1 | 16 | 600 s (dominado) | 8.5 | 5.19 | 56.5 |
-| R20 | AR-7 Ranger +2 | 70 | 219 s | 3.8 | 5.37 | 27.8 |
-| R20 | AR-7 Ranger +3 | 84 | 26 s | 2.2 | 5.22 | 0 |
-| R30 | AR-7 Ranger +3 | 128 | 230 s | 3.4 | 5.67 | 36 |
-| R30 | Grinder LMG +3 | 154 | 44 s | 3.0 | 5.71 | 0.6 |
+- **Fórmula de vida:** subia +70 por rodada até a R9 e depois crescia em porcentagem (+8,5% decaindo). Resultado: a R10
+  tinha 7,5× a vida da R1, a R20 tinha 14× e a R30 tinha 20×, enquanto o dano das armas não muda com a rodada.
+- **Multiplicadores duplicados:** nenhum. A vida é aplicada uma única vez ao surgir (curva × tipo × dificuldade). O
+  número de jogadores só altera a vida do chefe. Isso é verificado em `tests/balance.test.ts` e `tests/progression.test.ts`.
+- **Dano dos zumbis:** era fixo por tipo. A agressividade (preparo e intervalo dos golpes) e a velocidade já cresciam
+  com a rodada.
 
-## Antes (mesmo bot, mesmo plano)
+### Mudanças
 
-| Rodada | Arma | Tiros/abate | Vel. média (m/s) | Resultado |
+| Sistema | Antes | Depois |
+|---|---|---|
+| Vida do Infectado | 95, +70/rodada até R9, depois +8,5% decaindo, teto 5000 | 100, +50/rodada até R9, depois +50 por rodada encolhendo 2,5% por rodada (mínimo +22), teto 3000 |
+| Vida R1 / R5 / R10 / R20 / R30 / R50 | 95 / 375 / 711 / 1331 / 1947 / 2817 | 100 / 300 / 550 / 986 / 1325 / 1809 |
+| Chefe (O Colosso) | 26000 | 32000 (acompanha o aumento de dano das armas) |
+| Golpes dos zumbis | fixos | +1,2% por rodada a partir da R15, no máximo +30% |
+| Zumbis vivos ao mesmo tempo | 20 + 2 por jogador | +1 a cada 4 rodadas depois da R12 (o limite global de 28 continua) |
+| Dano das armas | — | pistolas +40%, revólveres +35%, submetralhadoras +30%, rifles +30%, escopetas +30%, rifles de precisão +30%, metralhadoras +40%, lançadores +25% (inclusive explosão), plasma +20%, arco elétrico +15% |
+| Multiplicador de cabeça | — | pistolas +0,5, revólveres +0,6, submetralhadoras +0,3, fuzis +0,4, DMR e repetidores +0,5, escopetas +0,2, rifles de precisão +1,0, metralhadoras +0,3 |
+| Abate (corpo / cabeça / corpo a corpo) | 60 / 100 / 130 | 75 / 125 / 160, +1 por rodada (até +25) |
+| Abates especiais | multiplicador por tipo (até 6×) | o mesmo multiplicador, sobre os novos valores |
+| Bônus por rodada concluída | não existia | 50 + 20 × rodada (máx. 600), para cada jogador ainda na partida |
+| Reviver / chefe | 150 / 2500 | 200 / 3000 |
+| Preços | — | sem alteração (paredes, caixa, portas, vantagens, melhorias) |
+
+### Tiros para matar e tempo de disparo (Infectado, tiros no corpo)
+
+Melhoria aplicada num ritmo razoável: base até a R10, +1 na R15, +2 na R20 e +3 na R30.
+Formato de cada célula: tiros antes → depois (tempo de disparo antes → depois).
+
+| Arma | Dano | Cabeça | R1 | R5 | R10 | R15 (+1) | R20 (+2) | R30 (+3) |
+|---|---|---|---|---|---|---|---|---|
+| Warden M9 | 48 → 67 | ×3.5 → ×4 | 2 → 2 (0.14 → 0.14 s) | 8 → 5 (1.00 → 0.57 s) | 15 → 9 (2.00 → 1.14 s) | 11 → 6 (1.32 → 0.66 s) | 9 → 5 (0.99 → 0.50 s) | 9 → 4 (0.94 → 0.35 s) |
+| Marshal .45T | 68 → 95 | ×3.4 → ×3.9 | 2 → 2 (0.17 → 0.17 s) | 6 → 4 (0.83 → 0.50 s) | 11 → 6 (1.67 → 0.83 s) | 8 → 5 (1.08 → 0.62 s) | 7 → 4 (0.87 → 0.43 s) | 6 → 3 (0.68 → 0.27 s) |
+| Undertaker .44 | 175 → 236 | ×3.2 → ×3.8 | 1 → 1 (0.00 → 0.00 s) | 3 → 2 (0.96 → 0.48 s) | 5 → 3 (1.92 → 0.96 s) | 3 → 2 (0.89 → 0.44 s) | 3 → 2 (0.83 → 0.42 s) | 3 → 2 (0.79 → 0.39 s) |
+| Wasp SMG | 36 → 47 | ×2.4 → ×2.7 | 3 → 3 (0.14 → 0.14 s) | 11 → 7 (0.70 → 0.42 s) | 20 → 12 (1.33 → 0.77 s) | 15 → 9 (0.90 → 0.52 s) | 12 → 7 (0.67 → 0.36 s) | 11 → 6 (0.57 → 0.29 s) |
+| Thompson M1928 | 54 → 70 | ×2.5 → ×2.8 | 2 → 2 (0.09 → 0.09 s) | 7 → 5 (0.56 → 0.38 s) | 14 → 8 (1.22 → 0.66 s) | 10 → 6 (0.78 → 0.43 s) | 8 → 5 (0.57 → 0.33 s) | 8 → 4 (0.54 → 0.23 s) |
+| AR-7 Ranger | 52 → 68 | ×2.5 → ×2.9 | 2 → 2 (0.10 → 0.10 s) | 8 → 5 (0.68 → 0.39 s) | 14 → 9 (1.26 → 0.77 s) | 10 → 6 (0.81 → 0.45 s) | 8 → 5 (0.59 → 0.34 s) | 8 → 4 (0.56 → 0.24 s) |
+| AK-47 | 72 → 94 | ×2.6 → ×3 | 2 → 2 (0.10 → 0.10 s) | 6 → 4 (0.50 → 0.30 s) | 10 → 6 (0.90 → 0.50 s) | 8 → 5 (0.65 → 0.37 s) | 6 → 4 (0.43 → 0.26 s) | 6 → 3 (0.41 → 0.16 s) |
+| SCAR-H | 74 → 96 | ×2.6 → ×3 | 2 → 2 (0.11 → 0.11 s) | 6 → 4 (0.56 → 0.33 s) | 10 → 6 (1.00 → 0.56 s) | 7 → 5 (0.62 → 0.41 s) | 6 → 4 (0.48 → 0.29 s) | 6 → 3 (0.46 → 0.18 s) |
+| Breacher 12 | 42 → 55 | ×1.6 → ×1.8 | 1 → 1 (0.00 → 0.00 s) | 2 → 1 (0.80 → 0.00 s) | 3 → 2 (1.60 → 0.80 s) | 2 → 1 (0.74 → 0.00 s) | 2 → 1 (0.70 → 0.00 s) | 2 → 1 (0.66 → 0.00 s) |
+| Trench 12 | 46 → 60 | ×1.6 → ×1.8 | 1 → 1 (0.00 → 0.00 s) | 2 → 1 (0.71 → 0.00 s) | 2 → 2 (0.71 → 0.71 s) | 2 → 1 (0.65 → 0.00 s) | 2 → 1 (0.61 → 0.00 s) | 2 → 1 (0.58 → 0.00 s) |
+| Longshot .338 | 390 → 507 | ×4 → ×5 | 1 → 1 (0.00 → 0.00 s) | 1 → 1 (0.00 → 0.00 s) | 2 → 2 (1.15 → 1.15 s) | 2 → 1 (1.07 → 0.00 s) | 2 → 1 (1.00 → 0.00 s) | 1 → 1 (0.00 → 0.00 s) |
+| Requiem 7mm | 520 → 676 | ×4.5 → ×5.5 | 1 → 1 (0.00 → 0.00 s) | 1 → 1 (0.00 → 0.00 s) | 2 → 1 (0.80 → 0.00 s) | 1 → 1 (0.00 → 0.00 s) | 1 → 1 (0.00 → 0.00 s) | 1 → 1 (0.00 → 0.00 s) |
+| Grinder LMG | 56 → 78 | ×2.2 → ×2.5 | 2 → 2 (0.09 → 0.09 s) | 7 → 4 (0.51 → 0.26 s) | 13 → 8 (1.03 → 0.60 s) | 10 → 6 (0.71 → 0.40 s) | 8 → 4 (0.52 → 0.22 s) | 7 → 4 (0.42 → 0.21 s) |
+| Ravager GPMG | 52 → 73 | ×2.2 → ×2.5 | 2 → 2 (0.07 → 0.07 s) | 8 → 5 (0.51 → 0.29 s) | 14 → 8 (0.95 → 0.51 s) | 10 → 6 (0.61 → 0.34 s) | 8 → 5 (0.45 → 0.25 s) | 8 → 4 (0.42 → 0.18 s) |
+
+
+O tempo para matar fica numa faixa estável do começo ao fim, em vez de despencar a cada rodada. A identidade das armas
+se mantém: os rifles de precisão matam com um tiro na cabeça até a R30, as escopetas derrubam de perto, os revólveres
+batem mais forte por tiro, e as submetralhadoras e metralhadoras compensam com cadência.
+
+### Horda simulada (mesmo bot antes e depois)
+
+Um bot parado mira na cabeça ou no peito (50% cada) do zumbi visível mais próximo. A simulação é a mesma do servidor
+multiplayer, no modo Normal com 1 jogador. Cada linha é a média de 3 sementes. O bot não morre, e o dano recebido
+é contado em golpes de zumbi comum (45).
+
+| Rodada | Arma | Duração (antes → depois) | Tiros por abate | Golpes sofridos | Vel. média (m/s) |
+|---|---|---|---|---|---|
+| R1 | Warden M9 | 12 s → 12 s | 1.6 → 1.5 | 0.0 → 0.0 | 1.75 |
+| R5 | Warden M9 | 28 s → 27 s | 4.1 → 2.4 | 0.0 → 0.0 | 3.18 |
+| R5 | AR-7 Ranger | 27 s → 27 s | 4.6 → 3.1 | 0.0 → 0.0 | 3.09 |
+| R10 | AR-7 Ranger | 40 s → 40 s | 9.1 → 5.8 | 12.0 → 4.1 | 4.45 |
+| R10 | AR-7 Ranger +1 | 40 s → 40 s | 5.3 → 3.2 | 0.4 → 0.0 | 4.49 |
+| R15 | AR-7 Ranger +1 | 31 s → 20 s | 10.3 → 8.7 | 57.6 → 21.6 | 4.87 |
+| R15 | SCAR-H +1 | 22 s → 19 s | 7.1 → 6.6 | 31.3 → 23.3 | 4.76 |
+| R20 | AR-7 Ranger +1 | 60 s → 30 s | 9.2 → 4.0 | 371.4 → 77.9 | 5.11 |
+| R20 | AR-7 Ranger +2 | 29 s → 26 s | 3.9 → 2.1 | 51.9 → 0.0 | 5.11 |
+| R20 | AR-7 Ranger +3 | 26 s → 25 s | 2.2 → 1.3 | 0.0 → 0.0 | 5.19 |
+| R30 | AR-7 Ranger +2 | 60 s → 45 s | 5.1 → 3.1 | 345.5 → 33.9 | 5.72 |
+| R30 | AR-7 Ranger +3 | 46 s → 44 s | 3.1 → 1.7 | 48.7 → 0.0 | 5.72 |
+| R30 | Grinder LMG +3 | 44 s → 44 s | 3.0 → 1.4 | 0.6 → 0.0 | 5.70 |
+
+O ganho mais visível aparece quando o jogador está um nível de melhoria atrasado: na R20 com o rifle +1, a rodada
+caiu de 60 s para 30 s e os golpes sofridos, de 371 para 78. Com a arma em dia, a dificuldade vem da velocidade
+(5,1 a 5,7 m/s) e da quantidade de zumbis. Sem melhoria nenhuma, a R20 e a R30 continuam sendo perigosas.
+
+### Economia (mesmo bot, sem power-ups para isolar a economia)
+
+| Rodada | Arma | Pontos na rodada (antes → depois) | Por abate (antes → depois) | Variação por abate |
 |---|---|---|---|---|
-| R1 | Warden M9 | 2.8 | 1.33 | 13 s |
-| R5 | Warden M9 | 8.3 | 2.69 | 29 s |
-| R10 | AR-7 Ranger | 14.3 | 4.27 | 232 s |
-| R20 | AR-7 Ranger +3 | 5.1 | 4.31 | 411 s |
-| R30 | AR-7 Ranger +3 | 17.4 | 4.75 | 600 s sem terminar, 162 golpes |
-| R30 | Grinder LMG +3 | 13.8 | 4.94 | 600 s sem terminar |
+| R1 | Warden M9 | 597 → 803 | 100 → 134 | +35% |
+| R5 | Warden M9 | 2027 → 2391 | 119 → 141 | +18% |
+| R5 | AR-7 Ranger | 2121 → 2500 | 125 → 147 | +18% |
+| R10 | AR-7 Ranger | 6574 → 7085 | 193 → 208 | +8% |
+| R10 | AR-7 Ranger +1 | 4874 → 6620 | 143 → 195 | +36% |
+| R15 | AR-7 Ranger +1 | 9510 → 9814 | 257 → 338 | +32% |
+| R15 | SCAR-H +1 | 7570 → 9580 | 261 → 330 | +27% |
+| R20 | AR-7 Ranger +1 | 15101 → 16721 | 180 → 199 | +11% |
+| R20 | AR-7 Ranger +2 | 12641 → 16153 | 150 → 192 | +28% |
+| R20 | AR-7 Ranger +3 | 12314 → 16485 | 147 → 196 | +34% |
+| R30 | AR-7 Ranger +2 | 29049 → 32870 | 189 → 213 | +13% |
+| R30 | AR-7 Ranger +3 | 24532 → 32702 | 159 → 212 | +33% |
+| R30 | Grinder LMG +3 | 25741 → 29328 | 167 → 190 | +14% |
 
-## Leitura dos resultados
+- O ganho **por abate** subiu de 8% a 36%, em média uns 25%. Onde os zumbis precisam de bem menos tiros (R10 com a arma
+  base), o aumento é menor, porque os pontos por acerto diminuem junto.
+- O ganho **por minuto** subiu bem mais, porque as rodadas terminam mais rápido quando o jogador está atrasado.
+- Com os preços atuais, uma R10 perfeita rende cerca de 7.000 pontos: dá para a primeira melhoria (5.000) ou uma
+  vantagem com uma arma de parede, mas não para tudo de uma vez.
 
-- Os tiros por abate, que antes explodiam com a rodada, agora ficam numa faixa estável.
-- A velocidade sobe progressivamente.
-- Quem fica parado com uma arma sem melhoria é dominado a partir da R20. Isso é intencional: nessa fase é preciso melhorar a arma ou se movimentar.
+### Últimos 5 zumbis
 
-## Verificação no jogo
+- **Testes da simulação (`tests/progression.test.ts`):**
+  - Ninguém é marcado com 6 ou mais vivos, nem enquanto ainda há zumbis para surgir.
+  - Com 5 vivos, os 5 são marcados.
+  - Cada morte tira a marca só daquele zumbi, até o último.
+  - Na troca de rodada, nada fica marcado.
+  - Numa rodada real do começo ao fim, as marcas só aparecem quando o gerador de zumbis termina.
+- **Multiplayer pelo servidor real (`tests/server.test.ts`):**
+  - Dois clientes conectados.
+  - O jogador A mata pela rede: os dois clientes recebem as mesmas 5 marcas e depois as mesmas 4.
+  - Os pontos são pagos uma única vez, pelo servidor.
+- **Navegador (build de produção, software rendering):**
+  - Solo: o contorno aparece em 5 de 5 zumbis, sai de cada um ao morrer e some no fim da rodada, sem erros no console.
+  - Zumbis atrás de uma parede não aparecem através dela.
+  - O formato do contorno é o mesmo entre quadros seguidos (sem flickering).
+  - Multiplayer: dois navegadores numa sala do servidor real. Nos 558 snapshots recebidos pelos dois, 154 tinham
+    marcas, com **0 divergências** entre os jogadores. O número de contornos desenhados acompanhou as marcas nos
+    dois clientes.
 
-Testado no jogo real (build de produção, navegador headless), entrando direto nas rodadas 1, 10 e 20:
+## Rebalanceamento anterior
 
-| Rodada | Vida | Velocidade | Andar |
-|---|---|---|---|
-| R1 | 95 | 1.6–1.8 m/s | andando |
-| R10 | 711 | 4.6–5.9 m/s | correndo |
-| R20 | comum 1331, especiais conforme o tipo | 4.5–6.0 m/s | correndo |
-
-Nenhum erro no console. Animações de mancar e rastejar, desmembramento e IA não foram alterados.
+O rebalanceamento anterior trocou o crescimento de ×1,1 por rodada, sem limite, pela curva com decaimento. As medições
+daquela fase foram substituídas pelas tabelas acima, que comparam diretamente aquela versão com a atual.

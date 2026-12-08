@@ -69,20 +69,29 @@ function shotsToKill(round: number, weapon: string, tier: number, part: number, 
 }
 
 describe('health curve', () => {
-  it('grows every round, never faster than the configured rate, and flattens instead of compounding', () => {
-    let prev = 0;
+  it('grows every round by a flat amount that never increases, and flattens instead of compounding', () => {
+    let prev = 0, prevInc = Infinity;
     for (let r = 1; r <= 100; r++) {
       const hp = commonHealth(r);
       expect(hp, `round ${r}`).toBeGreaterThanOrEqual(prev);
       expect(hp).toBeLessThanOrEqual(HEALTH_CURVE.max);
-      if (r > HEALTH_CURVE.linearUntil + 1) expect(hp / prev, `round ${r}`).toBeLessThanOrEqual(1 + HEALTH_CURVE.growthStart + 1e-9);
+      if (r > 1) {
+        const inc = hp - prev;
+        expect(inc, `round ${r}`).toBeLessThanOrEqual(Math.max(HEALTH_CURVE.linearPerRound, HEALTH_CURVE.incStart) + 1);
+        if (r > HEALTH_CURVE.linearUntil + 1) expect(inc, `round ${r}`).toBeLessThanOrEqual(prevInc + 1);
+        if (hp < HEALTH_CURVE.max) expect(inc, `round ${r}`).toBeGreaterThanOrEqual(HEALTH_CURVE.incMin - 1);
+        prevInc = inc;
+      }
       prev = hp;
     }
     // growth slows down: the second stretch of ten rounds adds proportionally less than the first
     expect(commonHealth(30) / commonHealth(20)).toBeLessThan(commonHealth(20) / commonHealth(10));
-    // the old curve (x1.1 per round with no limit) reached ~7,000 at round 30 and ~18,000 at round 40
-    expect(commonHealth(30)).toBeLessThan(2500);
-    expect(commonHealth(40)).toBeLessThan(3200);
+    // the previous curve: x7.5 at round 10, x14 at round 20, x20 at round 30 (sponges); now gentler
+    const r1 = commonHealth(1);
+    expect(commonHealth(10) / r1).toBeLessThanOrEqual(6);
+    expect(commonHealth(20) / r1).toBeLessThanOrEqual(10.5);
+    expect(commonHealth(30) / r1).toBeLessThanOrEqual(14);
+    expect(commonHealth(50)).toBeLessThan(2000);
   });
 
   it('applies every multiplier exactly once at spawn, the same way for every player count', () => {

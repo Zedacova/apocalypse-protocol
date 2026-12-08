@@ -159,13 +159,13 @@ cada categoria numa tomada só, separada por pausas e cortada por silêncio; dep
 `scripts/prepare-voices.mjs`. Vozes da biblioteca do ElevenLabs, uma por personagem (timbres diferentes, sem
 alterar o pitch de uma mesma gravação):
 
-| Voz do jogo | Voz ElevenLabs | Pronto | Falta |
-|---|---|---|---|
-| `kade` | Márcio (grave, intensa) | tudo, 2 takes por frase | — |
-| `vega` | Bianca (aguda, expressiva) | Grenade (2 takes), Downed, Reload, LegendaryWeapon | EpicWeapon |
-| `marlow` | Lucinda (médio-grave, rouca) | Grenade | Downed, Reload, EpicWeapon, LegendaryWeapon |
-| `ossian` | Nikolas (enérgico, debochado) | Grenade, EpicWeapon (também usado na lendária) | Downed, Reload, LegendaryWeapon |
-| `padrao` | — | — | vazia de propósito: com ela vazia, ninguém grita com a voz de outro personagem |
+| Voz do jogo | Voz ElevenLabs | Takes por frase |
+|---|---|---|
+| `kade` | Márcio (grave, intensa) | 2 em todas as categorias |
+| `vega` | Bianca (aguda, rouca, expressiva) | 2 em Granada e Épica, 1 nas outras |
+| `marlow` | Lucinda (médio-grave, rouca) | 2 em tudo, menos Granada (1) |
+| `ossian` | Nikolas (enérgico, debochado) | 2 em Queda, Recarga e Lendária, 1 nas outras |
+| `padrao` | — | vazia de propósito: com ela vazia, ninguém grita com a voz de outro personagem |
 
-Categoria sem gravação fica em silêncio para aquele personagem (a lendária usa a épica, se existir). Para
-completar, gere ou grave as frases que faltam e coloque-as como descrito na seção 3.
+Todas as 18 frases existem para os 4 personagens. Uma categoria sem gravação ficaria em silêncio para aquele personagem (a lendária usa a épica, se existir).
+Para mais variedade, gere ou grave takes extras (`<frase>_3.mp3`...) como descrito na seção 3.

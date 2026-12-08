@@ -17,7 +17,6 @@
  * `ffmpeg -i file.mp3 -af ebur128 -f null -`) and give it a range (or a place in a rotation) in ROUND_PLAYLIST.
  */
 import { PHASE_ACTIVE, PHASE_INTERMISSION, PHASE_OVER, PHASE_PREGAME } from '../../shared/protocol';
-import lastShelterUrl from '../assets/music/the-last-shelter.mp3?url';
 import stillnessUrl from '../assets/music/stillness-between-the-stones.mp3?url';
 import ironMawUrl from '../assets/music/iron-maw-closing.mp3?url';
 import heavySteelUrl from '../assets/music/beneath-the-heavy-steel.mp3?url';
@@ -25,14 +24,12 @@ import titanUrl from '../assets/music/titan-at-the-threshold.mp3?url';
 import { Soundtrack, type MoodOptions, type MusicMood } from './Soundtrack';
 
 export const TRACKS = {
-  // hard stop followed by a reverb tail: the next loop starts as soon as the music falls away
-  lastShelter: new Soundtrack(lastShelterUrl, 'The Last Shelter', { lufs: -13.3, tailDb: 9 }),
   // ends on a quiet coda that belongs to the piece: let it play, loop only under the final fade
   stillness: new Soundtrack(stillnessUrl, 'Stillness Between the Stones', { lufs: -11.8, tailDb: 24 }),
   // both close on a decaying coda: the next track of the rotation enters under its last ~4 s
   ironMaw: new Soundtrack(ironMawUrl, 'Iron Maw Closing', { lufs: -12.9, tailDb: 18 }),
   heavySteel: new Soundtrack(heavySteelUrl, 'Beneath the Heavy Steel', { lufs: -13.4, tailDb: 18 }),
-  // hard stop with a short reverb tail, like The Last Shelter
+  // hard stop followed by a short reverb tail: the next loop starts as soon as the music falls away
   titan: new Soundtrack(titanUrl, 'Titan at the Threshold', { lufs: -12.4, tailDb: 9 }),
 };
 export type TrackId = keyof typeof TRACKS;
@@ -46,8 +43,7 @@ export const BOSS_TRACK: TrackId = 'titan';
  * rotation, none = no music in that range.
  */
 export const ROUND_PLAYLIST: { from: number; tracks: TrackId[] }[] = [
-  { from: 1, tracks: ['lastShelter'] }, // rodadas 1 a 5
-  { from: 6, tracks: ['ironMaw', 'heavySteel'] }, // da rodada 6 em diante: as duas se alternam
+  { from: 1, tracks: ['ironMaw', 'heavySteel'] }, // a partida inteira: as duas se alternam
 ];
 
 export function tracksForRound(round: number): TrackId[] {

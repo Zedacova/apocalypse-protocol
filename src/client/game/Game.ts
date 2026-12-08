@@ -916,7 +916,15 @@ export class Game {
     this.renderer.syncViewmodelCamera();
     this.vm.root.visible = !dead && !over && this.spectate < 0;
     if (me && alive) this.vm.setAmmo(this.displayMag(me));
-    this.vm.update(dt, { ads: this.ads, sprint: this.ctrl.sprinting, speed: this.ctrl.speed, grounded: this.ctrl.grounded, crouch: this.ctrl.crouching, downed, lookDX: this.lookDX, lookDY: this.lookDY }, this.paused ? dt : this.realDt);
+    {
+      // camera-local velocity (x right, z forward) for the gun's inertia; the camera's own footstep phase
+      const sy = Math.sin(this.ctrl.yaw), cy = Math.cos(this.ctrl.yaw);
+      const velX = this.ctrl.vx * cy - this.ctrl.vz * sy, velZ = -this.ctrl.vx * sy - this.ctrl.vz * cy;
+      this.vm.update(dt, {
+        ads: this.ads, sprint: this.ctrl.sprinting, speed: this.ctrl.speed, grounded: this.ctrl.grounded, crouch: this.ctrl.crouching, downed,
+        lookDX: this.lookDX, lookDY: this.lookDY, velX, velZ, vy: this.ctrl.vy, gaitPhase: this.ctrl.bobPhase,
+      }, this.paused ? dt : this.realDt);
+    }
     const scoped = !!def?.scope && this.ads > 0.92 && !dead;
     if (scoped) this.vm.root.visible = false;
     // spent casings and barrel smoke from the (screen-matched) ejection port / muzzle
@@ -1107,6 +1115,8 @@ export class Game {
     this.ctrl.yaw -= h * 0.5;
     this.recoilYaw -= h * 0.5;
     this.spreadKick = Math.min(3, this.spreadKick + def.recoil * 0.25 * ramp);
+    // a shell-by-shell load is stopped by the shot: the loading hand returns at once (the server stops it too)
+    if (reloading && def.shellReload) this.vm.cancelReload();
     this.vm.fire(def.recoil * ramp, this.localMag);
     audio.shot(w.id, w.tier, null);
     const mp = this.vm.muzzleWorld;

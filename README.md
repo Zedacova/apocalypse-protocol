@@ -96,6 +96,14 @@ distante; recargas feitas de foley separado sincronizado quadro a quadro com a a
 absorção do ar e reverberação por tipo de sala; recargas e trocas de outros jogadores ouvidas na posição deles;
 nível consistente, limitador e limite de vozes para computadores fracos. Detalhes em [`docs/AUDIO.md`](docs/AUDIO.md).
 
+## Animações em primeira pessoa
+
+Procedurais e contínuas: respiração e micro-oscilações parado, passo sincronizado com a câmera, pose própria de
+sprint, inércia de movimento e do mouse, agachar e aterrissar; mãos com dedos posados e braços com cotovelo (IK);
+recuo por arma com subida e recuperação nas automáticas; ADS em arco com a mira exatamente no centro da tela;
+recargas apresentadas à câmera com o carregador levado pela mão (e caindo com gravidade nas pistolas), sons no
+quadro do contato; troca, inspeção e interrupções sem saltos. Detalhes em [`docs/ANIMACOES.md`](docs/ANIMACOES.md).
+
 ## Arquitetura
 
 ```
@@ -112,7 +120,7 @@ site/              site de apresentação (copiado para dist/client na build; o 
 src/client/
   game/            Game (interpolação, previsão de movimento, armas, interação, espectador), Input, PlayerController
   render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, rig humanoide + ragdoll,
-                   inimigos, máquinas, viewmodel, efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
+                   inimigos, máquinas, viewmodel (+ vmMotion: camada de corpo), efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
   audio/           som das armas sintetizado num Worker (dsp/synth/bank/foleyMap, ver docs/AUDIO.md), motor WebAudio
                    (posicional, oclusão, IRs por ambiente, limitador) + Music/Soundtrack: trilhas originais
                    (menu: "Stillness Between the Stones"; rodadas 1 a 5: "The Last Shelter"; loop encadeado, fades,

@@ -54,6 +54,8 @@ interface Voice {
   kind: 'shot' | 'tail' | 'foley' | 'boom' | 'case';
   /** fading out after a steal / choke: no longer counts against the budget */
   stopping?: boolean;
+  /** current gain target of `out` (masking lowers it) */
+  g: number;
 }
 interface Layer { buf: AudioBuffer; gain: number; delay?: number }
 interface PlayOpts {
@@ -269,6 +271,15 @@ export class Audio {
       const mine = this.live.filter((v) => v.owner === o.owner && v.kind === 'shot' && !v.stopping);
       const cap = o.owner === 'me' ? 4 : 3;
       for (let i = 0; i <= mine.length - cap; i++) { this.stopVoice(mine[i], 0.03); this.stats.choked++; }
+      // masking: a new blast buries the field of the previous ones (each round stays distinct over a steady
+      // wash instead of the washes piling up into a roar)
+      for (let i = Math.max(0, mine.length - cap + 1); i < mine.length; i++) {
+        const v = mine[i];
+        if (now - v.start < 0.012) continue;
+        v.g *= 0.6;
+        v.out.gain.cancelScheduledValues(now);
+        v.out.gain.setTargetAtTime(v.g, now, 0.012);
+      }
     }
     if (o.kind === 'case' && this.live.filter((v) => v.kind === 'case' && v.end > now).length >= 6) { this.stats.dropped++; return null; }
     const active = this.live.filter((v) => v.end > now && !v.stopping);
@@ -319,7 +330,7 @@ export class Audio {
     }
     if (!longest) { for (const n of nodes) n.disconnect(); return null; }
     longest.onended = () => { for (const s of srcs) s.disconnect(); for (const n of nodes) n.disconnect(); };
-    const v: Voice = { srcs, out, nodes, start: when, end: end + 0.05, prio: o.prio, owner: o.owner, kind: o.kind };
+    const v: Voice = { srcs, out, nodes, start: when, end: end + 0.05, prio: o.prio, owner: o.owner, kind: o.kind, g: o.gain };
     this.live.push(v);
     this.stats.started++;
     return v;

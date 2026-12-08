@@ -91,6 +91,39 @@ describe('weapon sound bank', () => {
     for (const id of WEAPON_IDS) if (id !== 'bazooka') expect(decay30(R('shot/bazooka/fp/0')), id).toBeGreaterThanOrEqual(decay30(R(`shot/${id}/fp/0`)) * 0.95);
   });
 
+  it('the report is realistic, not arcade: a dense field after the blast, mid-heavy attack, near-mono core', () => {
+    const win = (x: Float32Array, a: number, b: number) => D.rms(x, D.secs(a, SR), D.secs(b, SR));
+    const db = (v: number) => 20 * Math.log10(Math.max(1e-9, v));
+    for (const id of ['ak47', 'ranger', 'deacon', 'grinder', 'longshot', 'breacher']) {
+      const [L, Rr] = R(`shot/${id}/fp/0`);
+      const atk = win(L, 0, 0.01), early = win(L, 0.06, 0.2);
+      // the reference: the field 60–200 ms after the shot holds within a few dB of the blast (the old synthetic
+      // report fell ~10 dB in the same time)
+      expect(db(early) - db(atk), id).toBeGreaterThan(-8);
+      // the field is centred: side well below mid
+      let mid = 0, side = 0;
+      for (let i = D.secs(0.01, SR); i < D.secs(0.2, SR); i++) { mid += ((L[i] + Rr[i]) / 2) ** 2; side += ((L[i] - Rr[i]) / 2) ** 2; }
+      expect(10 * Math.log10(side / mid), id).toBeLessThan(-6);
+    }
+    // the rifle's attack carries its energy in the low mids, not in a sub "boing"
+    const ak = R('shot/ak47/fp/0');
+    expect(band(ak, 200, 1500, 0.01)).toBeGreaterThan(band(ak, 0, 120, 0.01));
+  });
+
+  it('dsp: compressor lifts the quiet part, the overload is asymmetric and bounded, grain keeps the level sane', () => {
+    const x = new Float32Array(SR / 10);
+    for (let i = 0; i < x.length; i++) x[i] = Math.sin(i * 0.05) * (i < 400 ? 1 : 0.2);
+    const c = D.compress(x.slice(), SR, 0.3, 4, 0.001, 0.05);
+    expect(D.rms(c, 2000) / D.rms(c, 0, 400)).toBeGreaterThan(D.rms(x, 2000) / D.rms(x, 0, 400) * 0.99);
+    const o = D.overload(Float32Array.from([1, -1, 0.5, -0.5, 0]), 2, 0.16);
+    expect(o[4]).toBeCloseTo(0, 6);
+    expect(Math.abs(o[0])).toBeLessThanOrEqual(1.0001);
+    expect(Math.abs(o[0] + o[1])).toBeGreaterThan(0.01); // lopsided
+    const g = D.grain(new Float32Array(1000).fill(1), SR, new D.Rng(3), 0.5);
+    expect(Math.min(...g)).toBeGreaterThan(0.45);
+    expect(Math.max(...g)).toBeLessThanOrEqual(1);
+  });
+
   it('no two weapons share a report', () => {
     const sig = new Map<string, string>();
     for (const id of WEAPON_IDS) {

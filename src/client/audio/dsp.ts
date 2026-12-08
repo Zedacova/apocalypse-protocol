@@ -243,6 +243,40 @@ export function saturate(x: Float32Array, drive: number): Float32Array {
   for (let i = 0; i < x.length; i++) x[i] = Math.tanh(x[i] * k) * norm;
   return x;
 }
+/**
+ * Feed-forward compressor on a peak envelope (attack / release in seconds, threshold linear): what the
+ * recording chain does to a gunshot, pulling the room up under the blast.
+ */
+export function compress(x: Float32Array, sr: number, thr: number, ratio: number, att: number, rel: number): Float32Array {
+  const a = Math.exp(-1 / Math.max(1, att * sr)), r = Math.exp(-1 / Math.max(1, rel * sr));
+  let e = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = Math.abs(x[i]);
+    e = v > e ? a * e + (1 - a) * v : r * e + (1 - r) * v;
+    if (e > thr) x[i] *= Math.pow(e / thr, 1 / ratio - 1);
+  }
+  return x;
+}
+/**
+ * Overloaded microphone / preamp: asymmetric soft clipping (the flattened, lopsided peaks of a gunshot recorded
+ * hot). `bias` sets the asymmetry; the DC it leaves is removed by the caller's high-pass.
+ */
+export function overload(x: Float32Array, drive: number, bias = 0.18): Float32Array {
+  const k = 1 + drive, off = Math.tanh(k * bias), norm = 1 / (Math.tanh(k * (1 + bias)) - off);
+  for (let i = 0; i < x.length; i++) x[i] = (Math.tanh(k * (x[i] + bias)) - off) * norm;
+  return x;
+}
+/** Slow random amplitude grain (0..1 depth): the rough, living texture of a real blast and its room. */
+export function grain(x: Float32Array, sr: number, rng: Rng, depth: number, rate = 140): Float32Array {
+  let g = 1, tgt = 1, left = 0;
+  const k = Math.min(1, rate * 4 / sr);
+  for (let i = 0; i < x.length; i++) {
+    if (left-- <= 0) { tgt = 1 - depth * rng.next(); left = secs(rng.range(0.5, 1.5) / rate, sr); }
+    g += (tgt - g) * k;
+    x[i] *= g;
+  }
+  return x;
+}
 export function peak(...chs: Float32Array[]): number {
   let p = 0;
   for (const x of chs) for (let i = 0; i < x.length; i++) { const a = Math.abs(x[i]); if (a > p) p = a; }

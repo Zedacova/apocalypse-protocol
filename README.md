@@ -90,8 +90,10 @@ obtenção, balanceamento, modelos (com LOD) e animações por mecanismo em
 
 ## Som das armas
 
-Cada arma tem som próprio, sintetizado no navegador (nada é baixado ou enviado pela rede): disparo em camadas
-(transiente, corpo, estalo, cauda, mecânica), versões de primeira pessoa, terceira pessoa, estalo supersônico e
+Cada arma tem som próprio, sintetizado no navegador (nada é baixado ou enviado pela rede): disparo realista em
+cinco camadas (ataque, corpo, textura, cauda, mecânica) reconstruído a partir de uma gravação de referência medida em
+bandas de frequência — blast nos médios-graves, boom de ruído (sem tom sintético), campo denso e granulado de ~200 ms,
+"slap" de parede, saturação de microfone — com identidade própria por categoria; versões de primeira pessoa, terceira pessoa, estalo supersônico e
 distante; recargas feitas de foley separado sincronizado quadro a quadro com a animação e próprio de cada mecanismo
 (revólver nunca usa som de carregador); cápsulas no chão conforme a superfície; som 3D com diretividade, oclusão,
 absorção do ar e reverberação por tipo de sala; recargas e trocas de outros jogadores ouvidas na posição deles;

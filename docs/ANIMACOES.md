@@ -16,7 +16,9 @@ só lê o estado dela.
    - **andar/correr**: o passo da arma trava na fase dos passos da câmera (`PlayerController.bobPhase`), com um
      pequeno atraso, variação de passo a passo e impacto mais seco ao correr;
    - **sprint**: pose de transporte própria de cada família (`HANDLING.sprint`), passo mais pesado e balanço
-     dos braços (mais forte nas armas de uma mão);
+     dos braços. Pistolas e revólveres vão em "high ready": recolhidos ao peito, cano para cima e cruzando o
+     corpo, inclinados. A mão livre solta a arma e balança com a passada, em oposição às pernas, e entra na tela
+     no balanço para a frente. Ao parar de correr, ela volta à empunhadura;
    - **inércia**: a arma escorrega e inclina contra o strafe, atrasa ao acelerar e balança ao parar;
    - **mouse**: atraso, inclinação e pequeno excesso atrás do movimento do mouse, limitados (um giro brusco
      nunca joga a arma para fora da tela) e quase nulos em ADS;
@@ -91,6 +93,8 @@ taxa de quadros (as molas são integradas em subpassos).
   arma e das mãos; antes da proteção, as emendas da coreografia moviam as mãos a 20–95 m/s, ou seja, saltos de
   um quadro);
 - os sons da recarga, um de cada, na mesma ordem a 20, 60 e 600 Hz;
+- sprint das armas curtas: a arma fica na tela com o cano para cima, a mão livre solta e balança, e volta à
+  empunhadura depois;
 - arma ocupada até estar pronta, recarga cancelada sem salto, carregador levado na mão, queda com gravidade,
   subida e recuperação do recuo;
 - molas, respiração e passo independentes da taxa de quadros, e o limite da inércia do mouse.

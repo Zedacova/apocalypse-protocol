@@ -129,8 +129,8 @@ e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
 - **Mapas amplos e abertos:** a instalação tem 128×128 células de 2 m (o gerador original tinha 68×68): em média
   37 salas com o dobro do tamanho de antes (552 m² em média; salões de 600 a 1 400 m²) e pé-direito mais alto
   (9–10 m nos salões, média de 7 m). Cada mapa tem um **Grande Átrio** (nave central com anel de colunas em volta de
-  um monumento em ruínas), salões com grade de pilares, depósitos e garagens com vãos industriais, pátios e
-  mezaninos. Os corredores estreitos viraram galerias de 3–4 células; portas e passagens têm 3 a 5 células (6–10 m);
+  um monumento em ruínas), salões com grade de pilares, depósitos e garagens com vãos industriais e pátios
+  (sem mezanino). Os corredores estreitos viraram galerias de 3–4 células; portas e passagens têm 3 a 5 células (6–10 m);
   quando duas salas se abrem uma para a outra, a parede entre elas vira uma **colunata** e as duas viram um só
   ambiente. Os obstáculos ficam soltos no meio das salas, longe das paredes e sem encostar um no outro, para dar a
   volta neles fugindo da horda; salas grandes têm luzes penduradas, mais lâmpadas queimadas e um canto escuro.

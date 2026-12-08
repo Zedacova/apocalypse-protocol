@@ -34,6 +34,9 @@ describe('expanded maps: larger, more open spaces', () => {
         if (r.type === 'corridor' || r.type === 'tunnel') expect(across, `${seed} ${r.type} ${r.id}`).toBeGreaterThanOrEqual(3);
         else expect(across, `${seed} ${r.type} ${r.id}`).toBeGreaterThanOrEqual(8);
       }
+      // no mezzanine (raised platform with stairs) anywhere
+      expect(m.rooms.some((r) => r.type === 'stairwell'), seed).toBe(false);
+      expect(m.stairDir.some((d) => d >= 0), seed).toBe(false);
       // a great hub on every map, and several spaces big enough for a horde
       expect(m.rooms.filter((r) => r.type === 'atrium').length, seed).toBeGreaterThanOrEqual(1);
       expect(m.props.filter((p) => p.kind === 'monument').length, seed).toBeGreaterThanOrEqual(1);

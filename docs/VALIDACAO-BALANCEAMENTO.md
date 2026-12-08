@@ -79,7 +79,7 @@ continua idêntica à do gerador original (`tests/barricades.test.ts`) e as nova
 | Corredores de 2 células | 7,4 por mapa | 0 (galerias de 3–4 células) |
 | Passagens de 2 células (4 m) | 73% | 6% (só as portas originais da sala inicial) |
 | Largura média das passagens | 4,5 m | 8,8 m (portas de 3–5 células e colunatas) |
-| Pé-direito médio | 4,7 m | 7,0 m (salões 9 m, átrio 10 m) |
+| Pé-direito médio | 4,7 m | 7,0 m (salões 9 m, depósitos 8,5 m, átrio 10 m) |
 | Obstáculos sólidos por célula de chão | 0,088 | 0,054 (soltos, longe das paredes) |
 | Luzes por célula de chão | 0,082 | 0,065 (penduradas, mais queimadas, um quadrante escuro) |
 | Entradas com barricada | 66 | 113 |
@@ -95,6 +95,8 @@ Estrutura nova:
   garagens grandes com grade a cada 5 células.
 - **Obstáculos:** só em células que não encostam na parede (salas com 6+ células de lado) e sem nada sólido nas 8
   células em volta, então todo obstáculo pode ser contornado.
+- **Sem mezanino:** a sala com plataforma elevada e escada saiu do mapa expandido (o gerador original, de onde
+  vem a sala inicial, continua com ela).
 - **Rotas:** 90% das salas vizinhas ganham uma ligação extra; dentro da mesma zona ela é uma passagem aberta (rota
   de fuga gratuita), entre zonas uma porta comprável.
 

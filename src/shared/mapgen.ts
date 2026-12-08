@@ -192,17 +192,18 @@ const BIG_SPECS: Record<RoomType, RoomSpec> = {
   corridor: { min: [9, 3], max: [14, 4], ceil: 5.4, theme: 'concrete', elongated: true },
   small: { min: [8, 8], max: [11, 10], ceil: 5.4, theme: 'concrete' },
   hall: { min: [14, 12], max: [19, 16], ceil: 9, theme: 'concrete' },
-  depot: { min: [11, 10], max: [15, 13], ceil: 8, theme: 'depot' },
-  lab: { min: [10, 9], max: [13, 11], ceil: 6, theme: 'lab' },
-  garage: { min: [12, 11], max: [16, 14], ceil: 7, theme: 'garage' },
+  depot: { min: [11, 10], max: [15, 13], ceil: 8.5, theme: 'depot' },
+  lab: { min: [10, 9], max: [13, 11], ceil: 6.5, theme: 'lab' },
+  garage: { min: [12, 11], max: [16, 14], ceil: 7.5, theme: 'garage' },
   yard: { min: [14, 13], max: [19, 17], ceil: 0, theme: 'yard' },
   tunnel: { min: [10, 3], max: [15, 4], ceil: 5.6, theme: 'tunnel', elongated: true },
   stairwell: { min: [11, 11], max: [14, 13], ceil: 9, theme: 'concrete' },
   secret: SPECS.secret,
   atrium: SPECS.atrium,
 };
+/** No mezzanine (raised platform with stairs) in the expanded maps: the original generator keeps it. */
 const BIG_WEIGHTS: [RoomType, number][] = [
-  ['corridor', 6], ['small', 6], ['hall', 12], ['depot', 9], ['lab', 8], ['garage', 8], ['yard', 8], ['tunnel', 4], ['stairwell', 6], ['atrium', 7],
+  ['corridor', 6], ['small', 6], ['hall', 12], ['depot', 9], ['lab', 8], ['garage', 8], ['yard', 8], ['tunnel', 4], ['atrium', 7],
 ];
 const EXPANDED: GenConfig = { w: 128, h: 128, target: [34, 40], minRooms: 24, specs: BIG_SPECS, weights: BIG_WEIGHTS, wide: 0.6, loop: 0.9 };
 export const MAP_SIZE = { legacy: LEGACY.w, expanded: EXPANDED.w };

@@ -43,6 +43,7 @@ npm test             # vitest: mapas, simulação, economia, anti-cheat, servido
 | 1 2 3, roda do mouse, Q | trocar arma |
 | E | interagir / comprar (segure para reanimar) |
 | V / G / F | faca / granada / lanterna |
+| B | dançar: toque repete a última dança (ou para); segure, aponte o mouse e solte para escolher |
 | 1 2 3 (quando oferecido) | escolher mutação |
 | Esc | pausa / menu |
 
@@ -119,6 +120,21 @@ e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
 - **Últimos 5 zumbis:** quando não há mais zumbis para surgir e restam 5 ou menos vivos, a simulação marca todos
   (`EF_MARKED` no snapshot), e cada cliente desenha um contorno ao redor deles. O contorno respeita paredes e
   continua visível no escuro e à distância.
+
+## Danças
+
+Cinco danças: Dança Desengonçada, Hip Hop da Cobra, Twerk, Breakdance 1990 e Flair.
+
+- **Jogadores:** com **B**, a câmera vai para trás do personagem e o mouse gira ao redor dele. Andar, pular, correr,
+  mirar, atirar, recarregar, usar algo ou apertar B de novo encerra a dança. O servidor guarda qual dança cada um faz
+  e quando ela começou (`emo`/`emt` no snapshot), então todos os jogadores veem o mesmo passo no mesmo momento. O
+  servidor também encerra a dança se o jogador se afastar do lugar ou cair.
+- **Zumbis:** quando a equipe perde, todo zumbi ainda de pé dança uma das cinco, sorteada pelo id do zumbi (a mesma em
+  todos os computadores). A câmera sobe e circula a horda por alguns segundos antes dos resultados; clique ou Espaço
+  pula para os resultados.
+- **Arquivos:** as animações foram baixadas do Mixamo e convertidas para o esqueleto do jogo por
+  `npx tsx scripts/convert-dances.mts <pasta com os .fbx>`. O script grava `src/client/assets/dances/*.bin` (só
+  rotações das juntas, sem o modelo do Mixamo). Os `.fbx` originais não vão para o repositório.
 
 ## Arquitetura
 

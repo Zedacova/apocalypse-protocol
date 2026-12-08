@@ -267,3 +267,17 @@ kbd { font: inherit; background: #1a1b1e; border: 1px solid #3a3a3a; border-bott
 .ars-ok { color: #7ee08a; font-weight: 700; }
 .ars-lock { color: #e0a060; font-weight: 700; }
 @media (max-width: 760px) { .ars-body { grid-template-columns: 1fr; } .arsenal .ars-tabs { grid-template-columns: repeat(2, 1fr); } .ars-view { height: 240px; } }
+
+/* dance wheel (hold B) */
+.dance-wheel { position: absolute; inset: 0; display: none; pointer-events: none; }
+.dance-wheel.on { display: block; }
+.dw-ring { position: absolute; left: 50%; top: 50%; width: 360px; height: 360px; transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(circle, rgba(5, 5, 8, 0.25) 0 22%, rgba(5, 5, 8, 0.72) 23% 70%, rgba(5, 5, 8, 0) 71%); animation: banner 0.18s ease-out; }
+.dw-item { position: absolute; transform: translate(-50%, -50%); width: 112px; text-align: center; padding: 8px 4px; border: 1px solid var(--line); background: rgba(14, 12, 12, 0.85); color: #d8d2c2; font-size: 12px; letter-spacing: 0.04em; transition: transform 0.1s, border-color 0.1s; }
+.dw-item b { display: block; color: var(--red2); font-size: 11px; margin-bottom: 2px; }
+.dw-item.last { border-color: rgba(194, 43, 34, 0.55); }
+.dw-item.sel { border-color: var(--red2); background: rgba(70, 18, 14, 0.92); color: #fff; transform: translate(-50%, -50%) scale(1.12); }
+.dw-dot { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; border-radius: 50%; background: var(--red2); box-shadow: 0 0 8px var(--red2); }
+.dw-label { position: absolute; left: 50%; top: 50%; transform: translate(-50%, 26px); color: #fff; font-size: 13px; white-space: nowrap; text-shadow: 0 1px 3px #000; }
+/* dancing: no aiming clutter; game over: only the banner over the dancing horde */
+.hud.dancing .hud-cross, .hud.dancing .hud-prompt, .hud.dancing .hud-hold { opacity: 0 !important; }
+.hud.cine > :not(.hud-banner) { opacity: 0 !important; transition: opacity 0.8s; }

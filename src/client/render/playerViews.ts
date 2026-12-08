@@ -1,15 +1,22 @@
 import * as THREE from 'three';
 import { CHARACTERS } from '../../shared/constants';
-import { PS_DEAD, PS_DOWNED, type PlayerSnap } from '../../shared/protocol';
+import { NO_DANCE } from '../../shared/dances';
+import { PS_ALIVE, PS_DEAD, PS_DOWNED, type PlayerSnap } from '../../shared/protocol';
+import { danceClip, poseDance } from './dance';
 import type { Materials } from './materials';
 import { resetPose, type Rig } from './rig';
 import { buildSurvivor } from './survivorModel';
 import { labelTex } from './textures';
 import { buildWorldWeapon } from './weaponModels';
 
-interface PView { rig: Rig; root: THREE.Group; weapon: THREE.Object3D | null; weaponKey: string; tag: THREE.Sprite; bar: THREE.Sprite; phase: number; lx: number; lz: number; speed: number }
+interface PView { rig: Rig; root: THREE.Group; weapon: THREE.Object3D | null; weaponKey: string; tag: THREE.Sprite; bar: THREE.Sprite; phase: number; lx: number; lz: number; speed: number;
+  /** dance shown (kept while easing out), its start time on the server clock and its blend weight */
+  dance: number; danceT0: number; danceW: number }
 
-/** Third-person survivor models for teammates. */
+/** The local player's own dance, applied without waiting for the server echo. */
+export interface SelfDance { x: number; y: number; z: number; yaw: number; dance: number; t0: number }
+
+/** Third-person survivor models for teammates (and for the local player while dancing). */
 export class PlayerViews {
   readonly group = new THREE.Group();
   private views = new Map<number, PView>();
@@ -32,18 +39,25 @@ export class PlayerViews {
     bar.renderOrder = 51;
     root.add(bar);
     this.group.add(root);
-    const v: PView = { rig, root, weapon: null, weaponKey: '', tag, bar, phase: 0, lx: p.x, lz: p.z, speed: 0 };
+    const v: PView = { rig, root, weapon: null, weaponKey: '', tag, bar, phase: 0, lx: p.x, lz: p.z, speed: 0, dance: NO_DANCE, danceT0: 0, danceW: 0 };
     this.views.set(p.id, v);
     return v;
   }
 
-  update(players: PlayerSnap[], myId: number, dt: number, spectating: number) {
+  /**
+   * `clock` is the server time being shown (dances are played from it, so every client sees the same step);
+   * `self` makes the local player's own body visible, posed from local state (third-person dance camera).
+   */
+  update(players: PlayerSnap[], myId: number, dt: number, spectating: number, clock = 0, self: SelfDance | null = null) {
     const seen = new Set<number>();
-    for (const p of players) {
-      if (p.id === myId) continue;
+    for (const snap of players) {
+      const mine = snap.id === myId;
+      if (mine && !self) continue;
+      const p = mine && self ? { ...snap, x: self.x, y: self.y, z: self.z, yaw: self.yaw, pitch: 0, crouch: false, emo: self.dance, emt: self.t0 } : snap;
       seen.add(p.id);
       const v = this.views.get(p.id) ?? this.create(p);
       v.root.visible = p.st !== PS_DEAD && p.id !== spectating;
+      v.tag.visible = !mine;
       v.root.position.set(p.x, p.y, p.z);
       v.root.rotation.y = p.yaw + Math.PI;
       const sp = Math.hypot(p.x - v.lx, p.z - v.lz) / Math.max(dt, 1e-4);
@@ -68,7 +82,15 @@ export class PlayerViews {
         v.bar.scale.x = 0.8 * Math.max(0.02, p.rv > 0 ? p.rv : p.bleed / 30);
         (v.bar.material as THREE.SpriteMaterial).color.set(p.rv > 0 ? 0x44ff66 : 0xff3333);
       } else v.bar.visible = false;
-      // held weapon
+      // dance on top of the procedural pose, eased in and out
+      const dancing = p.st === PS_ALIVE && p.emo !== undefined && p.emo !== NO_DANCE;
+      if (dancing && (p.emo !== v.dance || p.emt !== v.danceT0)) { if (p.emo !== v.dance) v.danceW = Math.min(v.danceW, 0.3); v.dance = p.emo; v.danceT0 = p.emt; }
+      v.danceW = Math.max(0, Math.min(1, v.danceW + (dancing ? dt : -dt) / 0.25));
+      const clip = v.dance !== NO_DANCE && v.danceW > 0 ? danceClip(v.dance) : null;
+      if (clip) poseDance(v.rig, clip, Math.max(0, clock - v.danceT0), v.danceW * v.danceW * (3 - 2 * v.danceW));
+      if (v.danceW <= 0) v.dance = NO_DANCE;
+      // held weapon (put away while dancing)
+      if (v.weapon) v.weapon.visible = v.danceW <= 0;
       const w = p.w[p.slot];
       const key = w ? w.id + ':' + w.tier : '';
       if (key !== v.weaponKey) {
@@ -83,6 +105,7 @@ export class PlayerViews {
           const fist = new THREE.Vector3(0, -(v.rig.dims.foreArm + 0.065), 0.0);
           m.position.copy(fist).sub(wm.grip.clone().applyEuler(m.rotation));
           J.elbowR.add(m);
+          m.visible = v.danceW <= 0;
           v.weapon = m;
         }
       }

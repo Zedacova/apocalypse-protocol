@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { aggression } from '../../shared/balance';
 import { Build, PART_COUNT, Part, bodyBuild, enemyDims, SEVER_MASK, bit, legsLost, woundLevel } from '../../shared/body';
 import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
+import { zombieDance } from '../../shared/dances';
 import type { MapData } from '../../shared/mapgen';
 import {
   EF_CRAWLING, EF_LIMP, EF_MARKED, EF_PHASE2, EF_PHASE3, EF_RUNNER, ES_ATTACK, ES_CHARGE, ES_FALL, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER,
@@ -14,6 +15,7 @@ import { BoneDecals, GoreMeshes, LimbPieces, W_GASH, W_HOLE, W_SOAK, W_WOUND, pr
 import type { Materials } from './materials';
 import { Ragdoll, joint, partLayout, resetPose, rigFromClone, type JointName, type PartLayout, type Rig, type RigDims } from './rig';
 import { MarkOutlines } from './outline';
+import { danceClip, poseDance } from './dance';
 import { buildZombie, type ZombieSpec } from './zombieModel';
 
 /** sickly greens, teals and pale cyans (low-poly palette) */
@@ -867,7 +869,19 @@ export class EnemyViews {
         m.scale.setScalar(pulse);
       }
     }
+    // ---------------- the team fell: every zombie still on its feet dances (a random dance each, the same on all clients)
+    if (this.partyTime !== null && !crawling && legs === 0 && v.type !== EnemyType.Crawler && v.state !== ES_FALL && v.state !== ES_SPAWN && v.state !== ES_VENT) {
+      const zd = zombieDance(v.id);
+      const clip = danceClip(zd.dance);
+      if (clip) {
+        const w = Math.min(1, this.partyTime / 0.6);
+        poseDance(r, clip, this.partyTime + zd.offset * clip.duration, w * w * (3 - 2 * w));
+      }
+    }
   }
+
+  /** Seconds since the game was lost (zombies dance), or null while the game is on. */
+  partyTime: number | null = null;
 
   getView(id: number) {
     return this.views.get(id);

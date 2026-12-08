@@ -1,4 +1,5 @@
 import { CHARACTER_IDS } from './constants';
+import { NO_DANCE, validDance } from './dances';
 import type { ClientMsg } from './protocol';
 
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e5;
@@ -47,6 +48,8 @@ export function validateClientMsg(raw: unknown): ClientMsg | null {
       return int(m.target) ? (m as ClientMsg) : null;
     case 'pick':
       return int(m.index) ? (m as ClientMsg) : null;
+    case 'emote':
+      return m.d === NO_DANCE || validDance(m.d) ? { t: 'emote', d: m.d as number } : null;
     case 'ping':
       return num(m.time) ? (m as ClientMsg) : null;
   }

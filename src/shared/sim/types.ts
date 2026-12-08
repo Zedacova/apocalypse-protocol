@@ -40,6 +40,10 @@ export interface SimPlayer {
   pendingPicks: number;
   relicClaimed: boolean;
   lastStandUsed: boolean;
+  /** dance being played (index into DANCES, NO_DANCE when none), when it began and where the player stood */
+  emote: number;
+  emoteStart: number;
+  emoteX: number; emoteY: number; emoteZ: number;
   stats: { kills: number; headshots: number; damage: number; earned: number; downs: number; revives: number; shots: number; hits: number };
 }
 

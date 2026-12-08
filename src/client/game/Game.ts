@@ -24,7 +24,10 @@ import { Machines } from '../render/machines';
 import { buildMap, type BuiltMap } from '../render/MapBuilder';
 import { Materials } from '../render/materials';
 import { Pickups } from '../render/pickups';
+import { loadDance, preloadDances } from '../render/dance';
 import { PlayerViews } from '../render/playerViews';
+import { DanceWheel } from '../ui/DanceWheel';
+import { NO_DANCE, validDance } from '../../shared/dances';
 import { buildProps, type PropView } from '../render/props';
 import { Renderer } from '../render/Renderer';
 import { Viewmodel } from '../render/Viewmodel';
@@ -134,6 +137,26 @@ export class Game {
   private spectate = -1;
   private wasState = PS_ALIVE;
   private overSent = false;
+  /** seconds since the game was lost (the zombies dance before the results), -1 while playing */
+  private overT = -1;
+  private overStats: MatchStats | null = null;
+  static readonly OVER_SHOW = 8;
+  // ---- dances (B): the local player's dance, when it began on the shown server clock and the facing it keeps
+  private dance = NO_DANCE;
+  private danceT0 = 0;
+  private danceYaw = 0;
+  /** the server has confirmed the current dance / when it was asked for (performance.now) */
+  private danceAck = false;
+  private danceSent = 0;
+  private lastDance = 0;
+  /** B is being watched for a tap or a hold (1), or not (-1) */
+  private bHeld = -1;
+  /** a B press up to this long (ms) is a tap, longer opens the wheel */
+  static readonly TAP_MS = 220;
+  private orbitYaw = 0;
+  private orbitPitch = 0;
+  private orbitDist = 0;
+  private wheel!: DanceWheel;
   private fpsAcc = 0;
   private fpsFrames = 0;
   private fps = 60;
@@ -184,6 +207,8 @@ export class Game {
     this.vm = new Viewmodel(this.M, this.renderer.vmCamera, this.character);
     this.hud = new Hud(o.container);
     this.hud.onPick = (i) => this.t.send({ t: 'pick', index: i });
+    this.wheel = new DanceWheel(this.hud.root);
+    preloadDances();
     this.input = new Input(canvas);
     this.input.onLockChange = (locked) => { if (!locked && this.running && !this.overSent) this.o.onPauseRequest(); };
     canvas.addEventListener('click', () => { if (!this.paused && !this.input.locked) this.input.lock(); });
@@ -344,8 +369,9 @@ export class Game {
       this.overSent = true;
       audio.gameOver();
       this.hud.showBanner('FIM DE JOGO', `Vocês sobreviveram até a rodada ${s.round}`, '#c22b22', 6);
-      const stats = s.stats;
-      setTimeout(() => { this.input.unlock(); this.o.onOver({ stats, you: this.myId, solo: this.t.local }); }, 3500);
+      // the results wait while the zombies dance (click or Space skips)
+      this.overStats = { stats: s.stats, you: this.myId, solo: this.t.local };
+      this.overT = 0;
     }
   }
 
@@ -792,9 +818,20 @@ export class Game {
     const dead = !!me && me.st === PS_DEAD;
     const over = !!s && s.phase === PHASE_OVER;
 
+    // ---------------- dances (B: tap = dance again / stop, hold = choose on the wheel)
+    this.danceInput(me, active, alive, over);
+
     // ---------------- look
     const sens = 0.0022 * this.prefs.sensitivity * (1 - this.ads * 0.45 * (def?.scope ? 1.4 : 1));
-    if (active) {
+    if (active && this.wheel.open) {
+      this.wheel.move(inp.mouseDX, inp.mouseDY);
+      this.lookDX = this.lookDY = 0;
+    } else if (active && this.dance !== NO_DANCE) {
+      // dancing: the mouse swings the camera around the dancer
+      this.orbitYaw -= inp.mouseDX * sens;
+      this.orbitPitch = Math.max(-1.0, Math.min(0.7, this.orbitPitch - inp.mouseDY * sens * (this.prefs.invertY ? -1 : 1)));
+      this.lookDX = this.lookDY = 0;
+    } else if (active) {
       this.ctrl.yaw -= inp.mouseDX * sens;
       this.ctrl.pitch -= inp.mouseDY * sens * (this.prefs.invertY ? -1 : 1);
       this.ctrl.pitch = Math.max(-1.5, Math.min(1.5, this.ctrl.pitch));
@@ -802,7 +839,7 @@ export class Game {
     } else { this.lookDX = this.lookDY = 0; }
 
     // ---------------- choices (roguelite)
-    if (me?.choice && active) {
+    if (me?.choice && active && !this.wheel.open) {
       for (let i = 0; i < 3; i++) if (inp.wasPressed('Digit' + (i + 1))) this.t.send({ t: 'pick', index: i });
     }
 
@@ -828,7 +865,7 @@ export class Game {
     this.ads += ((wantAds && !this.ctrl.sprinting ? 1 : 0) - this.ads) * Math.min(1, dt * adsRate);
 
     // ---------------- weapons
-    if (me && s && !over) this.weapons(dt, me, s, active, alive, downed);
+    if (me && s && !over) this.weapons(dt, me, s, active && !this.wheel.open, alive, downed);
 
     // ---------------- interaction
     let prompt: Interactable | null = null;
@@ -853,7 +890,8 @@ export class Game {
       this.inputTimer = 1 / INPUT_RATE;
       this.t.send({
         t: 'input', seq: ++this.inputSeq, x: +this.ctrl.x.toFixed(3), y: +this.ctrl.y.toFixed(3), z: +this.ctrl.z.toFixed(3),
-        yaw: +this.ctrl.yaw.toFixed(3), pitch: +this.ctrl.pitch.toFixed(3), crouch: this.ctrl.crouching, sprint: this.ctrl.sprinting, ads: this.ads > 0.5,
+        yaw: +(this.dance !== NO_DANCE ? this.danceYaw : this.ctrl.yaw).toFixed(3), pitch: +(this.dance !== NO_DANCE ? 0 : this.ctrl.pitch).toFixed(3),
+        crouch: this.ctrl.crouching, sprint: this.ctrl.sprinting, ads: this.ads > 0.5,
       });
     }
 
@@ -876,7 +914,18 @@ export class Game {
       if (this.latest) this.enemyViews.round = this.latest.round;
       this.enemyViews.marks.setView(cam.fov, this.renderer.renderer.domElement.height);
       this.enemyViews.sync(interp.enemies, dt, cam.position);
-      this.playerViews.update(interp.players, this.myId, dt, this.spectate);
+      const self = this.dance !== NO_DANCE ? { x: this.ctrl.x, y: this.ctrl.y, z: this.ctrl.z, yaw: this.danceYaw, dance: this.dance, t0: this.danceT0 } : null;
+      this.playerViews.update(interp.players, this.myId, dt, this.spectate, this.renderClock, self);
+    }
+    if (this.overT >= 0) {
+      this.overT += this.realDt;
+      this.enemyViews.partyTime = this.overT;
+      if (this.overStats && (this.overT >= Game.OVER_SHOW || (this.overT > 1.5 && active && (inp.firePressed || inp.wasPressed('Space'))))) {
+        const st = this.overStats;
+        this.overStats = null;
+        this.input.unlock();
+        this.o.onOver(st);
+      }
     }
     this.machines.update(dt, s, this.myId);
     this.pickups.update(dt);
@@ -896,6 +945,17 @@ export class Game {
         cam.rotation.set(p.pitch, p.yaw, 0, 'YXZ');
         spectName = p.name;
       }
+    } else if (over) {
+      // the team fell: the camera rises from the last stand and circles the dancing horde
+      const t = Math.max(0, this.overT);
+      const lift = Math.min(1, t / 1.5);
+      const k = lift * lift * (3 - 2 * lift);
+      const f = this.overFocus ??= this.hordeFocus();
+      const tx = this.ctrl.x + (f.x - this.ctrl.x) * k, tz = this.ctrl.z + (f.z - this.ctrl.z) * k;
+      this.orbitCamera(cam, tx, this.ctrl.y + 1.0, tz, f.yaw + t * 0.2, -0.12 - 0.28 * k, 1 + (f.r + 3.4) * k);
+    } else if (this.dance !== NO_DANCE) {
+      this.orbitDist += (3.1 - this.orbitDist) * Math.min(1, dt * 5);
+      this.orbitCamera(cam, this.ctrl.x, this.ctrl.y + 1.2, this.ctrl.z, this.orbitYaw, this.orbitPitch, this.orbitDist);
     } else {
       cam.position.set(this.ctrl.x + bob.x * Math.cos(this.ctrl.yaw), this.ctrl.y + this.ctrl.eye + bob.y + this.ctrl.stepSmooth, this.ctrl.z - bob.x * Math.sin(this.ctrl.yaw));
       cam.rotation.set(
@@ -915,7 +975,7 @@ export class Game {
 
     // viewmodel
     this.renderer.syncViewmodelCamera();
-    this.vm.root.visible = !dead && !over && this.spectate < 0;
+    this.vm.root.visible = !dead && !over && this.spectate < 0 && this.dance === NO_DANCE;
     if (me && alive) this.vm.setAmmo(this.displayMag(me));
     {
       // camera-local velocity (x right, z forward) for the gun's inertia; the camera's own footstep phase
@@ -997,6 +1057,8 @@ export class Game {
         loading: this.othersLoading,
       };
       this.hud.update(dt, s, me, this.myId, L);
+      this.hud.root.classList.toggle('dancing', this.dance !== NO_DANCE);
+      this.hud.root.classList.toggle('cine', this.overT > 0.4);
     }
     this.spreadKick = Math.max(0, this.spreadKick - dt * 4);
 
@@ -1005,6 +1067,113 @@ export class Game {
 
   private crouchToggle = false;
   private flashNear = 1;
+
+  /** Server time being shown on screen (snapshots are drawn slightly in the past). */
+  private get renderClock() { return this.serverClock - (this.t.local ? 0.05 : 0.1); }
+
+  /** B key: a tap dances again (or stops), holding it opens the wheel. Anything else the player does ends the dance. */
+  private danceInput(me: PlayerSnap | undefined, active: boolean, alive: boolean, over: boolean) {
+    const inp = this.input;
+    if (!alive || over || !active) {
+      if (this.wheel.open) this.wheel.hide();
+      this.bHeld = -1;
+      if (this.dance !== NO_DANCE) this.stopDance(alive && !over);
+      return;
+    }
+    // tap or hold is decided from the key events' own times, so a slow frame rate cannot turn one into the other
+    if (inp.wasPressed('KeyB')) this.bHeld = 1;
+    if (this.bHeld >= 0) {
+      const held = inp.heldFor('KeyB');
+      if (inp.down.has('KeyB')) {
+        if (!this.wheel.open && held > Game.TAP_MS) this.wheel.show(this.lastDance);
+      } else {
+        if (this.wheel.open) {
+          if (this.wheel.selected >= 0) this.startDance(this.wheel.selected);
+          this.wheel.hide();
+        } else if (held <= Game.TAP_MS) {
+          if (this.dance !== NO_DANCE) this.stopDance(true);
+          else this.startDance(this.lastDance);
+        }
+        this.bHeld = -1;
+      }
+    }
+    if (this.wheel.open) {
+      for (let i = 0; i < 9; i++) {
+        if (validDance(i) && inp.wasPressed('Digit' + (i + 1))) { this.startDance(i); this.wheel.hide(); this.bHeld = -1; return; }
+      }
+      return;
+    }
+    if (this.dance === NO_DANCE) return;
+    // moving, jumping, aiming, shooting or using anything ends it
+    const keys = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ControlLeft', 'ControlRight'];
+    const pressed = ['Space', 'KeyC', 'KeyR', 'KeyV', 'KeyG', 'KeyQ', 'KeyE', 'KeyT', 'Digit1', 'Digit2', 'Digit3', 'Digit4'];
+    const busy = keys.some((k) => inp.down.has(k)) || pressed.some((k) => inp.wasPressed(k)) || inp.lmb || inp.rmb || inp.wheel !== 0;
+    // the server ended it (walked off, went down...): only trusted once it had confirmed this dance, since its
+    // answer takes a round trip; one it never confirms (refused) is dropped after a while
+    if (me && me.emo === this.dance && !this.danceAck) {
+      // from here on play it from the server's start time, the one every other player uses
+      this.danceAck = true;
+      this.danceT0 = me.emt;
+    }
+    const dropped = !!me && me.emo === NO_DANCE && (this.danceAck || performance.now() - this.danceSent > 3000);
+    if (busy) this.stopDance(true);
+    else if (dropped) this.stopDance(false);
+  }
+
+  private startDance(i: number) {
+    if (!validDance(i)) return;
+    void loadDance(i);
+    if (this.dance === NO_DANCE) {
+      this.orbitYaw = this.ctrl.yaw;
+      this.orbitPitch = -0.18;
+      this.orbitDist = 0.4;
+      this.danceYaw = this.ctrl.yaw;
+    }
+    this.dance = i;
+    this.danceAck = false;
+    this.danceSent = performance.now();
+    this.lastDance = i;
+    this.danceT0 = this.renderClock;
+    this.adsToggled = false;
+    this.burstLeft = 0;
+    this.t.send({ t: 'emote', d: i });
+  }
+
+  private stopDance(tell: boolean) {
+    if (this.dance === NO_DANCE) return;
+    this.dance = NO_DANCE;
+    if (tell) this.t.send({ t: 'emote', d: NO_DANCE });
+    // keep looking where the camera was looking
+    this.ctrl.yaw = this.orbitYaw;
+    this.ctrl.pitch = Math.max(-1.5, Math.min(1.5, this.orbitPitch));
+  }
+
+  private overFocus: { x: number; z: number; yaw: number; r: number } | null = null;
+
+  /** Where the game-over camera looks: the standing zombies nearest the player that are in sight. */
+  private hordeFocus(): { x: number; z: number; yaw: number; r: number } {
+    const px = this.ctrl.x, py = this.ctrl.y + 1.2, pz = this.ctrl.z;
+    const near = this.enemyViews.positions()
+      .map((p) => ({ p, d: Math.hypot(p.x - px, p.z - pz) }))
+      .filter((q) => q.d < 14 && this.world.lineOfSight(px, py, pz, q.p.x, q.p.y + 1.2, q.p.z))
+      .sort((a, b) => a.d - b.d).slice(0, 8);
+    if (!near.length) return { x: px, z: pz, yaw: this.ctrl.yaw, r: 1 };
+    const x = near.reduce((a, q) => a + q.p.x, 0) / near.length, z = near.reduce((a, q) => a + q.p.z, 0) / near.length;
+    const r = Math.min(4, Math.max(...near.map((q) => Math.hypot(q.p.x - x, q.p.z - z))));
+    // seen from the player's side: the camera starts behind the player, looking at the horde
+    const yaw = Math.hypot(x - px, z - pz) > 0.5 ? Math.atan2(-(x - px), -(z - pz)) : this.ctrl.yaw;
+    return { x, z, yaw, r };
+  }
+
+  /** Third-person camera looking at a point from behind, pulled in front of any wall in between. */
+  private orbitCamera(cam: THREE.PerspectiveCamera, tx: number, ty: number, tz: number, yaw: number, pitch: number, dist: number) {
+    const cp = Math.cos(pitch);
+    const fx = -Math.sin(yaw) * cp, fy = Math.sin(pitch), fz = -Math.cos(yaw) * cp;
+    const hit = this.world.raycast(tx, ty, tz, -fx, -fy, -fz, dist + 0.3);
+    const d = hit.kind === -1 ? dist : Math.max(0.2, Math.min(dist, hit.t - 0.3));
+    cam.position.set(tx - fx * d, ty - fy * d, tz - fz * d);
+    cam.rotation.set(pitch, yaw, 0, 'YXZ');
+  }
 
   private displayMag(me: PlayerSnap | undefined): number {
     const w = me?.w[me.slot];

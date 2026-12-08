@@ -34,6 +34,8 @@ export type ClientMsg =
   | { t: 'grenade'; ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }
   | { t: 'revive'; target: number }
   | { t: 'pick'; index: number }
+  /** start a dance (index into DANCES) or stop it (-1) */
+  | { t: 'emote'; d: number }
   | { t: 'ping'; time: number }
   | { t: 'loaded' };
 
@@ -71,6 +73,9 @@ export interface PlayerSnap {
   corr: number; // incremented when server rejected movement (client must snap)
   ack: number;
   conn: boolean;
+  /** dance being played (index into DANCES, -1 none) and the simulation time it began: every client plays it in step */
+  emo: number;
+  emt: number;
 }
 
 /** Packed enemy: [id, type, x, y, z, yaw, hpFrac(0..1000), state, flags, anim, severedMask, packedWounds] */

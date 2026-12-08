@@ -124,7 +124,7 @@ class ParticleSystem {
   }
 }
 
-interface Chunk { idx: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; rx: number; ry: number; rz: number; sx: number; life: number; max: number; rest: boolean }
+interface Chunk { idx: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; rx: number; ry: number; rz: number; sx: number; life: number; max: number; rest: boolean; hits: number }
 
 class DebrisSystem {
   readonly mesh: THREE.InstancedMesh;
@@ -135,8 +135,8 @@ class DebrisSystem {
   private e = new THREE.Euler();
   private v = new THREE.Vector3();
   private s = new THREE.Vector3();
-  /** called when a piece hits the floor hard enough to be heard */
-  onBounce: ((x: number, y: number, z: number, speed: number) => void) | null = null;
+  /** called when a piece hits the floor hard enough to be heard (`size`: its scale, `first`: first impact) */
+  onBounce: ((x: number, y: number, z: number, speed: number, size: number, first: boolean) => void) | null = null;
   constructor(mat: THREE.Material, private world: World, private max = 300, geo: THREE.BufferGeometry = new THREE.DodecahedronGeometry(0.5, 0)) {
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -150,7 +150,7 @@ class DebrisSystem {
     this.next = (this.next + 1) % this.max;
     const existing = this.chunks.findIndex((c) => c.idx === idx);
     if (existing >= 0) this.chunks.splice(existing, 1);
-    this.chunks.push({ idx, x, y, z, vx, vy, vz, rx: Math.random() * 6, ry: Math.random() * 6, rz: 0, sx: size, life: 0, max: life, rest: false });
+    this.chunks.push({ idx, x, y, z, vx, vy, vz, rx: Math.random() * 6, ry: Math.random() * 6, rz: 0, sx: size, life: 0, max: life, rest: false, hits: 0 });
     this.mesh.setColorAt(idx, color);
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
@@ -170,7 +170,8 @@ class DebrisSystem {
         c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
         const f = this.world.floorAt(c.x, c.z) + c.sx * 0.35;
         if (c.y < f) {
-          if (this.onBounce && c.vy < -1.2) this.onBounce(c.x, c.y, c.z, -c.vy);
+          if (this.onBounce && c.vy < -1.2) this.onBounce(c.x, c.y, c.z, -c.vy, c.sx, c.hits === 0);
+          c.hits++;
           c.y = f; c.vy *= -0.35; c.vx *= 0.6; c.vz *= 0.6;
           if (Math.abs(c.vy) < 0.5) { c.vy = 0; if (Math.hypot(c.vx, c.vz) < 0.2) c.rest = true; }
         }

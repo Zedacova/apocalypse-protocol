@@ -143,7 +143,7 @@ export class Viewmodel {
   private props: Record<PropKind, THREE.Group> | null = null;
   private gapFlash: THREE.Group;
   private revEjectDir = new THREE.Vector3(1, 1, 0.3);
-  private cues: string[] = [];
+  private cues: [string, string][] = [];
   private tmpV = new THREE.Vector3();
   private tmpM2 = new THREE.Matrix4();
   private tmpM = new THREE.Matrix4();
@@ -294,6 +294,7 @@ export class Viewmodel {
   switchTo(id: string | null, tier: number) {
     const key = id ? id + ':' + tier : '';
     if (key === this.modelKey && !this.pendingModel) return;
+    if (this.switchT >= 0.5 || !this.pendingModel) this.cue('holster');
     this.pendingModel = { id: id ?? '', tier };
     this.switchT = 0;
     this.reloadT = -1;
@@ -332,7 +333,7 @@ export class Viewmodel {
     // last round fired: slide / bolt stays open
     this.ammo = ammoAfter;
     if (ammoAfter <= 0 && m.kind === 'pistol') this.locked = true;
-    if (m.long?.load === 'enbloc' && ammoAfter <= 0) { this.locked = true; this.cues.push('ping'); } // the empty clip is thrown out with the last case
+    if (m.long?.load === 'enbloc' && ammoAfter <= 0) { this.locked = true; this.cue('ping'); } // the empty clip is thrown out with the last case
     if (m.kind === 'pump' || m.kind === 'bolt' || m.kind === 'lever') this.cycleT = 0;
     // break-open guns keep their cases in the chambers until opened; the rocket leaves nothing behind
     else if (m.kind !== 'launcher' && m.kind !== 'energy' && m.kind !== 'break' && m.kind !== 'rocket') this.ejects++;
@@ -364,13 +365,11 @@ export class Viewmodel {
   }
   land(v: number) { this.landKick = Math.min(0.08, v * 0.008); }
   get busy() { return this.switchT < 1 || this.meleeT >= 0 || this.throwT >= 0 || !!this.rev?.busy; }
-  /** True when the current weapon's reload foley is cued frame by frame (takeCues) instead of played as one sequence. */
-  get cuedReload() {
-    const m = this.model;
-    return !!m && !this.rev && (m.kind === 'lever' || m.kind === 'break' || m.kind === 'tubeAuto' || m.kind === 'rocket' || (!!m.long && m.long.load !== 'mag' && m.long.load !== 'port'));
-  }
-  /** Mechanical sound cues (revolver and long-gun choreography) since the last call. */
+  /** Mechanical sound cues [weapon id, cue] of the choreography (reload, cycling, switching, inspecting) since the last call. */
   takeCues() { const c = this.cues; this.cues = []; return c; }
+  /** Id of the weapon model currently held. */
+  get modelId() { return this.modelKey.split(':')[0]; }
+  private cue(c: string) { if (this.modelKey) this.cues.push([this.modelId, c]); }
   /** Casings ejected since the last call (spawned by the game in world space). */
   takeEjects() { const n = this.ejects; this.ejects = 0; return n; }
   /** World-space velocity for a fresh casing (to the right, up, slightly back). */
@@ -398,6 +397,7 @@ export class Viewmodel {
       if (this.switchT >= 0.5 && this.pendingModel) {
         this.setWeapon(this.pendingModel.id || null, this.pendingModel.tier);
         this.pendingModel = null;
+        this.cue('draw');
         this.rev?.draw();
       }
     }
@@ -468,7 +468,7 @@ export class Viewmodel {
       if (this.reloadT >= 1) { this.reloadT = -1; this.locked = false; }
       const R = this.reloadPose(m, t);
       // frame-exact foley and case ejection of the long-gun choreography
-      for (const [at, cue] of R.marks) if (this.reloadPrevT < at && t >= at) { if (cue === 'case') this.ejects++; else this.cues.push(cue); }
+      for (const [at, cue] of R.marks) if (this.reloadPrevT < at && t >= at) { if (cue === 'case') this.ejects++; else this.cue(cue); }
       this.reloadPrevT = t;
       leverOpen = R.lever; breechOpen = R.breech; pumpBack = R.pump; collar = R.collar; magRot = R.magRot; leftMix = R.leftMix; roundHeld = R.round;
       pos.x += R.p[0]; pos.y += R.p[1]; pos.z += R.p[2];
@@ -487,6 +487,11 @@ export class Viewmodel {
       const prev = this.cycleT;
       this.cycleT += dt / dur;
       const t = Math.min(1, this.cycleT);
+      // frame-exact foley of the hand-worked action (Audio: foleyMap.cycleScript has the same fractions)
+      const marks: [number, string][] = m.kind === 'pump' ? [[0.3, 'pumpBack'], [0.6, 'pumpFwd']]
+        : m.kind === 'lever' ? [[0.1, 'leverOpen'], [0.5, 'leverClose']]
+          : [[0.2, 'boltLift'], [0.36, 'boltPull'], [0.62, 'boltPush'], [0.84, 'boltLock']];
+      for (const [at, c] of marks) if (prev < at && t >= at) this.cue(c);
       if (m.kind === 'pump') {
         const back = t < 0.3 ? 0 : t < 0.55 ? ease(seg(t, 0.3, 0.55)) : 1 - ease(seg(t, 0.6, 0.85));
         pumpZ = back * 0.075;
@@ -509,7 +514,9 @@ export class Viewmodel {
     }
     // ---------------------------------------------------------------- inspect
     if (this.inspectT >= 0 && m) {
+      const prevI = this.inspectT;
       this.inspectT += dt / 2.8;
+      for (const [at, c] of [[0.02, 'handle'], [0.34, 'handle'], [0.665, m.mag ? 'magTap' : 'handle'], [0.88, 'handle']] as [number, string][]) if (prevI < at && this.inspectT >= at) this.cue(c);
       const k = sampleKeys(INSPECT, Math.min(1, this.inspectT), this.keyOut);
       pos.x += k[0]; pos.y += k[1]; pos.z += k[2]; rx += k[3]; ry += k[4]; rz += k[5];
       if (m.mag) { const tap = bell(this.inspectT, 0.6, 0.74); magOff = -0.004 * tap; leftTo = 'mag'; leftAmt = hold(this.inspectT, 0.56, 0.62, 0.74, 0.8); }
@@ -535,7 +542,7 @@ export class Viewmodel {
       pos.x += RP.p[0] * k; pos.y += RP.p[1] * k; pos.z += RP.p[2] * k;
       rx += RP.r[0] * k; ry += RP.r[1] * k; rz += RP.r[2] * k;
       if (RP.ejects > 0) { this.ejects += RP.ejects; this.revEjectDir.copy(RP.ejectDir); }
-      for (const c of RP.cues) this.cues.push(c);
+      for (const c of RP.cues) this.cue(c);
     }
     this.pivot.position.copy(pos);
     this.pivot.rotation.set(rx, ry, rz);
@@ -720,7 +727,7 @@ export class Viewmodel {
         o.round = ph > 0.36 && ph < 0.9;
         o.p[2] += bell(ph, 0.84, 1) * 0.006; o.r[0] -= bell(ph, 0.84, 1) * 0.015;
       }
-      for (let k = 0; k < n; k++) o.marks.push([t0 + ((k + 0.88) / n) * (t1 - t0), cue]);
+      for (let k = 0; k < n; k++) o.marks.push([t0 + ((k + 0.2) / n) * (t1 - t0), 'shellGrab'], [t0 + ((k + 0.88) / n) * (t1 - t0), cue]);
     };
     /** Lever thrown and closed over [a, b] (chambers a round after an empty reload). */
     const leverCycle = (a: number, b: number) => {
@@ -733,6 +740,9 @@ export class Viewmodel {
     };
     /** standard detachable magazine swap: grab, pull, stow, fetch, insert, seat */
     const magSwap = (t0: number, t1: number, drop = false) => {
+      const at = (u: number) => t0 + (t1 - t0) * u;
+      if (drop) o.marks.push([at(0.03), 'magRelease'], [at(0.06), 'magOut'], [at(0.3), 'magDrop'], [at(0.36), 'magPouch'], [at(0.62), 'magIn'], [at(0.85), 'magSeat']);
+      else o.marks.push([at(0.14), 'magRelease'], [at(0.2), 'magOut'], [at(0.4), 'magPouch'], [at(0.66), 'magIn'], [at(0.83), 'magSeat']);
       const u = seg(t, t0, t1);
       if (u <= 0 || u >= 1) return;
       if (drop) {
@@ -750,6 +760,7 @@ export class Viewmodel {
       else { o.leftTo = 'mag'; o.leftAmt = 1 - ease(seg(u, 0.88, 1)); o.magOff = 0.008 * (1 - seg(u, 0.82, 0.88)); o.p[1] += bell(u, 0.82, 0.92) * 0.012; o.r[0] -= bell(u, 0.82, 0.92) * 0.04; }
     };
     const chargeAt = (t0: number, t1: number) => {
+      o.marks.push([t0 + (t1 - t0) * 0.3, 'chargeBack'], [t0 + (t1 - t0) * 0.62, 'chargeFwd']);
       const u = seg(t, t0, t1);
       if (u <= 0 || u >= 1) return;
       o.leftTo = 'charge'; o.leftAmt = hold(u, 0, 0.25, 0.8, 1);
@@ -761,6 +772,7 @@ export class Viewmodel {
         const rig = m.pistol;
         /** overhand rack: grab the rear serrations, run the slide to the stop, let it fly home */
         const rack = (t0: number, t1: number) => {
+          o.marks.push([t0 + (t1 - t0) * 0.3, 'slideBack'], [t0 + (t1 - t0) * 0.62, 'slideFwd']);
           const u = seg(t, t0, t1);
           if (u <= 0 || u >= 1) return;
           o.leftTo = 'charge'; o.leftAmt = hold(u, 0, 0.3, 0.7, 1);
@@ -774,6 +786,7 @@ export class Viewmodel {
           tilt(1, 0.58, 0.24, 0.036, 0.028, -0.14);
           magSwap(0.06, empty ? 0.64 : 0.86);
           o.p[1] += bell(t, empty ? 0.56 : 0.76, empty ? 0.64 : 0.84) * 0.01; // palm slap
+          o.marks.push([empty ? 0.6 : 0.8, 'magTap']);
           if (empty) rack(0.67, 0.95);
           break;
         }
@@ -781,6 +794,7 @@ export class Viewmodel {
         magSwap(0.1, 0.68, true);
         if (empty && rig?.rack) { rack(0.7, 0.92); break; }
         if (empty) {
+          o.marks.push([0.78, 'slideLock']);
           const u = seg(t, 0.7, 0.84);
           if (u > 0 && u < 1) { o.leftTo = 'charge'; o.leftAmt = bell(u, 0, 1); }
           if (t > 0.78) o.slideRelease = true;
@@ -806,7 +820,7 @@ export class Viewmodel {
           else if (t >= 0.72) { o.leftTo = 'mag'; o.leftAmt = 1 - ease(seg(t, 0.72, 0.86)); }
           if (t > 0.64 && t < 0.72) o.p[1] += bell(t, 0.64, 0.72) * 0.014;
           o.slideRelease = t > 0.66;
-          o.marks.push([0.58, 'clipIn'], [0.655, 'boltFwd']);
+          o.marks.push([0.32, 'magPouch'], [0.58, 'clipIn'], [0.655, 'boltFwd']);
           break;
         }
         tilt(1, m.kind === 'smg' ? 0.42 : 0.55, 0.16, 0.04, 0.02);
@@ -821,6 +835,7 @@ export class Viewmodel {
       case 'lmg': {
         tilt(1, 0.25, 0.2, 0.02, 0.01);
         o.cover = hold(t, 0.12, 0.2, 0.74, 0.8);
+        o.marks.push([0.12, 'coverOpen'], [0.68, 'beltLay'], [0.77, 'coverClose']);
         const a = seg(t, 0.08, 0.2);
         if (a > 0 && a < 1) { o.leftTo = 'cover'; o.leftAmt = bell(a, 0, 1); }
         magSwap(0.2, 0.64);
@@ -845,6 +860,8 @@ export class Viewmodel {
         // loading port up, one shell per cycle
         tilt(1, -0.55, 0.12, 0.02, -0.01);
         const n = Math.max(1, Math.round(this.reloadDur / 0.45));
+        for (let k = 0; k < n; k++) o.marks.push([0.08 + ((k + 0.08) / n) * ((empty ? 0.8 : 0.95) - 0.08), 'shellGrab'], [0.08 + ((k + 0.5) / n) * ((empty ? 0.8 : 0.95) - 0.08), 'shellIn']);
+        if (empty) o.marks.push([0.86, 'pumpBack'], [0.93, 'pumpFwd']);
         const u = seg(t, 0.08, empty ? 0.8 : 0.95) * n, ph = u - Math.floor(u);
         if (u > 0 && u < n) {
           o.leftTo = 'pocket';
@@ -876,7 +893,10 @@ export class Viewmodel {
         }
         tilt(1, 0.35, 0.12, 0.03, 0.01);
         magSwap(0.08, empty ? 0.6 : 0.82);
-        if (empty) { const c = this.boltCycle(t, 0.64, 0.92); o.boltRot = c.rot; o.boltBack = c.back; o.boltHand = c.hand; }
+        if (empty) {
+          const c = this.boltCycle(t, 0.64, 0.92); o.boltRot = c.rot; o.boltBack = c.back; o.boltHand = c.hand;
+          o.marks.push([0.654, 'boltLift'], [0.702, 'boltPull'], [0.79, 'boltPush'], [0.864, 'boltLock']);
+        }
         break;
       case 'lever': {
         if (L?.load === 'top') {
@@ -924,7 +944,7 @@ export class Viewmodel {
         tilt(1, -0.55, 0.12, 0.02, -0.01);
         const end = empty ? 0.8 : 0.95;
         loadLoop(0.08, end, 'shellIn');
-        if (empty) { chargeAt(0.82, 0.98); o.marks.push([0.88, 'boltOpen'], [0.93, 'boltClose']); }
+        if (empty) chargeAt(0.82, 0.98); // the bolt run by its handle: no separate bolt cue (it would double the sound)
         break;
       }
       case 'rocket': {
@@ -940,6 +960,8 @@ export class Viewmodel {
       }
       case 'launcher': {
         tilt(1, 0.5, 0.2, 0.03, 0.02);
+        o.marks.push([0.1, 'breakOpen'], [0.9, 'breakClose']);
+        for (let k = 0; k < 6; k++) o.marks.push([0.16 + ((k + 0.1) / 6) * 0.7, 'shellGrab'], [0.16 + ((k + 0.55) / 6) * 0.7, 'shellIn']);
         const u = seg(t, 0.16, 0.86) * 6, ph = u - Math.floor(u);
         if (u > 0 && u < 6) {
           o.leftTo = 'pocket'; o.leftAmt = ph < 0.5 ? 1 - ease(seg(ph, 0.05, 0.5)) : ease(seg(ph, 0.6, 1));
@@ -951,6 +973,7 @@ export class Viewmodel {
       }
       case 'energy': {
         tilt(1, 0.32, 0.12, 0.03, 0.01);
+        o.marks.push([0.12, 'cellOut'], [0.53, 'cellIn'], [0.72, 'chargeUp']);
         const u = seg(t, 0.1, 0.72);
         if (u > 0 && u < 1) {
           if (u < 0.25) { o.magOff = 0.3 * ease(seg(u, 0.02, 0.25)); o.magHidden = u > 0.2; o.leftTo = 'pocket'; o.leftAmt = ease(seg(u, 0, 0.25)); }

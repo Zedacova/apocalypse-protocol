@@ -87,6 +87,15 @@ paredes, até 3 por mapa. A bazuca dispara foguetes com dano em área e muniçã
 obtenção, balanceamento, modelos (com LOD) e animações por mecanismo em
 [`docs/ARSENAL_EXPANSAO.md`](docs/ARSENAL_EXPANSAO.md).
 
+## Som das armas
+
+Cada arma tem som próprio, sintetizado no navegador (nada é baixado ou enviado pela rede): disparo em camadas
+(transiente, corpo, estalo, cauda, mecânica), versões de primeira pessoa, terceira pessoa, estalo supersônico e
+distante; recargas feitas de foley separado sincronizado quadro a quadro com a animação e próprio de cada mecanismo
+(revólver nunca usa som de carregador); cápsulas no chão conforme a superfície; som 3D com diretividade, oclusão,
+absorção do ar e reverberação por tipo de sala; recargas e trocas de outros jogadores ouvidas na posição deles;
+nível consistente, limitador e limite de vozes para computadores fracos. Detalhes em [`docs/AUDIO.md`](docs/AUDIO.md).
+
 ## Arquitetura
 
 ```
@@ -104,7 +113,8 @@ src/client/
   game/            Game (interpolação, previsão de movimento, armas, interação, espectador), Input, PlayerController
   render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, rig humanoide + ragdoll,
                    inimigos, máquinas, viewmodel, efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
-  audio/           efeitos sintetizados com WebAudio (posicionais, reverb gerado) + Music/Soundtrack: trilhas originais
+  audio/           som das armas sintetizado num Worker (dsp/synth/bank/foleyMap, ver docs/AUDIO.md), motor WebAudio
+                   (posicional, oclusão, IRs por ambiente, limitador) + Music/Soundtrack: trilhas originais
                    (menu: "Stillness Between the Stones"; rodadas 1 a 5: "The Last Shelter"; loop encadeado, fades,
                    volume/silenciar nas configurações; nova faixa = entrada em TRACKS e ROUND_PLAYLIST de Music.ts)
   ui/ e main.ts    HUD, menus, lobby, configurações, pausa, fim de jogo

@@ -1,7 +1,8 @@
+import { isSpecial, onSpecialDeath, releaseHold } from './specials';
 import { CELL, POINTS, killPoints } from '../constants';
 import { ENEMY_DEFS, EnemyType, roundHealth } from '../enemies';
 import {
-  Build, PARTS, PART_CORE, bodyBuild, PART_COUNT, POSE_PRONE, POSE_QUAD, POSE_STAND, Part, SEVER_MASK, bit, legsLost, localCapsules, partResist, rayCapsule, raySphere, severable,
+  Build, PARTS, PART_CORE, bodyBuild, PART_COUNT, POSE_CEIL, POSE_PRONE, POSE_QUAD, POSE_STAND, POSE_WALL, Part, SEVER_MASK, bit, legsLost, localCapsules, partResist, rayCapsule, raySphere, severable,
 } from '../body';
 import { EF_PHASE2, EF_PHASE3, ES_FALL, ES_ROAR, ES_SPAWN, ES_VENT, FALL_CRAWL, FALL_GETUP, PROJ_KINDS, PS_ALIVE, PS_DOWNED, type ClientMsg } from '../protocol';
 import { GRENADE_DAMAGE, GRENADE_FUSE, GRENADE_RADIUS, MELEE_COOLDOWN, MELEE_DAMAGE, MELEE_RANGE, TIER_MULT, WEAPONS, fireInterval, rampMult } from '../weapons';
@@ -26,6 +27,9 @@ export function partRegion(part: number): number {
 /** Pose the authoritative hitboxes are laid out in. */
 export function enemyPose(e: SimEnemy): { pose: number; armsUp: boolean; build: Build } {
   const build = bodyBuild(e.type, e.anim);
+  if (e.type === EnemyType.Arachnid && e.state !== ES_FALL) return { pose: e.surf === 2 ? POSE_CEIL : e.surf === 1 ? POSE_WALL : POSE_QUAD, armsUp: false, build };
+  if (e.type === EnemyType.Parasite) return { pose: POSE_QUAD, armsUp: false, build };
+  if (e.type === EnemyType.Dismembered) return { pose: POSE_PRONE, armsUp: false, build };
   if (e.type === EnemyType.Crawler && e.state !== ES_FALL) return { pose: POSE_QUAD, armsUp: false, build };
   if (e.crawling || e.state === ES_FALL) return { pose: POSE_PRONE, armsUp: false, build };
   return { pose: POSE_STAND, armsUp: e.type === EnemyType.Common && !e.runner, build };
@@ -96,8 +100,11 @@ export function partMult(e: SimEnemy, part: number, headMult: number): number {
 
 /** Knocks the creature down; it gets back up (or keeps crawling) after `dur`. */
 export function knockDown(sim: Simulation, e: SimEnemy, dur: number) {
-  if (e.type === EnemyType.Boss || e.type === EnemyType.Brute) return;
+  if (e.type === EnemyType.Boss || e.type === EnemyType.Brute || e.type === EnemyType.Dismembered || e.type === EnemyType.Parasite) return;
   if (e.state === ES_SPAWN || e.state === ES_VENT || e.entry >= 0) return;
+  // knocked off a wall or the ceiling: it drops to the floor and lands (the fall handles the height)
+  if (e.surf) e.surf = 0;
+  if (isSpecial(e.type)) { releaseHold(sim, e); e.recover = 0; }
   e.state = ES_FALL;
   e.stateT = 0;
   e.fallDur = dur;
@@ -244,6 +251,7 @@ export function killEnemy(sim: Simulation, e: SimEnemy, p: SimPlayer | null, reg
     }
     if (sim.rng.chance(0.25)) cut |= bit(Part.Neck);
   }
+  if (isSpecial(e.type)) onSpecialDeath(sim, e);
   sim.events.push({ e: 'kill', id: e.id, p: p ? p.id : -1, r: region, ix: +ix.toFixed(2), iy: +iy.toFixed(2), iz: +iz.toFixed(2), t: e.type, ex: explosive, pts, pt: e.lastPart ?? -1, cut });
   if (e.type === EnemyType.Boss) {
     sim.bossAlive = false;

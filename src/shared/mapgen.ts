@@ -626,6 +626,18 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     pap: null as unknown as FeatureSpot, relic: null, secrets, playerStarts: [], zoneOfRoom, startRoom: 0,
   };
 
+  /**
+   * Same answer as isConnected(map) right after cell `i` was made solid or nav-blocked, but cheap:
+   * once the map is known to be connected (every later change goes through this check), removing
+   * one cell keeps it connected exactly when that cell's neighbours still reach each other.
+   * Callers undo the change when this returns false, so a connected map stays connected.
+   */
+  let knownConnected = false;
+  const stillConnected = (i: number): boolean => {
+    if (knownConnected) return connectedWithout(map, i);
+    return (knownConnected = isConnected(map));
+  };
+
   // hall pillars (solid cells)
   for (const r of rooms) {
     if (r.type !== 'hall') continue;
@@ -634,7 +646,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       const i = idx(x, y);
       if (reserved[i]) continue;
       cells[i] = CELL_SOLID;
-      if (!isConnected(map)) { cells[i] = CELL_FLOOR; continue; }
+      if (!stillConnected(i)) { cells[i] = CELL_FLOOR; continue; }
       reserved[i] = 1;
     }
   }
@@ -674,7 +686,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   };
   const blockCell = (i: number): boolean => {
     navBlock[i] = 1;
-    if (!isConnected(map)) { navBlock[i] = 0; return false; }
+    if (!stillConnected(i)) { navBlock[i] = 0; return false; }
     reserved[i] = 1;
     return true;
   };
@@ -1005,6 +1017,49 @@ export function isConnected(m: MapData): boolean {
     if (m.cells[i] !== CELL_SOLID && !m.navBlock[i] && !reach[i]) return false;
   }
   return true;
+}
+
+/**
+ * Equals isConnected(m) for a map that was connected before cell `i` was just made solid or
+ * nav-blocked. Every path through `i` entered and left it via two of its neighbours, so the map
+ * stays connected iff the neighbours `i` was linked to still reach each other; a search from one
+ * of them usually finds the others within a few cells instead of flooding the whole map.
+ */
+export function connectedWithout(m: MapData, i: number): boolean {
+  const W = m.w, H = m.h;
+  const x = i % W, y = (i / W) | 0;
+  // the cell floodFrom starts at may be `i` itself: leave that case to the full check
+  const r0 = m.rooms[0];
+  if (m.playerStarts.length || (x >= r0.x && x < r0.x + r0.w && y >= r0.y && y < r0.y + r0.h)) return isConnected(m);
+  const linked = (c: number, cx: number, cy: number, dx: number, dz: number): number => {
+    const nx = cx + dx, ny = cy + dz;
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H) return -1;
+    const n = ny * W + nx;
+    if (m.cells[n] === CELL_SOLID || m.navBlock[n]) return -1;
+    if (Math.abs(edgeHeight(m, c, dx, dz) - edgeHeight(m, n, -dx, -dz)) > 0.6) return -1;
+    return n;
+  };
+  const targets: number[] = [];
+  for (const [dx, dz] of DIRS) {
+    const n = linked(i, x, y, dx, dz);
+    if (n >= 0) targets.push(n);
+  }
+  if (targets.length < 2) return true;
+  const seen = new Set<number>([targets[0]]);
+  let left = targets.length - 1;
+  const q = [targets[0]];
+  for (let h = 0; h < q.length; h++) {
+    const c = q[h];
+    const cx = c % W, cy = (c / W) | 0;
+    for (const [dx, dz] of DIRS) {
+      const n = linked(c, cx, cy, dx, dz);
+      if (n < 0 || seen.has(n)) continue;
+      seen.add(n);
+      if (targets.includes(n) && --left === 0) return true;
+      q.push(n);
+    }
+  }
+  return false;
 }
 
 /** Height-aware passability between neighbouring cells (shared with navigation). */

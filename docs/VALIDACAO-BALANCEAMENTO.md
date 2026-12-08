@@ -3,6 +3,51 @@
 Os números da horda ficam em `src/shared/balance.ts`, e os da economia em `src/shared/constants.ts` (`POINTS`).
 As tabelas completas por rodada e por arma ficam em `docs/BALANCEAMENTO.md` (`npm run balance`).
 
+## Infectados especiais (dezembro de 2026)
+
+Constantes em `SPECIALS` (`src/shared/balance.ts`), definições em `src/shared/enemies.ts`, comportamento em
+`src/shared/sim/specials.ts`. Testes em `tests/specials.test.ts` e `tests/server.test.ts`.
+
+### Vida na rodada de estreia (dificuldade normal)
+
+| Criatura | Rodada | Raridade | Peso | Vida | Comum na rodada | Razão | Dano | Pontos (× comum) |
+|---|---|---|---|---|---|---|---|---|
+| Aracnídeo | 5 | incomum | 9 | 240 | 300 | 0,80 | 30 (queda 34) | 3 |
+| Inchado | 6 | incomum | 8 | 560 | 350 | 1,60 | 40 (estouro 34) | 2,5 |
+| Gritador | 8 | incomum | 6 | 405 | 450 | 0,90 | 25 | 3 |
+| Hospedeiro | 10 | especial | 4 | 990 | 550 | 1,80 | 38 | 5 |
+| Desmembrado | 11 | especial | 4 | 839 | 599 | 1,40 | 30 (agarrão 9/0,35 s) | 6 |
+| Espectro | 17 | especial | 3,5 | 650 | 867 | 0,75 | 42 (investida) | 6 |
+| Aberração | 21 | especial | 2,5 | 3272 | 1024 | 3,20 | 40 | 8 |
+
+Nenhuma passa da vida de um Brutamontes; os parasitas têm menos de 40% da vida de um comum. O teste
+"no artificial health inflation" verifica isso nas rodadas 10, 21 e 30.
+
+### Quantos ao mesmo tempo (limite por raridade, `specialCap`)
+
+| Rodada | Incomuns (1 jogador) | Incomuns (4) | Especiais (1) | Especiais (4) | Parasitas por Hospedeiro |
+|---|---|---|---|---|---|
+| 5–6 | 1 | 1 | 0 | 0 | 3 |
+| 8–11 | 2 | 3 | 1 | 1 | 3–4 |
+| 15–17 | 3 | 4 | 1 | 2 | 4 |
+| 21+ | 4 | 5 | 2 | 3 | 5 |
+
+Cada tipo tem 1 vivo nas suas 2 primeiras rodadas. No sorteio de 3000 inimigos na rodada 30 (2 jogadores), os comuns
+são 47% e os sete especiais somados ficam abaixo de 30%. Nas simulações das rodadas 5, 6, 8, 10, 11, 17 e 21 cada
+estreante aparece, sozinho, e nenhum tipo aparece antes da sua rodada.
+
+### Janelas de reação
+
+Aviso mínimo antes de cada habilidade: Gritador 1,0 s, Aberração 0,85 s + 0,3 s de viagem do braço, Inchado 0,8 s,
+Espectro 0,5 s, Aracnídeo 0,5 s, Desmembrado 0,45 s. Agarrão no máximo 1,5 s; puxão no máximo 1,4 s. Dano durante o
+aviso ou a pegada (12–18% da vida) cancela o grito, solta o agarrão e o puxão.
+
+### Desempenho
+
+Com 21 especiais, 12 parasitas, 4 nuvens e 4 jogadores, um passo de simulação mais o snapshot fica abaixo de 8 ms
+(o teste de desempenho em `tests/specials.test.ts`). Modelos: 800 a 9000 triângulos cada; efeitos com menos de 60
+partículas por evento; nuvens com 7 sprites e no máximo 6 nuvens.
+
 ## Mapas expandidos e barricadas (dezembro de 2026)
 
 Constantes em `BARRICADE` (`src/shared/balance.ts`); comportamento em `src/shared/sim/barricades.ts`.

@@ -91,6 +91,10 @@ const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 export class Audio {
   ctx: AudioContext | null = null;
   private master!: GainNode;
+  private deafLp!: BiquadFilterNode;
+  private ringOsc: OscillatorNode | null = null;
+  private ringGain: GainNode | null = null;
+  private deafLevel = 0;
   private sfx!: GainNode;
   private music!: GainNode;
   private fpBus!: GainNode;
@@ -155,7 +159,10 @@ export class Audio {
     lim.threshold.value = -2.5; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08;
     this.master.connect(glue).connect(lim).connect(ctx.destination);
     this.outNode = lim;
-    this.sfx = ctx.createGain(); this.sfx.connect(this.master);
+    // the game's sounds go through a low-pass a Gritador's scream closes (deafened survivor), with a ringing whine
+    this.deafLp = ctx.createBiquadFilter(); this.deafLp.type = 'lowpass'; this.deafLp.frequency.value = 22000; this.deafLp.Q.value = 0.7;
+    this.deafLp.connect(this.master);
+    this.sfx = ctx.createGain(); this.sfx.connect(this.deafLp);
     this.voiceDip = ctx.createGain(); this.voiceDip.connect(this.master);
     this.music = ctx.createGain(); this.music.gain.value = this.musicVolume; this.music.connect(this.voiceDip);
     // the soundtrack has its own volume; it goes straight to the master (through the voice dip), bypassing stingers/ambience
@@ -907,6 +914,244 @@ export class Audio {
     const o = this.out(pos, 1.3, 0.6);
     this.tone('sine', 60, 25, 0.6, 1, o);
     this.noiseBurst('lowpass', 400, 1, 0.5, 0.9, o);
+  }
+
+  // ---------------------------------------------------------------- special infected
+  /**
+   * A synthesised voice: a buzzing source (sawtooth / square) bent from f0 to f1, roughened by an LFO, shaped by
+   * vocal formants, with breath noise. Every call draws its own variation.
+   */
+  private vox(o: AudioNode, t: number, f0: number, f1: number, dur: number, formants: [number, number][], peak: number, lfoRate = 12, lfoDepth = 0.12, wave: OscillatorType = 'sawtooth', breath = 0.15, attack = 0.06) {
+    const ctx = this.ctx!;
+    const osc = ctx.createOscillator();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = lfoRate * (0.8 + Math.random() * 0.4);
+    const lg = ctx.createGain(); lg.gain.value = f0 * lfoDepth;
+    lfo.connect(lg).connect(osc.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + attack);
+    g.gain.setValueAtTime(peak, t + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    for (const [f, q] of formants) {
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f * (0.9 + Math.random() * 0.2); bp.Q.value = q;
+      osc.connect(bp).connect(g);
+    }
+    if (breath > 0) {
+      const n = this.noiseSrc(dur);
+      const bf = ctx.createBiquadFilter(); bf.type = 'bandpass'; bf.frequency.value = formants[0]?.[0] ?? 900; bf.Q.value = 0.8;
+      const bg = ctx.createGain(); bg.gain.value = breath;
+      n.connect(bf).connect(bg).connect(g);
+    }
+    g.connect(o);
+    osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+  }
+
+  /** Wet, bubbling gurgle (bile, blood in the throat). */
+  private gurgle(o: AudioNode, t: number, dur: number, freq: number, peak: number) {
+    const n = Math.max(3, Math.floor(dur * 14));
+    for (let k = 0; k < n; k++) {
+      const at = t + (k / n) * dur + Math.random() * 0.03;
+      this.tone('sine', freq * (0.8 + Math.random() * 0.8), freq * (1.4 + Math.random()), 0.04 + Math.random() * 0.04, peak * (0.4 + Math.random() * 0.6), o, at, 0.004);
+    }
+    this.noiseBurst('lowpass', freq * 2, 2, dur, peak * 0.4, o, t, dur * 0.3);
+  }
+
+  /** Joints and bones cracking: a few sharp dry clicks. */
+  private cracks(o: AudioNode, t: number, n: number, peak: number) {
+    for (let k = 0; k < n; k++) {
+      const at = t + k * (0.04 + Math.random() * 0.09);
+      this.noiseBurst('highpass', 1800 + Math.random() * 2500, 1.5, 0.012 + Math.random() * 0.015, peak * (0.6 + Math.random() * 0.4), o, at);
+      this.tone('square', 300 + Math.random() * 400, 120, 0.02, peak * 0.25, o, at);
+    }
+  }
+
+  private busy(limit: number, dur: number) {
+    if (!this.ctx || this.voices > limit) return true;
+    this.voices++;
+    setTimeout(() => this.voices--, dur * 1000);
+    return false;
+  }
+
+  /** Ambient sounds of the special infected, one library per creature (types 6..13). */
+  specialIdle(type: number, pos: Vec, dist: number) {
+    if (this.busy(10, 1.2)) return;
+    const t = this.ctx!.currentTime, r = Math.random();
+    switch (type) {
+      case 6: { // Inchado: bubbling belly, wet belches, laboured breath
+        const o = this.out(pos, 0.7, 0.4);
+        this.gurgle(o, t, 0.6 + r * 0.6, 70 + r * 40, 0.5);
+        if (r < 0.5) this.vox(o, t + 0.2, 75, 55, 0.7, [[300, 3], [700, 4]], 0.35, 6, 0.2, 'sawtooth', 0.3);
+        break;
+      }
+      case 7: { // Gritador: raspy wheezing through the huge jaw, clicks of the throat
+        const o = this.out(pos, 0.55, 0.45);
+        this.vox(o, t, 380 + r * 160, 300 + r * 80, 0.5 + r * 0.5, [[1400, 4], [2600, 5]], 0.22, 22, 0.08, 'sawtooth', 0.6);
+        this.cracks(o, t + 0.1, 2, 0.15);
+        break;
+      }
+      case 8: { // Aberração: a deep, slow groan and the creak of overstretched bone
+        const o = this.out(pos, 0.95, 0.6);
+        this.vox(o, t, 55 + r * 15, 42, 1.1 + r * 0.5, [[220, 3], [520, 5]], 0.55, 4, 0.18, 'sawtooth', 0.2, 0.2);
+        this.creak(o, t + 0.3, 0.4 + r * 0.3, 90);
+        break;
+      }
+      case 9: { // Espectro: almost nothing: a thin breath, only up close
+        if (dist > 7) return;
+        const o = this.out(pos, 0.25, 0.2);
+        this.noiseBurst('bandpass', 2200 + r * 800, 3, 0.7, 0.25, o, t, 0.3);
+        break;
+      }
+      case 10: { // Hospedeiro: gurgling and the chittering of what is inside it
+        const o = this.out(pos, 0.7, 0.4);
+        this.gurgle(o, t, 0.5, 120, 0.35);
+        for (let k = 0; k < 6; k++) this.tone('square', 2400 + Math.random() * 1500, 1800, 0.02, 0.07, o, t + 0.1 + k * 0.05);
+        this.vox(o, t, 95 + r * 30, 70, 0.8, [[450, 3], [1100, 4]], 0.3, 9, 0.15);
+        break;
+      }
+      case 11: { // Aracnídeo: rapid clicking chitter and a hiss
+        const o = this.out(pos, 0.6, 0.3);
+        const n = 8 + Math.floor(r * 8);
+        for (let k = 0; k < n; k++) this.noiseBurst('bandpass', 3200 + Math.random() * 1500, 6, 0.012, 0.35, o, t + k * 0.035);
+        this.noiseBurst('highpass', 4000, 0.7, 0.4, 0.12, o, t + n * 0.035, 0.05);
+        break;
+      }
+      case 12: { // Desmembrado: joints cracking, its body dragged, wet breathing, a guttural moan
+        const o = this.out(pos, 0.85, 0.45);
+        this.cracks(o, t, 3 + Math.floor(r * 4), 0.4);
+        this.noiseBurst('lowpass', 500, 0.7, 0.5, 0.35, o, t + 0.1, 0.15); // dragging
+        this.vox(o, t + 0.25, 95 + r * 25, 60, 0.9 + r * 0.4, [[350, 3], [800, 6]], 0.4, 7, 0.25, 'sawtooth', 0.45);
+        break;
+      }
+      default: { // parasite: squeaks and skittering
+        const o = this.out(pos, 0.35, 0.2);
+        this.tone('sawtooth', 1800 + r * 900, 2600, 0.08, 0.12, o, t);
+        for (let k = 0; k < 5; k++) this.noiseBurst('bandpass', 4200, 5, 0.01, 0.2, o, t + 0.08 + k * 0.03);
+      }
+    }
+  }
+
+  /** Abilities and deaths of the special infected. */
+  special(kind: 'swell' | 'burst' | 'inhale' | 'scream' | 'creak' | 'lash' | 'lashHit' | 'grabTell' | 'grab' | 'dash' | 'drop' | 'land' | 'rupture' | 'effort' | 'release', pos: Vec | null) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, r = Math.random();
+    switch (kind) {
+      case 'swell': { // skin stretching, a rising gurgle: about to pop
+        const o = this.out(pos, 1.0, 0.4);
+        this.gurgle(o, t, 0.8, 90, 0.6);
+        this.creak(o, t, 0.75, 70);
+        this.vox(o, t, 60, 140, 0.8, [[400, 3]], 0.35, 16, 0.1, 'square', 0.3, 0.2);
+        break;
+      }
+      case 'burst': { // a wet explosion: low thump, splash, splatter raining down
+        const o = this.out(pos, 1.7, 0.7);
+        this.tone('sine', 90, 30, 0.5, 1, o, t);
+        this.noiseBurst('lowpass', 900, 0.8, 0.45, 1, o, t);
+        this.noiseBurst('bandpass', 1500, 1.2, 0.25, 0.7, o, t + 0.02);
+        for (let k = 0; k < 10; k++) this.noiseBurst('bandpass', 700 + Math.random() * 1600, 3, 0.04 + Math.random() * 0.04, 0.35, o, t + 0.15 + Math.random() * 0.7);
+        break;
+      }
+      case 'inhale': { // the Gritador fills its lungs: a long rising, rattling draw of breath
+        const o = this.out(pos, 1.0, 0.4);
+        this.noiseBurst('bandpass', 900, 2, 0.95, 0.55, o, t, 0.8);
+        this.vox(o, t, 140, 260, 0.95, [[900, 5]], 0.18, 30, 0.1, 'sawtooth', 0.4, 0.7);
+        break;
+      }
+      case 'scream': { // piercing, distorted, long: you hear it through walls
+        const o = this.out(pos, 2.4, 0.8);
+        const f = 520 + r * 120;
+        this.vox(o, t, f, f * 0.8, 1.35, [[1100, 3], [2500, 4], [3800, 6]], 0.9, 34, 0.06, 'sawtooth', 0.5, 0.03);
+        this.vox(o, t + 0.02, f * 1.51, f * 1.2, 1.25, [[2900, 5]], 0.4, 41, 0.05, 'square', 0, 0.05);
+        this.noiseBurst('highpass', 2500, 0.7, 1.3, 0.45, o, t, 0.05);
+        break;
+      }
+      case 'creak': { // the Aberração's arm drawn back: bone grinding, sinew pulled taut
+        const o = this.out(pos, 1.1, 0.5);
+        this.creak(o, t, 0.7, 70);
+        this.cracks(o, t + 0.1, 3, 0.35);
+        this.vox(o, t, 70, 50, 0.8, [[260, 3]], 0.35, 5, 0.2);
+        break;
+      }
+      case 'lash': case 'lashHit': { // the arm shooting out: a whip crack, then a wet slap if it lands
+        const o = this.out(pos, 1.3, 0.4);
+        this.noiseBurst('highpass', 1800, 0.8, 0.06, 0.9, o, t);
+        this.tone('sawtooth', 300, 1200, 0.12, 0.25, o, t);
+        if (kind === 'lashHit') { this.noiseBurst('lowpass', 800, 1, 0.15, 0.9, o, t + 0.3); this.tone('sine', 120, 50, 0.15, 0.6, o, t + 0.3); }
+        break;
+      }
+      case 'grabTell': { // the Desmembrado rears up: a guttural shriek and bones snapping into place
+        const o = this.out(pos, 1.4, 0.5);
+        this.cracks(o, t, 4, 0.5);
+        this.vox(o, t + 0.05, 180 + r * 60, 320, 0.45, [[700, 3], [1600, 5]], 0.7, 26, 0.15, 'sawtooth', 0.4, 0.04);
+        break;
+      }
+      case 'grab': { // caught: a crunch, ragged snarling
+        const o = this.out(pos, 1.3, 0.4);
+        this.noiseBurst('lowpass', 700, 1, 0.12, 0.9, o, t);
+        this.cracks(o, t + 0.05, 2, 0.4);
+        this.vox(o, t + 0.1, 120, 90, 0.9, [[500, 3], [1200, 5]], 0.55, 18, 0.25, 'sawtooth', 0.5);
+        break;
+      }
+      case 'release': { const o = this.out(pos, 0.7, 0.3); this.noiseBurst('lowpass', 600, 1, 0.1, 0.6, o, t); break; }
+      case 'dash': { // the Espectro's only warning: a sharp hiss drawn through its teeth
+        const o = this.out(pos, 0.75, 0.2);
+        this.noiseBurst('bandpass', 3800, 2.5, 0.35, 0.6, o, t, 0.12);
+        break;
+      }
+      case 'drop': { // let go of the ceiling: a screech from above
+        const o = this.out(pos, 1.1, 0.35);
+        this.vox(o, t, 900, 600, 0.35, [[2400, 4], [3600, 6]], 0.45, 30, 0.08, 'sawtooth', 0.3, 0.02);
+        break;
+      }
+      case 'land': { // hits the floor: thud, claws scrabbling
+        const o = this.out(pos, 1.1, 0.4);
+        this.tone('sine', 110, 40, 0.18, 0.9, o, t);
+        this.noiseBurst('lowpass', 600, 1, 0.14, 0.8, o, t);
+        for (let k = 0; k < 6; k++) this.noiseBurst('bandpass', 3000, 5, 0.015, 0.3, o, t + 0.12 + k * 0.04);
+        break;
+      }
+      case 'rupture': { // the Hospedeiro tears open, the things inside squealing
+        const o = this.out(pos, 1.4, 0.5);
+        this.noiseBurst('lowpass', 1200, 0.7, 0.35, 0.9, o, t);
+        this.gurgle(o, t, 0.5, 140, 0.6);
+        for (let k = 0; k < 4; k++) this.tone('sawtooth', 1600 + Math.random() * 900, 2800, 0.15, 0.18, o, t + 0.15 + k * 0.08);
+        break;
+      }
+      case 'effort': { // straining to rip a plank: a strangled grunt and joints popping
+        if (this.busy(14, 0.6)) return;
+        const o = this.out(pos, 1.0, 0.4);
+        this.vox(o, t, 110 + r * 30, 80, 0.5, [[400, 3], [900, 5]], 0.5, 15, 0.2, 'sawtooth', 0.5, 0.03);
+        this.cracks(o, t + 0.2, 2, 0.35);
+        break;
+      }
+    }
+  }
+
+  /** Ringing ears after a scream: everything muffled, a thin whine (0 = normal hearing). */
+  setDeaf(level: number) {
+    if (!this.ctx) return;
+    const l = Math.max(0, Math.min(1, level));
+    if (Math.abs(l - this.deafLevel) < 0.01 && !(l === 0 && this.deafLevel > 0)) return;
+    this.deafLevel = l;
+    const t = this.ctx.currentTime;
+    this.deafLp.frequency.setTargetAtTime(l > 0.01 ? 18000 * Math.pow(1 - l, 2.2) + 380 : 22000, t, 0.08);
+    if (l > 0.01 && !this.ringOsc) {
+      this.ringOsc = this.ctx.createOscillator();
+      this.ringOsc.frequency.value = 3700;
+      this.ringGain = this.ctx.createGain(); this.ringGain.gain.value = 0;
+      this.ringOsc.connect(this.ringGain).connect(this.master);
+      this.ringOsc.start();
+    }
+    if (this.ringGain) this.ringGain.gain.setTargetAtTime(l * l * 0.05, t, 0.1);
+    if (l <= 0.01 && this.ringOsc) {
+      const o = this.ringOsc;
+      this.ringOsc = null;
+      o.stop(t + 0.5);
+      this.ringGain = null;
+    }
   }
 
   // ---------------------------------------------------------------- barricades

@@ -1,14 +1,16 @@
 import { CELL, PLAYER_RADIUS } from '../constants';
-import { GAITS, SPEED, aggression, lateDamageMult } from '../balance';
+import { GAITS, SPECIALS, SPEED, aggression, lateDamageMult } from '../balance';
 import { ENEMY_DEFS, EnemyType } from '../enemies';
 import { armsLost, feetLost, handsLost, legsLost, ARM_L, ARM_R } from '../body';
 import {
-  EF_CRAWLING, EF_LIMP, EF_NOARM_L, EF_NOARM_R, EF_RUNNER, EF_WOUNDED,
-  ES_ATTACK, ES_CHARGE, ES_CHASE, ES_FALL, ES_IDLE, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER, ES_THROW, ES_VENT,
+  EF_CEIL, EF_CRAWLING, EF_LIMP, EF_LURED, EF_NOARM_L, EF_NOARM_R, EF_RUNNER, EF_WOUNDED,
+  ES_ATTACK, ES_CHARGE, ES_CHASE, ES_FALL, ES_IDLE, ES_LEAP, ES_RECOVER, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_SPECIAL, ES_STAGGER, ES_THROW, ES_VENT,
+  ES_WALL, ES_WIND,
   PROJ_KINDS, PS_ALIVE,
 } from '../protocol';
 import { destroyProp, explode } from './combat';
 import { assignSlots, enterPassage, pickEntry, updateBreach } from './barricades';
+import { checkHolds, isSpecial, seeksWall, specialChase, specialState, type Move } from './specials';
 import type { Simulation } from './Simulation';
 import type { SimEnemy, SimPlayer } from './types';
 
@@ -19,7 +21,8 @@ const G = 22;
  * they are derived from the integrity of every limb rather than stored as exclusive states.
  */
 export function enemyFlags(e: SimEnemy): number {
-  let f = e.flags & ~(EF_RUNNER | EF_CRAWLING | EF_NOARM_L | EF_NOARM_R | EF_LIMP | EF_WOUNDED);
+  let f = e.flags & ~(EF_RUNNER | EF_CRAWLING | EF_NOARM_L | EF_NOARM_R | EF_LIMP | EF_WOUNDED | EF_CEIL);
+  if (e.surf === 2) f |= EF_CEIL;
   if (e.runner) f |= EF_RUNNER;
   if (e.crawling) f |= EF_CRAWLING;
   if (e.severed & ARM_L) f |= EF_NOARM_L;
@@ -96,6 +99,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
   }
   const W = sim.world.W;
   assignSlots(sim);
+  const mv: Move = { x: 0, z: 0, speed: 0, face: false };
 
   for (const e of [...sim.enemies]) {
     if (e.dead) continue;
@@ -113,6 +117,9 @@ export function updateEnemies(sim: Simulation, dt: number) {
     const tgt = sim.players.get(e.target);
     const tAlive = tgt && tgt.state === PS_ALIVE ? tgt : null;
     let desiredX = 0, desiredZ = 0, speed = 0, faceTarget = false;
+    // called by a scream: rushing towards it
+    const lured = e.lure > sim.time;
+    if (lured) e.flags |= EF_LURED; else e.flags &= ~EF_LURED;
 
     // breaking in through a barricaded entry: scripted on the passage line until it climbs out
     if (e.entry >= 0) {
@@ -120,6 +127,9 @@ export function updateEnemies(sim: Simulation, dt: number) {
       if (updateBreach(sim, e, dt, injuredSpeed(e, e.speed), attackProfile(e))) continue;
     }
 
+    // (an Aracnídeo halfway up a wall or dropping through the air finishes the move first)
+    const airborne = e.state === ES_WALL || (e.type === EnemyType.Arachnid && e.state === ES_SPECIAL);
+    if (e.stagger > 0 && airborne) e.stagger = 0;
     if (e.stagger > 0 && e.state !== ES_SPAWN && e.state !== ES_LEAP && e.state !== ES_VENT && e.state !== ES_FALL) {
       e.stagger -= dt;
       if (e.state !== ES_STAGGER) setState(e, ES_STAGGER);
@@ -158,6 +168,16 @@ export function updateEnemies(sim: Simulation, dt: number) {
       case ES_STAGGER:
         speed = 0;
         break;
+      case ES_WIND:
+      case ES_SPECIAL:
+      case ES_RECOVER:
+      case ES_WALL: {
+        // special infected abilities (specials.ts): tell, action, recovery
+        mv.x = e.x; mv.z = e.z; mv.speed = 0; mv.face = false;
+        if (specialState(sim, e, dt, tAlive, mv)) continue;
+        desiredX = mv.x - e.x; desiredZ = mv.z - e.z; speed = mv.speed; faceTarget = mv.face;
+        break;
+      }
       case ES_FALL:
         // knocked down: falls, struggles and gets back up (or starts crawling)
         speed = 0;
@@ -178,7 +198,19 @@ export function updateEnemies(sim: Simulation, dt: number) {
         if (e.stateT >= wind && e.anim >= 0) {
           // resolve hit once
           e.anim = -1 - e.anim;
-          if (tAlive) {
+          if (e.type === EnemyType.Aberration) {
+            // a wide horizontal sweep of the long arms: everyone in the arc in front is hit
+            const R = def.reach * prof.reach + PLAYER_RADIUS + 0.2;
+            for (const p of sim.players.values()) {
+              if (p.state !== PS_ALIVE || Math.abs(p.y - e.y) > 2.2) continue;
+              const dx = p.x - e.x, dz = p.z - e.z, d = Math.hypot(dx, dz);
+              if (d > R) continue;
+              let a = Math.atan2(dx, dz) - e.yaw;
+              while (a > Math.PI) a -= Math.PI * 2;
+              while (a < -Math.PI) a += Math.PI * 2;
+              if (d < 0.9 || Math.abs(a) <= SPECIALS.aberration.sweepArc) sim.damagePlayer(p, def.damage * prof.dmg * lateDamageMult(sim.round), e.x, e.z);
+            }
+          } else if (tAlive) {
             const d = Math.hypot(tAlive.x - e.x, tAlive.z - e.z);
             if (d <= def.reach * prof.reach + PLAYER_RADIUS + 0.35 && Math.abs(tAlive.y - e.y) < 2.2) {
               sim.damagePlayer(tAlive, (def.damage * prof.dmg) * lateDamageMult(sim.round), e.x, e.z);
@@ -328,11 +360,12 @@ export function updateEnemies(sim: Simulation, dt: number) {
         const dx = tAlive.x - e.x, dz = tAlive.z - e.z;
         const dist = Math.hypot(dx, dz);
         const dy = tAlive.y - e.y;
-        speed = injuredSpeed(e, e.speed);
+        speed = injuredSpeed(e, e.speed) * (lured ? SPECIALS.screamer.lureSpeed : 1);
         const mobile = legsLost(e.severed) === 0 && feetLost(e.severed) === 0 && !e.crawling;
-        // attack
+        // attack (a Desmembrado ready to grab, or an Aracnídeo on the ceiling, does not swing)
         const reach = def.reach * attackProfile(e).reach + PLAYER_RADIUS;
-        if (dist < reach && Math.abs(dy) < 2.0 && e.attackCd <= 0) {
+        const holdsOff = (e.type === EnemyType.Dismembered && e.specialCd <= 0) || e.surf === 2 || seeksWall(sim, e);
+        if (dist < reach && Math.abs(dy) < 2.0 && e.attackCd <= 0 && !holdsOff) {
           if (e.type === EnemyType.Boss) { setState(e, ES_SLAM); }
           else { setState(e, ES_ATTACK); sim.events.push({ e: 'attack', id: e.id }); }
           speed = 0;
@@ -388,6 +421,11 @@ export function updateEnemies(sim: Simulation, dt: number) {
           }
           if (dist < 6) speed *= 1.2;
         }
+        if (isSpecial(e.type)) {
+          mv.x = wx; mv.z = wz; mv.speed = speed; mv.face = false;
+          if (specialChase(sim, e, tAlive, dist, dy, mv)) { speed = 0; break; }
+          wx = mv.x; wz = mv.z; speed = mv.speed;
+        }
         desiredX = wx - e.x; desiredZ = wz - e.z;
         // stuck: start over from an entry near the target (it has to break in again if the planks are up)
         if (sim.time - e.lastProgress > 9 && dist > 14 && e.type !== EnemyType.Boss && sim.map.entries.length) {
@@ -423,7 +461,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
       const b = buckets.get((cz + oz) * W + cx + ox);
       if (!b) continue;
       for (const o of b) {
-        if (o === e || o.dead || o.state === ES_VENT) continue;
+        if (o === e || o.dead || o.state === ES_VENT || Math.abs(o.y - e.y) > 1.5) continue;
         const ddx = e.x - o.x, ddz = e.z - o.z;
         const rr = def.radius + ENEMY_DEFS[o.type].radius;
         const d2 = ddx * ddx + ddz * ddz;
@@ -443,6 +481,17 @@ export function updateEnemies(sim: Simulation, dt: number) {
     e.vz += (tvz - e.vz) * k;
     e.x += e.vx * dt;
     e.z += e.vz * dt;
+    if (e.surf === 2) {
+      // on the ceiling: walls stop it, furniture below does not
+      const body = { x: e.x, y: e.y - def.height, z: e.z };
+      sim.world.collide(body, 0.4, def.height);
+      e.x = body.x; e.z = body.z;
+      const c = sim.world.ceilAt(e.x, e.z);
+      if (c > 0 && c - sim.world.floorAt(e.x, e.z) >= 1.9) e.y = c;
+      else { e.surf = 0; e.y = Math.max(sim.world.floorAt(e.x, e.z), e.y - 1); e.vy = 0; } // no ceiling to hold on to: lets go
+      if (Math.hypot(e.vx, e.vz) > 0.3) e.yaw = angleTo(e.yaw, Math.atan2(e.vx, e.vz), SPEED.turnRate * dt);
+      continue;
+    }
     sim.world.collide(e, e.type === EnemyType.Boss ? 0.85 : Math.min(def.radius, 0.6), def.height);
     // don't overlap players
     for (const p of sim.players.values()) {
@@ -466,6 +515,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
     else if (Math.hypot(e.vx, e.vz) > 0.3) e.yaw = angleTo(e.yaw, Math.atan2(e.vx, e.vz), turn);
   }
 
+  checkHolds(sim);
   // boss hazards (falling debris)
   for (let i = sim.hazards.length - 1; i >= 0; i--) {
     const h = sim.hazards[i];

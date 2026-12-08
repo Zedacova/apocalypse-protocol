@@ -65,8 +65,8 @@ export function handsLost(sev: number) { return ((sev & HAND_L) ? 1 : 0) + ((sev
 /** Which parts each creature can lose, and how much its limbs resist (armour, mass). */
 export function severable(type: EnemyType, p: number): boolean {
   if (!PARTS[p].sever) return false;
-  if (type === EnemyType.Boss) return false;
-  if (type === EnemyType.Brute) return p >= Part.UpperArmL && p <= Part.HandR;
+  if (type === EnemyType.Boss || type === EnemyType.Parasite) return false;
+  if (type === EnemyType.Brute || type === EnemyType.Dismembered) return p >= Part.UpperArmL && p <= Part.HandR;
   return true;
 }
 export function partResist(type: EnemyType, p: number): number {
@@ -111,6 +111,23 @@ export const ENEMY_DIMS: Record<number, BodyDims> = {
   [EnemyType.Crawler]: { thigh: 0.38, shin: 0.38, torso: 0.58, neck: 0.1, head: 0.25, upperArm: 0.42, foreArm: 0.45, shoulderW: 0.42, hipW: 0.22, torsoW: 0.38, torsoD: 0.24, limbW: 0.12, armW: 0.1, headW: 0.23 },
   [EnemyType.Hunter]: { thigh: 0.47, shin: 0.48, torso: 0.58, neck: 0.08, head: 0.25, upperArm: 0.32, foreArm: 0.33, shoulderW: 0.4, hipW: 0.2, torsoW: 0.36, torsoD: 0.2, limbW: 0.13, armW: 0.1, headW: 0.22 },
   [EnemyType.Boss]: { thigh: 0.8, shin: 0.8, torso: 1.25, neck: 0.12, head: 0.42, upperArm: 0.75, foreArm: 0.82, shoulderW: 1.45, hipW: 0.62, torsoW: 1.25, torsoD: 0.78, limbW: 0.44, armW: 0.42, headW: 0.42 },
+  // ---- special infected
+  /** Inchado: barrel of a body on short legs, small head sunk between the shoulders */
+  [EnemyType.Bloater]: { thigh: 0.44, shin: 0.42, torso: 0.72, neck: 0.05, head: 0.26, upperArm: 0.32, foreArm: 0.31, shoulderW: 0.72, hipW: 0.38, torsoW: 0.94, torsoD: 0.84, limbW: 0.21, armW: 0.16, headW: 0.26, hand: 0.2 },
+  /** Gritador: stretched neck, oversized skull and jaw, thin body */
+  [EnemyType.Screamer]: { thigh: 0.48, shin: 0.48, torso: 0.52, neck: 0.3, head: 0.33, upperArm: 0.35, foreArm: 0.36, shoulderW: 0.36, hipW: 0.18, torsoW: 0.3, torsoD: 0.18, limbW: 0.1, armW: 0.08, headW: 0.27, hand: 0.22 },
+  /** Aberração: tall, arms nearly twice a man's, huge hands */
+  [EnemyType.Aberration]: { thigh: 0.62, shin: 0.62, torso: 0.66, neck: 0.14, head: 0.27, upperArm: 0.8, foreArm: 0.84, shoulderW: 0.52, hipW: 0.22, torsoW: 0.36, torsoD: 0.22, limbW: 0.12, armW: 0.1, headW: 0.22, hand: 0.44 },
+  /** Espectro: skeletal and long-limbed */
+  [EnemyType.Spectre]: { thigh: 0.56, shin: 0.58, torso: 0.6, neck: 0.16, head: 0.25, upperArm: 0.44, foreArm: 0.48, shoulderW: 0.34, hipW: 0.16, torsoW: 0.26, torsoD: 0.15, limbW: 0.08, armW: 0.065, headW: 0.2, hand: 0.3 },
+  /** Hospedeiro: swollen back and belly full of parasites */
+  [EnemyType.Host]: { thigh: 0.45, shin: 0.44, torso: 0.62, neck: 0.08, head: 0.26, upperArm: 0.33, foreArm: 0.33, shoulderW: 0.5, hipW: 0.24, torsoW: 0.6, torsoD: 0.52, limbW: 0.15, armW: 0.12, headW: 0.24, hand: 0.2 },
+  /** Aracnídeo: spider-length limbs on a small torso */
+  [EnemyType.Arachnid]: { thigh: 0.55, shin: 0.6, torso: 0.55, neck: 0.1, head: 0.24, upperArm: 0.58, foreArm: 0.62, shoulderW: 0.4, hipW: 0.26, torsoW: 0.34, torsoD: 0.2, limbW: 0.08, armW: 0.075, headW: 0.22, hand: 0.24 },
+  /** Desmembrado: enormous broken arms, withered legs dragging behind */
+  [EnemyType.Dismembered]: { thigh: 0.36, shin: 0.34, torso: 0.62, neck: 0.1, head: 0.27, upperArm: 0.68, foreArm: 0.72, shoulderW: 0.44, hipW: 0.2, torsoW: 0.38, torsoD: 0.22, limbW: 0.1, armW: 0.11, headW: 0.25, hand: 0.34 },
+  /** Parasita: a small many-legged thing */
+  [EnemyType.Parasite]: { thigh: 0.14, shin: 0.16, torso: 0.3, neck: 0.04, head: 0.12, upperArm: 0.16, foreArm: 0.18, shoulderW: 0.2, hipW: 0.14, torsoW: 0.2, torsoD: 0.16, limbW: 0.05, armW: 0.045, headW: 0.13, hand: 0.07 },
 };
 
 /**
@@ -151,6 +168,9 @@ export function enemyDims(type: EnemyType, build: Build = Build.Standard): BodyD
 // ------------------------------------------------------------------ pose → capsules
 
 export const POSE_STAND = 0, POSE_PRONE = 1, POSE_QUAD = 2;
+/** Aracnídeo on the ceiling (the quadruped layout upside down, hanging from its root) and climbing a wall
+ *  (the quadruped layout turned head-up, belly against the wall in front of it). */
+export const POSE_CEIL = 3, POSE_WALL = 4;
 
 /** Capsule list: 7 floats per part (ax, ay, az, bx, by, bz, radius), in the creature's local frame (+Z forward, +X left). */
 export type Capsules = Float32Array;
@@ -170,6 +190,23 @@ export function localCapsules(type: EnemyType, pose: number, armsUp: boolean, bu
   const key = `${type}|${pose}|${armsUp ? 1 : 0}|${build}`;
   const hit = cache.get(key);
   if (hit) return hit;
+  if (pose === POSE_CEIL || pose === POSE_WALL) {
+    // the same body as on the floor, turned: x,y,z -> -x,-y,z (rotated half a turn about the forward axis)
+    // or x,y,z -> x,z,-y (tipped back a quarter turn: forward becomes up, the back faces away from the wall)
+    const q = localCapsules(type, POSE_QUAD, false, build);
+    const out = new Float32Array(q.length);
+    const n = PART_COUNT * 2 + 1;
+    for (let i = 0; i < n; i++) {
+      const k = i < PART_COUNT * 2 ? Math.floor(i / 2) * 7 + (i % 2) * 3 : PART_COUNT * 7;
+      const x = q[k], y = q[k + 1], z = q[k + 2];
+      if (pose === POSE_CEIL) { out[k] = -x; out[k + 1] = -y; out[k + 2] = z; }
+      else { out[k] = x; out[k + 1] = z; out[k + 2] = -y; }
+    }
+    for (let p = 0; p < PART_COUNT; p++) out[p * 7 + 6] = q[p * 7 + 6];
+    out[PART_COUNT * 7 + 3] = q[PART_COUNT * 7 + 3];
+    cache.set(key, out);
+    return out;
+  }
   const d = enemyDims(type, build);
   const hand = d.hand ?? d.armW * 1.4;
   const headR = Math.max(ENEMY_DEFS[type].headR, d.head * 0.72) * 1.08;
@@ -212,7 +249,7 @@ export function localCapsules(type: EnemyType, pose: number, armsUp: boolean, bu
     }
   } else {
     // body (nearly) horizontal: prone after a fall, crawling on the arms, or the quadruped crawler
-    const hipY = pose === POSE_QUAD ? 0.62 : 0.28;
+    const hipY = pose === POSE_QUAD ? Math.min(0.62, (d.thigh + d.shin) * 0.82) : 0.28;
     const rise = pose === POSE_QUAD ? 0.06 : 0.1;
     const abTop = [0, hipY + rise * 0.45, d.torso * 0.45];
     const chTop = [0, hipY + rise, d.torso];

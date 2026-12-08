@@ -6,7 +6,7 @@ import { zombieDance } from '../../shared/dances';
 import type { MapData } from '../../shared/mapgen';
 import {
   EF_CRAWLING, EF_LIMP, EF_MARKED, EF_PHASE2, EF_PHASE3, EF_RUNNER, ES_ATTACK, ES_CHARGE, ES_FALL, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER,
-  ES_THROW, ES_VENT, FALL_CRAWL, ES_BREACH, ES_TEAR, ES_CLIMB,
+  ES_THROW, ES_VENT, FALL_CRAWL, ES_BREACH, ES_TEAR, ES_CLIMB, ES_SPECIAL, ES_WIND,
 } from '../../shared/protocol';
 import { Rng } from '../../shared/rng';
 import type { World } from '../../shared/world';
@@ -17,6 +17,8 @@ import { Ragdoll, joint, partLayout, resetPose, rigFromClone, type JointName, ty
 import { MarkOutlines } from './outline';
 import { danceClip, poseDance } from './dance';
 import { buildZombie, type ZombieSpec } from './zombieModel';
+import { EXTRA, HOST_BULGES, SPECIAL_EYES, buildSpecial } from './specialModels';
+import { isLowType, isSpecialType, newSpecialState, specialAction, specialBase, specialStride, type SpecialState } from './specialAnim';
 
 /** sickly greens, teals and pale cyans (low-poly palette) */
 const SKINS = [0x8fbf7a, 0x6fae9c, 0x9cc9bf, 0xa9c17d, 0x93a88e, 0x5d9a8e, 0xb3cfc3, 0x7fa86c];
@@ -37,7 +39,7 @@ interface View {
   layout: PartLayout[];
   phase: number;
   speed: number;
-  lastX: number; lastZ: number;
+  lastX: number; lastY: number; lastZ: number;
   state: number;
   stateT: number;
   flags: number;
@@ -70,7 +72,12 @@ interface View {
   prev: Float32Array;
   posed: boolean;
   animAcc: number;
+  /** animation memory of the special infected */
+  sp: SpecialState;
 }
+
+/** The Aberração's arm stretched out to a survivor (or to where it missed). */
+interface Lash { id: number; mesh: THREE.Mesh; x: number; z: number; p: number; t: number }
 
 export class EnemyViews {
   readonly group = new THREE.Group();
@@ -79,6 +86,11 @@ export class EnemyViews {
   private templates = new Map<string, { root: THREE.Group; dims: RigDims }>();
   private eyeMats: Record<number, THREE.MeshBasicMaterial>;
   private shadowGeo: THREE.PlaneGeometry;
+  private lashGeo: THREE.BufferGeometry;
+  private lashMat: THREE.Material;
+  private lashes: Lash[] = [];
+  /** dead Inchados swelling up before they burst */
+  private swelling: { id: number; v: View; t: number }[] = [];
   private shadowMat: THREE.MeshBasicMaterial;
   readonly decals: BoneDecals;
   readonly pieces: LimbPieces;
@@ -87,6 +99,8 @@ export class EnemyViews {
   readonly marks = new MarkOutlines();
   private splatBudget = 0;
   onGrowl: ((v: { id: number; type: number; x: number; y: number; z: number }) => void) | null = null;
+  /** a special infected changed state (its tells are heard: inhale, creak, hiss...) */
+  onState: ((v: { id: number; type: number; state: number; prev: number; x: number; y: number; z: number }) => void) | null = null;
 
   constructor(private M: Materials, private world: World, private fx: Effects, private map: MapData) {
     this.eyeMats = {
@@ -97,6 +111,18 @@ export class EnemyViews {
       [EnemyType.Hunter]: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.5, 0.25, 0.15), toneMapped: false }),
       [EnemyType.Boss]: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.5, 1.6, 0.3), toneMapped: false }),
     };
+    for (const [t, c] of Object.entries(SPECIAL_EYES)) this.eyeMats[+t] = new THREE.MeshBasicMaterial({ color: new THREE.Color(c[0], c[1], c[2]), toneMapped: false });
+    this.lashGeo = new THREE.CylinderGeometry(0.035, 0.07, 1, 6, 4, true).translate(0, 0.5, 0).rotateX(Math.PI / 2);
+    {
+      // knotted, wet sinew: a lumpy tube
+      const pa = this.lashGeo.attributes.position;
+      for (let i = 0; i < pa.count; i++) {
+        const k = 1 + Math.sin(pa.getZ(i) * 31) * 0.25;
+        pa.setX(i, pa.getX(i) * k); pa.setY(i, pa.getY(i) * k);
+      }
+      this.lashGeo.computeVertexNormals();
+    }
+    this.lashMat = new THREE.MeshStandardMaterial({ color: 0x7a4a44, roughness: 0.45, metalness: 0, flatShading: true });
     this.shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     this.shadowMat = new THREE.MeshBasicMaterial({ map: M.sprites.glow, color: 0x000000, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.NormalBlending });
     this.shadowMat.onBeforeCompile = (sh) => {
@@ -141,6 +167,7 @@ export class EnemyViews {
     const mats = { body: this.M.facetBody, eyes: this.eyeMats[type] };
     let rig: Rig;
     const hw = d.headW, hh = d.head;
+    if (isSpecialType(type)) return { root: buildSpecial(type, z, d, mats).root, dims: d };
     switch (type) {
       case EnemyType.Brute: {
         Object.assign(z, { skin: 0x4f7d5c, shirt: null, legs: 'torn', pants: 0x26282a, shoes: 0x1a1a1a, muscle: 1, ribs: false, gut: false, hair: 0, deform: 0.4, gape: 1.15 });
@@ -261,7 +288,9 @@ export class EnemyViews {
       v.hpFrac = hp / 1000;
       if (state !== v.state) {
         if (v.state === ES_FALL) v.sinceFall = 0;
+        const prev = v.state;
         v.state = state; v.stateT = 0;
+        if (isSpecialType(v.type)) this.onState?.({ id, type: v.type, state, prev, x, y, z });
       }
       v.flags = flags;
       // limbs lost while we were not looking (late join / missed events)
@@ -281,9 +310,10 @@ export class EnemyViews {
       v.root.position.set(x, y, z);
       v.root.rotation.y = yaw;
       const dist = Math.hypot(x - cam.x, z - cam.z);
-      const sp = Math.hypot(x - v.lastX, z - v.lastZ) / Math.max(dt, 1e-4);
+      // (climbing a wall counts as moving: the Aracnídeo's legs keep going)
+      const sp = Math.hypot(x - v.lastX, z - v.lastZ, isSpecialType(v.type) ? y - v.lastY : 0) / Math.max(dt, 1e-4);
       v.speed += (Math.min(sp, 12) - v.speed) * Math.min(1, dt * 8);
-      v.lastX = x; v.lastZ = z;
+      v.lastX = x; v.lastY = y; v.lastZ = z;
       v.stateT += dt;
       v.sinceFall += dt;
       v.root.visible = state !== ES_VENT || v.stateT < 0.3;
@@ -305,6 +335,7 @@ export class EnemyViews {
     for (const [id, v] of this.views) {
       if (!v.seen) { this.disposeView(v); this.views.delete(id); this.decals.removeOwner(id); }
     }
+    this.updateSwelling(dt);
     for (let i = this.ragdolls.length - 1; i >= 0; i--) {
       const { r, id } = this.ragdolls[i];
       r.update(dt);
@@ -336,11 +367,11 @@ export class EnemyViews {
       }
     }
     const v: View = {
-      id, type, rig, root, shadow, layout: partLayout(rig.dims), phase: Math.random() * 6, speed: 0, lastX: x, lastZ: z, state, stateT: 0, flags: 0, variant,
+      id, type, rig, root, shadow, layout: partLayout(rig.dims), phase: Math.random() * 6, speed: 0, lastX: x, lastY: 0, lastZ: z, state, stateT: 0, flags: 0, variant,
       seen: true, spawnKind, spawnNx: snx, spawnNz: snz, cores, hpFrac: 1, growl: Math.random() * 3,
       severed: 0, wounds: 0, chunks: 0, craters: 0, bleeders: [], spurts: [], drip: Math.random(),
       flinch: 0, flinchSide: 0, flinchHead: 0, flinchHeadSide: 0, armFlinchL: 0, armFlinchR: 0, legFlinch: 0, legSide: 1, lastPart: -1, sinceFall: 9, jawOpen: (rig.root.userData.jawOpen as number | undefined) ?? 0,
-      prev: new Float32Array(JOINTS.length * 3 + 2), posed: false, animAcc: 0, meshes: [], detailOn: true,
+      prev: new Float32Array(JOINTS.length * 3 + 2), posed: false, animAcc: 0, meshes: [], detailOn: true, sp: newSpecialState(),
     };
     rig.root.traverse((o) => { if (o instanceof THREE.Mesh && o.castShadow) v.meshes.push(o); });
     this.views.set(id, v);
@@ -490,7 +521,8 @@ export class EnemyViews {
     const armR = !(sev & (bit(Part.UpperArmR) | bit(Part.ForeArmR)));
     const wl = (p: number) => woundLevel(v.wounds, p);
     const sp = v.speed;
-    const stride = v.type === EnemyType.Boss ? 0.9 : v.type === EnemyType.Brute ? 1.1 : crawling ? 0.5 : limp ? 0.75 : 1.6;
+    const special = isSpecialType(v.type);
+    const stride = special ? specialStride(v.type) : v.type === EnemyType.Boss ? 0.9 : v.type === EnemyType.Brute ? 1.1 : crawling ? 0.5 : limp ? 0.75 : 1.6;
     v.phase += dt * (sp / stride) * Math.PI * (v.type === EnemyType.Boss ? 0.8 : 1);
     const ph = v.phase;
     const amp = Math.min(1, sp / (crawling ? 0.6 : 2.5));
@@ -625,7 +657,11 @@ export class EnemyViews {
       J.thighL.rotation.x = 0.05 + Math.sin(now * 0.008) * 0.1; J.thighR.rotation.x = 0.1;
     };
 
-    const standingType = v.type !== EnemyType.Crawler;
+    const standingType = v.type !== EnemyType.Crawler && !isLowType(v.type);
+    const sctx = special ? {
+      type: v.type, J: J as unknown as Record<string, THREE.Group>, root: r.root, d, state: v.state, t, ph, amp, speed: sp, flags: v.flags, id: v.id, now, dt,
+      wind: this.windup(v.type), armL, armR, holding: v.state === ES_SPECIAL && this.holders.has(v.id), st: v.sp, walk: () => (limp ? limpWalk() : walk()),
+    } : null;
     if (v.state === ES_FALL && standingType) {
       // knockdown: buckle -> lie & struggle -> push up -> stand (or keep crawling)
       const willCrawl = crawling;
@@ -655,6 +691,8 @@ export class EnemyViews {
         if (limp) limpWalk(); else walk();
         J.spine.rotation.x += 0.35;
       }
+    } else if (sctx && !(crawling && !isLowType(v.type))) {
+      specialBase(sctx);
     } else if (v.type === EnemyType.Crawler) {
       quadCrawl();
     } else if (crawling) {
@@ -679,7 +717,7 @@ export class EnemyViews {
 
     // ---------------- actions
     const def = ENEMY_DEFS[v.type];
-    switch (v.state) {
+    if (sctx && v.state !== ES_FALL && specialAction(sctx)) { /* the special's own pose */ } else switch (v.state) {
       case ES_SPAWN: {
         const dur = v.type === EnemyType.Boss ? 3 : 1.5;
         const k = Math.min(1, t / dur);
@@ -881,7 +919,8 @@ export class EnemyViews {
     // ---------------- smooth transitions: every joint eases towards the new target pose
     const P = v.prev;
     const slow = v.state === ES_FALL || v.sinceFall < 0.6;
-    const rate = slow ? 7 : v.state === ES_ATTACK || v.state === ES_LEAP || v.state === ES_TEAR ? 24 : 15;
+    const quick = v.state === ES_ATTACK || v.state === ES_LEAP || v.state === ES_TEAR || (special && (v.state === ES_SPECIAL || v.state === ES_WIND));
+    const rate = slow ? 7 : quick ? 24 : 15;
     const kb = v.posed ? 1 - Math.exp(-dt * rate) : 1;
     for (let i = 0; i < JOINTS.length; i++) {
       const o = J[JOINTS[i]].rotation;
@@ -937,6 +976,14 @@ export class EnemyViews {
 
   /** Seconds since the game was lost (zombies dance), or null while the game is on. */
   partyTime: number | null = null;
+
+  /** Attack wind-up of a creature this round (the same numbers the simulation uses). */
+  private windup(type: EnemyType) {
+    return ENEMY_DEFS[type].windup * aggression(this.round).windup;
+  }
+
+  /** creatures holding a survivor right now (from the players' snapshot), set by the game every frame */
+  holders = new Set<number>();
 
   getView(id: number) {
     return this.views.get(id);
@@ -1019,6 +1066,10 @@ export class EnemyViews {
       for (let k = 0; k < 4; k++) this.fx.gibs(v.root.position.x, v.root.position.y + 1 + k * 0.6, v.root.position.z, 14, 7);
     }
     if (v.state === ES_VENT && !v.root.visible) { v.root.removeFromParent(); this.decals.removeOwner(id); return; }
+    // the Inchado does not fall: it staggers, kneels and swells until it bursts (the server's 'burst' ends it)
+    if (v.type === EnemyType.Bloater) { this.swelling.push({ id, v, t: 0 }); return; }
+    // the Hospedeiro's parasites have torn their way out
+    if (v.type === EnemyType.Host) for (let i = 0; i < HOST_BULGES; i++) (J as unknown as Record<string, THREE.Group>)[EXTRA.bulge + i]?.scale.setScalar(0.001);
     // the last hit decides how the body is thrown: head snaps back, legs get swept
     if (part === Part.Head) imp.y += 1;
     if (part >= Part.ThighL) imp.y -= 0.5;
@@ -1027,6 +1078,81 @@ export class EnemyViews {
     this.ragdolls.push({ r: rd, id });
     // blood pool where it falls
     setTimeout(() => this.fx.splat(rd.pos[0], rd.pos[2], 1.2 + Math.random() * 0.8), 700);
+  }
+
+  // ------------------------------------------------------------------ special deaths and abilities
+
+  private updateSwelling(dt: number) {
+    for (let i = this.swelling.length - 1; i >= 0; i--) {
+      const w = this.swelling[i];
+      w.t += dt;
+      const J = w.v.rig.joints, d = w.v.rig.dims, legH = d.thigh + d.shin;
+      const k = Math.min(1, w.t / 0.8), q = Math.sin(w.t * 45) * 0.05 * k;
+      // buckles to its knees, arms out, the belly stretching and heaving (a clear "get away" moment)
+      J.hips.position.y = legH * (1 - 0.42 * Math.min(1, w.t * 3));
+      J.thighL.rotation.set(-1.3 * Math.min(1, w.t * 3), 0, 0.2); J.thighR.rotation.set(-1.3 * Math.min(1, w.t * 3), 0, -0.2);
+      J.kneeL.rotation.x = J.kneeR.rotation.x = 2.1 * Math.min(1, w.t * 3);
+      J.spine.rotation.set(-0.35 * k + q, 0, q);
+      J.neck.rotation.x = -0.7 * k; J.jaw.rotation.x = 0.4 + 0.7 * k;
+      J.shoulderL.rotation.set(-0.5, 0, 0.9 + q * 3); J.shoulderR.rotation.set(-0.5, 0, -0.9 - q * 3);
+      const b = (J as unknown as Record<string, THREE.Group>)[EXTRA.belly];
+      if (b) { const g = 1 + 0.75 * k * k; b.scale.set(g + q, g - q, g + q * 0.5); }
+      if (w.t > 2.5) this.endSwell(i); // the burst never came (missed packet): it just collapses
+    }
+  }
+
+  private endSwell(i: number) {
+    const w = this.swelling[i];
+    this.swelling.splice(i, 1);
+    w.v.root.removeFromParent();
+    this.decals.removeOwner(w.id);
+  }
+
+  /** An Inchado burst at (x, z): removes its swollen body. */
+  burst(x: number, z: number) {
+    let best = -1, bd = 3;
+    for (let i = 0; i < this.swelling.length; i++) {
+      const p = this.swelling[i].v.root.position;
+      const dd = Math.hypot(p.x - x, p.z - z);
+      if (dd < bd) { bd = dd; best = i; }
+    }
+    if (best >= 0) this.endSwell(best);
+  }
+
+  /** The Aberração's arm shot out towards (x, z); `p` is the survivor it caught (-1: missed). */
+  lash(id: number, x: number, z: number, p: number) {
+    const mesh = new THREE.Mesh(this.lashGeo, this.lashMat);
+    mesh.castShadow = false;
+    mesh.visible = false;
+    this.group.add(mesh);
+    this.lashes.push({ id, mesh, x, z, p, t: 0 });
+  }
+
+  /** Lashes follow the reaching hand and the caught survivor (positions from the game). */
+  updateLashes(dt: number, playerPos: (id: number) => THREE.Vector3 | null) {
+    const from = new THREE.Vector3(), to = new THREE.Vector3();
+    for (let i = this.lashes.length - 1; i >= 0; i--) {
+      const l = this.lashes[i];
+      l.t += dt;
+      const v = this.views.get(l.id);
+      const held = l.p >= 0 && this.holders.has(l.id);
+      const life = l.p >= 0 ? (held || l.t < 0.5 ? 3 : 0) : 0.45;
+      if (!v || l.t > life || l.t > 3) { l.mesh.removeFromParent(); this.lashes.splice(i, 1); continue; }
+      const J = v.rig.joints;
+      const hand = J.wristR.scale.x > 0.01 ? J.wristR : J.wristL;
+      hand.updateWorldMatrix(true, false);
+      hand.getWorldPosition(from);
+      const pp = l.p >= 0 ? playerPos(l.p) : null;
+      if (pp) to.copy(pp).setY(pp.y - 0.4); else to.set(l.x, from.y, l.z);
+      // shoots out over the arm's travel time, snaps back when it misses
+      const out = Math.min(1, l.t / 0.3) * (l.p < 0 ? Math.max(0, 1 - Math.max(0, l.t - 0.3) / 0.15) : 1);
+      const len = from.distanceTo(to) * out;
+      if (len < 0.05) { l.mesh.visible = false; continue; }
+      l.mesh.visible = true;
+      l.mesh.position.copy(from);
+      l.mesh.lookAt(to);
+      l.mesh.scale.set(1, 1, len);
+    }
   }
 
   count() { return this.views.size; }

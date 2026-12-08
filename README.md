@@ -126,14 +126,21 @@ e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
 
 ## Mapas e barricadas
 
-- **Mapas maiores:** a instalação tem 104×104 células (antes 68×68): em média 30 salas (antes 18), 2,4 vezes mais
-  área de chão, mais portas, corredores largos e rotas alternativas. Detalhes em `docs/VALIDACAO-BALANCEAMENTO.md`.
+- **Mapas amplos e abertos:** a instalação tem 128×128 células de 2 m (o gerador original tinha 68×68): em média
+  37 salas com o dobro do tamanho de antes (552 m² em média; salões de 600 a 1 400 m²) e pé-direito mais alto
+  (9–10 m nos salões, média de 7 m). Cada mapa tem um **Grande Átrio** (nave central com anel de colunas em volta de
+  um monumento em ruínas), salões com grade de pilares, depósitos e garagens com vãos industriais, pátios e
+  mezaninos. Os corredores estreitos viraram galerias de 3–4 células; portas e passagens têm 3 a 5 células (6–10 m);
+  quando duas salas se abrem uma para a outra, a parede entre elas vira uma **colunata** e as duas viram um só
+  ambiente. Os obstáculos ficam soltos no meio das salas, longe das paredes e sem encostar um no outro, para dar a
+  volta neles fugindo da horda; salas grandes têm luzes penduradas, mais lâmpadas queimadas e um canto escuro.
+  Detalhes e medições em `docs/VALIDACAO-BALANCEAMENTO.md`.
 - **Sala inicial preservada:** o gerador original continua rodando com a mesma semente; a sala inicial dele (tamanho,
   nome, piso, paredes, portas e preços, armas de parede, móveis, decoração, luzes e as duas aberturas) é copiada
   intacta para o mapa expandido, e as salas novas se ligam nas portas originais. Um teste compara as duas, campo a
   campo, em 25 sementes.
 - **Entradas com barricadas:** os zumbis surgem no fundo escuro de passagens estreitas abertas nas paredes (em média
-  65 por mapa, viradas para os quatro lados; 2 na área inicial), fechadas por 6 tábuas pregadas numa moldura. Eles
+  113 por mapa, viradas para os quatro lados; 2 na área inicial), fechadas por 6 tábuas pregadas numa moldura. Eles
   andam até as tábuas, arrancam uma por golpe (intacta → danificada → muito danificada → destruída), passam pela
   abertura e caçam os jogadores. Com 3 tábuas ou menos eles alcançam quem estiver colado na abertura pelas frestas.
   Tiros passam pelas frestas.

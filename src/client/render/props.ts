@@ -124,6 +124,18 @@ function template(kind: string, M: Materials): Part[] {
       add(M.concreteProp, box(1.9, 0.25, 0.62, 0, 0.125, 0), box(1.9, 0.75, 0.24, 0, 0.62, 0), place(new THREE.CylinderGeometry(0.3, 0.3, 1.9, 4, 1), 0, 0.42, 0, 0, 0, Math.PI / 2));
       add(M.hazard, box(1.92, 0.12, 0.26, 0, 0.9, 0));
       break;
+    case 'monument': {
+      // the atrium's ruined memorial: a stepped plinth, a cracked pylon broken at the top and a rusted
+      // ring frame that once held the facility's emblem, with its fallen pieces around the base
+      add(M.concreteProp,
+        box(3.7, 0.35, 3.7, 0, 0.175, 0), box(3.0, 0.35, 3.0, 0, 0.525, 0), box(2.2, 0.3, 2.2, 0, 0.85, 0),
+        box(0.9, 2.4, 0.9, 0, 2.2, 0), box(0.8, 0.9, 0.8, 0.08, 3.75, 0.05, 0.12, 0.3, -0.18),
+        box(0.7, 0.45, 0.55, 1.15, 1.2, 0.95, 0.5, 0.6, 0.3), box(0.55, 0.35, 0.5, -1.25, 1.12, -0.8, -0.3, 1.1, 0.4));
+      const ring = new THREE.TorusGeometry(1.45, 0.07, 6, 28, Math.PI * 1.55);
+      add(M.rust, place(ring, 0, 2.75, 0, 0, 0, 0.45), cyl(0.05, 0.05, 2.9, 6, 0, 2.75, 0, 0, 0, Math.PI / 2 + 0.35));
+      add(M.hazard, box(2.24, 0.08, 2.24, 0, 1.02, 0));
+      break;
+    }
     case 'lamppost':
       add(M.darkMetal, cyl(0.07, 0.1, 5, 8, 0, 2.5, 0), box(0.06, 0.06, 1.0, 0, 4.9, 0.45), box(0.4, 0.12, 0.25, 0, 4.85, 0.9));
       break;

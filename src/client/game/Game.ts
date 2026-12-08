@@ -316,7 +316,7 @@ export class Game {
     switch (r.type) {
       case 'corridor': case 'stairwell': return 'corridor';
       case 'tunnel': return 'tunnel';
-      case 'hall': case 'depot': case 'garage': return 'hall';
+      case 'hall': case 'depot': case 'garage': case 'atrium': return 'hall';
       case 'small': case 'secret': return 'small';
     }
     const area = r.w * r.h * CELL * CELL;

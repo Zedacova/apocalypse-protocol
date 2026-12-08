@@ -63,6 +63,53 @@ Constantes em `BARRICADE` (`src/shared/balance.ts`); comportamento em `src/share
 
 A sala inicial é a mesma do gerador original, campo a campo (`tests/barricades.test.ts`, 25 sementes).
 
+### Abertura dos mapas: salas amplas, colunatas e átrio (30 sementes)
+
+Comparação com a versão anterior do mapa expandido (104×104). Medido com o gerador em 30 sementes; a sala inicial
+continua idêntica à do gerador original (`tests/barricades.test.ts`) e as novas regras têm testes próprios em
+`tests/mapExpansion.test.ts`.
+
+| | Antes (104×104) | Agora (128×128) |
+|---|---|---|
+| Salas | 28–33 (média 30) | 35–41 (média 37,5) |
+| Área de chão | 2 268 células | 5 060 células (2,2×) |
+| Área média / mediana das salas | 311 / 261 m² | 552 / 521 m² |
+| Maior sala | 837 m² | 1 441 m² (Grande Átrio ou salão) |
+| Salas com 400 m² ou mais | 8,9 | 23,2 |
+| Corredores de 2 células | 7,4 por mapa | 0 (galerias de 3–4 células) |
+| Passagens de 2 células (4 m) | 73% | 6% (só as portas originais da sala inicial) |
+| Largura média das passagens | 4,5 m | 8,8 m (portas de 3–5 células e colunatas) |
+| Pé-direito médio | 4,7 m | 7,0 m (salões 9 m, átrio 10 m) |
+| Obstáculos sólidos por célula de chão | 0,088 | 0,054 (soltos, longe das paredes) |
+| Luzes por célula de chão | 0,082 | 0,065 (penduradas, mais queimadas, um quadrante escuro) |
+| Entradas com barricada | 66 | 113 |
+| Tempo de geração | 8 ms | 11 ms |
+
+Estrutura nova:
+
+- **Colunata:** toda ligação aberta entre duas salas (fora a sala inicial) abre a parede inteira que elas
+  compartilham, com um pilar a cada 4 células (vãos de 6 m) e viga na altura do teto mais baixo menos 0,8 m.
+- **Grande Átrio** (1 ou 2 por mapa, sempre pelo menos 1): 36–44 × 32–38 m, teto de 10 m, anel de colunas
+  a 8 m das paredes formando nave e corredores laterais, monumento 2×2 células no centro.
+- **Pilares estruturais:** salões com grade a cada 4 células e faixa livre de 6 m junto às paredes; depósitos e
+  garagens grandes com grade a cada 5 células.
+- **Obstáculos:** só em células que não encostam na parede (salas com 6+ células de lado) e sem nada sólido nas 8
+  células em volta, então todo obstáculo pode ser contornado.
+- **Rotas:** 90% das salas vizinhas ganham uma ligação extra; dentro da mesma zona ela é uma passagem aberta (rota
+  de fuga gratuita), entre zonas uma porta comprável.
+
+Navegação e desempenho:
+
+- 16 zumbis colocados nas salas mais distantes de 3 mapas, com as portas abertas, alcançam um sobrevivente parado
+  no átrio (teste em `tests/mapExpansion.test.ts`); todas as entradas continuam alcançáveis (`validateMap`).
+- Campo de fluxo (Dijkstra por jogador): leitura direta das tabelas e altura de degrau só nas escadas, resultado
+  idêntico bit a bit ao anterior (300 campos comparados) e 35% mais rápido.
+- Simulação com 4 jogadores espalhados, todas as portas abertas e 28 zumbis (rodada 25): 0,46 ms → 0,85 ms por tick
+  (orçamento de 33 ms a 30 Hz).
+- Geometria fixa do mapa: 56 mil → 83 mil triângulos (piso e teto sem nada em volta viram 1 quad de 2 triângulos
+  em vez de 8). No navegador, por quadro: cerca de 470 mil triângulos e 400 chamadas de desenho na sala inicial,
+  nas duas versões; até 490 chamadas olhando o átrio.
+
 ### Progressão das barricadas (6 tábuas × 100 de vida)
 
 Tempo para quebrar = um Infectado sozinho, do surgimento até a última tábua cair (simulado).

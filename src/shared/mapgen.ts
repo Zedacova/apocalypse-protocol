@@ -23,7 +23,9 @@ export const CELL_SECRET = 3;
 export const CELL_ENTRY = 4;
 
 export type RoomType =
-  | 'start' | 'corridor' | 'small' | 'hall' | 'depot' | 'lab' | 'garage' | 'yard' | 'tunnel' | 'stairwell' | 'secret';
+  | 'start' | 'corridor' | 'small' | 'hall' | 'depot' | 'lab' | 'garage' | 'yard' | 'tunnel' | 'stairwell' | 'secret'
+  /** the great hub of an expanded map: a vast colonnaded hall around a ruined monument */
+  | 'atrium';
 
 export type Theme = 'concrete' | 'lab' | 'garage' | 'yard' | 'tunnel' | 'depot' | 'emergency';
 
@@ -129,6 +131,7 @@ const SPECS: Record<RoomType, RoomSpec> = {
   tunnel: { min: [7, 3], max: [12, 3], ceil: 4.2, theme: 'tunnel', elongated: true },
   stairwell: { min: [8, 8], max: [10, 10], ceil: 6.5, theme: 'concrete' },
   secret: { min: [4, 4], max: [4, 5], ceil: 4, theme: 'emergency' },
+  atrium: { min: [18, 16], max: [22, 19], ceil: 10, theme: 'concrete' },
 };
 
 const TYPE_WEIGHTS: [RoomType, number][] = [
@@ -147,6 +150,7 @@ const ROOM_NAMES: Record<RoomType, string[]> = {
   tunnel: ['Túnel de Drenagem', 'Duto Principal', 'Túnel Técnico'],
   stairwell: ['Mezanino', 'Plataforma de Vigia'],
   secret: ['Sala Oculta'],
+  atrium: ['Grande Átrio', 'Saguão Principal', 'Nave Central', 'Rotunda'],
 };
 
 const WALLBUY_POOL = ['ranger', 'breacher', 'stinger', 'kestrel', 'deacon', 'wasp', 'marshal'];
@@ -177,27 +181,30 @@ interface GenConfig {
 const LEGACY: GenConfig = { w: 68, h: 68, target: [15, 19], minRooms: 12, specs: SPECS, weights: TYPE_WEIGHTS, wide: 0.25, loop: 0.6 };
 
 /**
- * Expanded facility: about three times the floor area of the original one, with more rooms, larger
- * combat spaces, longer corridors, more open yards and more loops between neighbouring rooms.
+ * Expanded facility: an open survival complex, not a string of cells. Next to the original size it has
+ * about three times the floor, rooms two to three times as wide with far higher ceilings, great halls
+ * and an atrium hub, galleries instead of narrow corridors, passages 3 to 5 cells wide, colonnades in
+ * place of the walls between rooms that open onto each other, and more loops between neighbours.
  * The start room is not part of this: it comes, untouched, from the original generator.
  */
 const BIG_SPECS: Record<RoomType, RoomSpec> = {
   start: SPECS.start,
-  corridor: { min: [8, 2], max: [15, 2], ceil: 4, theme: 'concrete', elongated: true },
-  small: { min: [6, 6], max: [8, 8], ceil: 4.2, theme: 'concrete' },
-  hall: { min: [11, 11], max: [16, 14], ceil: 6.5, theme: 'concrete' },
-  depot: { min: [9, 8], max: [12, 12], ceil: 5.5, theme: 'depot' },
-  lab: { min: [7, 7], max: [11, 9], ceil: 4.2, theme: 'lab' },
-  garage: { min: [10, 9], max: [14, 12], ceil: 4.6, theme: 'garage' },
-  yard: { min: [12, 11], max: [17, 15], ceil: 0, theme: 'yard' },
-  tunnel: { min: [9, 3], max: [15, 3], ceil: 4.2, theme: 'tunnel', elongated: true },
-  stairwell: { min: [9, 9], max: [12, 11], ceil: 6.5, theme: 'concrete' },
+  corridor: { min: [9, 3], max: [14, 4], ceil: 5.4, theme: 'concrete', elongated: true },
+  small: { min: [8, 8], max: [11, 10], ceil: 5.4, theme: 'concrete' },
+  hall: { min: [14, 12], max: [19, 16], ceil: 9, theme: 'concrete' },
+  depot: { min: [11, 10], max: [15, 13], ceil: 8, theme: 'depot' },
+  lab: { min: [10, 9], max: [13, 11], ceil: 6, theme: 'lab' },
+  garage: { min: [12, 11], max: [16, 14], ceil: 7, theme: 'garage' },
+  yard: { min: [14, 13], max: [19, 17], ceil: 0, theme: 'yard' },
+  tunnel: { min: [10, 3], max: [15, 4], ceil: 5.6, theme: 'tunnel', elongated: true },
+  stairwell: { min: [11, 11], max: [14, 13], ceil: 9, theme: 'concrete' },
   secret: SPECS.secret,
+  atrium: SPECS.atrium,
 };
 const BIG_WEIGHTS: [RoomType, number][] = [
-  ['corridor', 16], ['small', 8], ['hall', 10], ['depot', 8], ['lab', 8], ['garage', 7], ['yard', 8], ['tunnel', 7], ['stairwell', 5],
+  ['corridor', 6], ['small', 6], ['hall', 12], ['depot', 9], ['lab', 8], ['garage', 8], ['yard', 8], ['tunnel', 4], ['stairwell', 6], ['atrium', 7],
 ];
-const EXPANDED: GenConfig = { w: 104, h: 104, target: [27, 32], minRooms: 23, specs: BIG_SPECS, weights: BIG_WEIGHTS, wide: 0.45, loop: 0.75 };
+const EXPANDED: GenConfig = { w: 128, h: 128, target: [34, 40], minRooms: 24, specs: BIG_SPECS, weights: BIG_WEIGHTS, wide: 0.6, loop: 0.9 };
 export const MAP_SIZE = { legacy: LEGACY.w, expanded: EXPANDED.w };
 
 /**
@@ -309,6 +316,12 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     let wgt = t[1];
     if ((parent.type === 'corridor' || parent.type === 'tunnel') && (t[0] === 'corridor' || t[0] === 'tunnel')) wgt *= 0.35;
     if (rooms.some((r) => r.type === t[0]) && (t[0] === 'yard' || t[0] === 'stairwell')) wgt *= 0.4;
+    if (t[0] === 'atrium') {
+      // one or two great hubs per map, never straight off a gallery
+      const n = rooms.filter((r) => r.type === 'atrium').length;
+      wgt *= n >= 2 ? 0 : n === 1 ? 0.25 : 1 + rooms.length / 3; // the longer a map goes without one, the likelier
+      if (parent.type === 'corridor' || parent.type === 'tunnel') wgt *= 0.5;
+    }
     return wgt;
   })[0];
   const tplCosts = new Map<string, number>();
@@ -322,9 +335,13 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       const lo = Math.min(...far.map((f) => (tc.side % 2 === 0 ? f[1] : f[0]))), hi = Math.max(...far.map((f) => (tc.side % 2 === 0 ? f[1] : f[0])));
       let other = rooms.find((r) => r.id !== st.id && far.every(([fx, fy]) => fx >= r.x && fx < r.x + r.w && fy >= r.y && fy < r.y + r.h));
       for (let tries = 0; !other && tries < 300; tries++) {
-        const type = pickType(st);
-        const spec = SPECS[type];
+        // the start room is small and its doors are fixed: when the big rooms keep colliding around it,
+        // fall back to a gallery, an office or a lab at their smallest
+        const type = tries < 150 ? pickType(st) : rng.pick(['corridor', 'small', 'lab'] as RoomType[]);
+        // last resort, for doors squeezed into a corner: the original sizes
+        const spec = tries < 220 ? SPECS[type] : LEGACY.specs[type];
         let w = rng.int(spec.min[0], spec.max[0]), h = rng.int(spec.min[1], spec.max[1]);
+        if (tries >= 100) { w = spec.min[0]; h = spec.min[1]; }
         if (spec.elongated) {
           const along = rng.int(spec.min[0], spec.max[0]);
           if (tc.side === 0 || tc.side === 2) { w = along; h = Math.max(spec.min[1], hi - lo + 1); } else { h = along; w = Math.max(spec.min[1], hi - lo + 1); }
@@ -368,12 +385,14 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     if (spec.elongated) {
       // long axis goes away from parent
       const along = rng.int(spec.min[0], spec.max[0]);
-      const across = spec.min[1];
+      // expanded maps: galleries 3 or 4 cells wide instead of 2-cell corridors
+      const across = tpl ? rng.int(spec.min[1], spec.max[1]) : spec.min[1];
       if (side === 0 || side === 2) { w = along; h = across; } else { w = across; h = along; }
       if (rng.chance(0.3)) { const t = w; w = h; h = t; } // sometimes run alongside
     }
     let x = 0, y = 0;
-    const minOv = 2;
+    // expanded maps: rooms overlap their parent along at least 4 cells, room for a wide passage
+    const minOv = tpl ? Math.min(4, side === 0 || side === 2 ? Math.min(h, parent.h) : Math.min(w, parent.w)) : 2;
     if (side === 0 || side === 2) {
       x = side === 0 ? parent.x + parent.w + 1 : parent.x - 1 - w;
       y = rng.int(parent.y - h + minOv, parent.y + parent.h - minOv);
@@ -386,7 +405,8 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     const c = connectRooms(parent, room, side);
     if (!c) { rooms.pop(); continue; }
     const narrow = parent.type === 'corridor' || parent.type === 'tunnel' || type === 'corridor' || type === 'tunnel';
-    c.open = parent.type !== 'start' && narrow && rng.chance(0.45);
+    // expanded maps open far more of their connections (they become colonnades, see below)
+    c.open = parent.type !== 'start' && (tpl ? rng.chance(narrow ? 0.6 : 0.3) : narrow && rng.chance(0.45));
     conns.push(c);
     connCount.set(parent.id, (connCount.get(parent.id) ?? 0) + 1);
     connCount.set(room.id, 1);
@@ -401,26 +421,42 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     if (side === 0 || side === 2) {
       const gx = side === 0 ? a.x + a.w : a.x - 1;
       const lo = Math.max(a.y, b.y), hi = Math.min(a.y + a.h, b.y + b.h);
-      if (hi - lo < 2) return null;
-      const width = Math.min(hi - lo, rng.chance(cfg.wide) && hi - lo >= 3 ? 3 : 2);
-      const start = rng.int(lo, hi - width);
-      for (let i = 0; i < width; i++) cells.push(idx(gx, start + i));
+      const span = passageSpan(lo, hi);
+      if (!span) return null;
+      for (let i = 0; i < span[1]; i++) cells.push(idx(gx, span[0] + i));
       axis = 'x';
     } else {
       const gy = side === 1 ? a.y + a.h : a.y - 1;
       const lo = Math.max(a.x, b.x), hi = Math.min(a.x + a.w, b.x + b.w);
-      if (hi - lo < 2) return null;
-      const width = Math.min(hi - lo, rng.chance(cfg.wide) && hi - lo >= 3 ? 3 : 2);
-      const start = rng.int(lo, hi - width);
-      for (let i = 0; i < width; i++) cells.push(idx(start + i, gy));
+      const span = passageSpan(lo, hi);
+      if (!span) return null;
+      for (let i = 0; i < span[1]; i++) cells.push(idx(span[0] + i, gy));
       axis = 'z';
     }
     return { a: a.id, b: b.id, cells, open: false, axis };
+  }
+  /** [first cell, width] of a passage along a shared wall from lo to hi (exclusive), or null. */
+  function passageSpan(lo: number, hi: number): [number, number] | null {
+    const ov = hi - lo;
+    if (!tpl) {
+      if (ov < 2) return null;
+      const width = Math.min(ov, rng.chance(cfg.wide) && ov >= 3 ? 3 : 2);
+      return [rng.int(lo, hi - width), width];
+    }
+    // expanded maps: 3 to 5 cells (6 to 10 m), off the corners when the wall is long enough
+    if (ov < 3) return null;
+    const width = Math.min(ov <= 4 ? ov : ov - 2, rng.chance(cfg.wide) ? rng.int(4, 5) : 3);
+    const inset = ov - width >= 2 ? 1 : 0;
+    return [rng.int(lo + inset, hi - width - inset), width];
   }
 
   // loops: extra connections between adjacent rooms
   const connected = new Set(conns.map((c) => key(c.a, c.b)));
   function key(a: number, b: number) { return a < b ? a + ':' + b : b + ':' + a; }
+  // rooms already joined by open passages (expanded maps open the loops inside one zone)
+  const loopUF = rooms.map((r) => r.id);
+  const loopFind = (a: number): number => (loopUF[a] === a ? a : (loopUF[a] = loopFind(loopUF[a])));
+  if (tpl) for (const c of conns) if (c.open) loopUF[loopFind(c.b)] = loopFind(c.a);
   for (const a of rooms) {
     for (const b of rooms) {
       if (a.id >= b.id || connected.has(key(a.id, b.id))) continue;
@@ -433,6 +469,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       if (side < 0) continue;
       const c = connectRooms(a, b, side);
       if (!c || !rng.chance(cfg.loop)) continue;
+      if (tpl && loopFind(a.id) === loopFind(b.id)) c.open = true;
       conns.push(c);
       connected.add(key(a.id, b.id));
     }
@@ -506,8 +543,12 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     }
     if (c.open) {
       parentUF[find(c.b)] = find(c.a);
-      for (const cell of c.cells) { cells[cell] = CELL_FLOOR; room[cell] = c.a; ceilH[cell] = Math.min(ceil, 4); }
-      openings.push({ cells: c.cells, a: c.a, b: c.b, axis: c.axis });
+      const merge = !!tpl && ra.type !== 'start' && rb.type !== 'start';
+      // expanded maps: a tall arch (the beam sits under the lower ceiling), not a 4 m slot
+      const lintel = merge ? Math.max(4, Math.min(ra.ceil || 6.5, rb.ceil || 6.5) - 0.8) : Math.min(ceil, 4);
+      const open = merge ? [...c.cells, ...colonnade(c, ra, rb)] : c.cells;
+      for (const cell of open) { cells[cell] = CELL_FLOOR; room[cell] = c.a; ceilH[cell] = lintel; }
+      openings.push({ cells: open, a: c.a, b: c.b, axis: c.axis });
       continue;
     }
     const id = doors.length;
@@ -524,6 +565,24 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     const rolled = Math.min(2750, 750 + (depth - 1) * 250 + (rng.chance(0.4) ? 250 : 0));
     const cost = tplCosts.get(c.cells.join(',')) ?? rolled;
     doors.push({ id, cells: c.cells, cost, a: c.a, b: c.b, axis: c.axis, x: sx / c.cells.length, z: sz / c.cells.length, width: c.cells.length * CELL });
+  }
+  /**
+   * The rest of the wall two openly connected rooms share, opened up: what was a doorway becomes a
+   * colonnade, one pillar every four cells (3-cell / 6 m gaps), so the two rooms read as one space.
+   */
+  function colonnade(c: { cells: number[]; axis: 'x' | 'z' }, ra: Room, rb: Room): number[] {
+    const out: number[] = [];
+    const vertical = c.axis === 'x'; // the wall runs along z
+    const line = vertical ? c.cells[0] % W : Math.floor(c.cells[0] / W);
+    const lo = vertical ? Math.max(ra.y, rb.y) : Math.max(ra.x, rb.x);
+    const hi = vertical ? Math.min(ra.y + ra.h, rb.y + rb.h) : Math.min(ra.x + ra.w, rb.x + rb.w);
+    for (let k = lo; k < hi; k++) {
+      const cell = vertical ? idx(line, k) : idx(k, line);
+      if (c.cells.includes(cell) || cells[cell] !== CELL_SOLID) continue;
+      if ((k - lo) % 4 === 3 && k < hi - 1) continue; // pillar
+      out.push(cell);
+    }
+    return out;
   }
   for (const r of rooms) r.zone = find(r.id);
   // rooms in the start zone are unlocked: re-root so start room is its own zone root
@@ -639,15 +698,50 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   };
 
   // hall pillars (solid cells)
+  const pillar = (i: number) => {
+    if (reserved[i] || cells[i] !== CELL_FLOOR || navBlock[i]) return;
+    cells[i] = CELL_SOLID;
+    if (!stillConnected(i)) { cells[i] = CELL_FLOOR; return; }
+    reserved[i] = 1;
+  };
   for (const r of rooms) {
-    if (r.type !== 'hall') continue;
-    const step = 3;
-    for (let y = r.y + 2; y < r.y + r.h - 2; y += step) for (let x = r.x + 2; x < r.x + r.w - 2; x += step) {
-      const i = idx(x, y);
-      if (reserved[i]) continue;
-      cells[i] = CELL_SOLID;
-      if (!stillConnected(i)) { cells[i] = CELL_FLOOR; continue; }
-      reserved[i] = 1;
+    if (!tpl) {
+      if (r.type !== 'hall') continue;
+      const step = 3;
+      for (let y = r.y + 2; y < r.y + r.h - 2; y += step) for (let x = r.x + 2; x < r.x + r.w - 2; x += step) pillar(idx(x, y));
+      continue;
+    }
+    // expanded maps: the structure carries the space without filling it. Halls keep a pillar grid with
+    // 3-cell aisles and a free 3-cell band along the walls; big depots and garages a wider column grid
+    // (industrial bays); the atrium a colonnade ring that splits it into a nave and side aisles.
+    if (r.type === 'hall' || ((r.type === 'depot' || r.type === 'garage') && r.w * r.h >= 150)) {
+      const step = r.type === 'hall' ? 4 : 5;
+      const ox = r.x + 3 + Math.floor(((r.w - 7) % step) / 2), oy = r.y + 3 + Math.floor(((r.h - 7) % step) / 2);
+      for (let y = oy; y < r.y + r.h - 3; y += step) for (let x = ox; x < r.x + r.w - 3; x += step) pillar(idx(x, y));
+    } else if (r.type === 'atrium') {
+      const x0 = r.x + 4, y0 = r.y + 4, x1 = r.x + r.w - 5, y1 = r.y + r.h - 5;
+      for (let x = x0; x <= x1; x += 4) { pillar(idx(x, y0)); pillar(idx(x, y1)); }
+      for (let y = y0 + 4; y < y1; y += 4) { pillar(idx(x0, y)); pillar(idx(x1, y)); }
+      // the ruined monument in the middle of the nave: 2x2 cells, visual model + one collider per cell
+      const mx = r.x + Math.floor(r.w / 2) - 1, my = r.y + Math.floor(r.h / 2) - 1;
+      const foot = [idx(mx, my), idx(mx + 1, my), idx(mx, my + 1), idx(mx + 1, my + 1)];
+      if (foot.every((i) => cells[i] === CELL_FLOOR && !navBlock[i] && !reserved[i])) {
+        const done: number[] = [];
+        for (const i of foot) {
+          navBlock[i] = 1;
+          if (!stillConnected(i)) { navBlock[i] = 0; break; }
+          done.push(i);
+        }
+        if (done.length < 4) for (const i of done) navBlock[i] = 0;
+        else {
+          for (const i of foot) {
+            reserved[i] = 1;
+            addProp('monument_block', i, { hx: 1, hz: 1, h: 4.2, solid: true });
+          }
+          addProp('monument', foot[0], { hx: 1.9, hz: 1.9, h: 4.2, solid: false, ox: CELL / 2, oz: CELL / 2, rot: rng.pick([0, Math.PI / 2, Math.PI, -Math.PI / 2]) });
+          for (const i of foot) markApproach(i); // keep a free walk around it
+        }
+      }
     }
   }
 
@@ -823,7 +917,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   if (tpl) for (const r of rooms) {
     if (r.type === 'secret' || r.type === 'start') continue;
     const area = r.w * r.h;
-    const count = r.type === 'corridor' || r.type === 'tunnel' ? 1 : r.type === 'small' ? 2 : Math.min(5, 2 + Math.floor(area / 70));
+    const count = r.type === 'corridor' || r.type === 'tunnel' ? 1 : r.type === 'small' ? 2 : Math.min(r.type === 'atrium' ? 6 : 5, 2 + Math.floor(area / 70));
     const cand = rng.shuffle(wallCells(r)).filter(([cell, d]) => passageOk(cell, d));
     const perSide = [0, 0, 0, 0];
     const chosen: number[] = [];
@@ -884,6 +978,19 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       hx: opts.hx, hz: opts.hz, h: opts.h, solid: opts.solid, room: room[cell], cell, breakable: !!opts.breakable, variant: rng.int(0, 3),
     });
   }
+  /** Off the band along the walls of a large room, with nothing solid around it: it can be circled. */
+  function freeStanding(r: Room, cell: number): boolean {
+    const x = cell % W, y = Math.floor(cell / W);
+    if (Math.min(r.w, r.h) >= 6 && (x === r.x || y === r.y || x === r.x + r.w - 1 || y === r.y + r.h - 1)) return false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nx = x + dx, ny = y + dy;
+      const inside = nx >= r.x && ny >= r.y && nx < r.x + r.w && ny < r.y + r.h;
+      const n = idx(nx, ny);
+      if (navBlock[n] || (inside && cells[n] === CELL_SOLID)) return false;
+    }
+    return true;
+  }
   function placeProps(r: Room) {
     const interior: number[] = [];
     for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
@@ -904,13 +1011,17 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       yard: ['deadtree', 'deadtree', 'barrier', 'rubble_big', 'burnedcar'],
       stairwell: ['crates', 'barrels'],
       secret: [],
+      atrium: ['rubble_big', 'barricade', 'rubble_big', 'crates', 'barrels'],
     };
     const kinds = solidKinds[r.type];
-    const maxSolid = kinds.length ? Math.floor(area / (r.type === 'depot' ? 7 : 10)) : 0;
+    // expanded maps: fewer, free-standing obstacles (cover to fight around, not walls of junk)
+    const columned = r.type === 'hall' || r.type === 'atrium' || ((r.type === 'depot' || r.type === 'garage') && area >= 150);
+    const maxSolid = kinds.length ? Math.floor(area / (tpl ? (columned ? 20 : 14) : r.type === 'depot' ? 7 : 10)) : 0;
     let placed = 0;
     for (const cell of interior) {
       if (placed >= maxSolid) break;
       if (floorH[cell] !== 0 && r.type !== 'stairwell') continue;
+      if (tpl && !freeStanding(r, cell)) continue;
       // keep away from walls a little for big props so routes stay open
       const kind = rng.pick(kinds);
       if (!blockCell(cell)) continue;
@@ -932,7 +1043,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       start: ['debris', 'papers', 'blood'], corridor: ['debris', 'papers', 'puddle', 'blood'], tunnel: ['puddle', 'debris', 'puddle'],
       small: ['papers', 'chair', 'debris'], hall: ['debris', 'puddle', 'blood', 'papers'], depot: ['debris', 'box_small', 'pallet'],
       lab: ['papers', 'chair', 'blood', 'box_small'], garage: ['oil', 'tire', 'debris'], yard: ['deadgrass', 'deadgrass', 'debris', 'puddle', 'deadgrass'],
-      stairwell: ['debris', 'papers'], secret: ['papers', 'blood'],
+      stairwell: ['debris', 'papers'], secret: ['papers', 'blood'], atrium: ['debris', 'papers', 'blood', 'puddle', 'debris'],
     };
     const deco = decoKinds[r.type];
     const nd = Math.floor(area / 6);
@@ -965,7 +1076,11 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       }
       continue;
     }
-    const spacing = r.type === 'secret' ? 2 : 3;
+    // expanded maps: big rooms get sparser lamps hanging from the high ceiling, more dead ones and a
+    // dark quarter, so they read as vast, half lit spaces instead of evenly lit boxes
+    const big = !!tpl && r.w * r.h >= 150;
+    const spacing = r.type === 'secret' ? 2 : big ? 4 : 3;
+    const darkQ = big ? rng.int(0, 3) : -1;
     const offx = Math.floor((r.w % spacing) / 2) + (spacing > 2 ? 1 : 0);
     const offy = Math.floor((r.h % spacing) / 2) + (spacing > 2 ? 1 : 0);
     for (let y = r.y + Math.min(offy, r.h - 1); y < r.y + r.h; y += spacing) {
@@ -974,9 +1089,10 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
         if (cells[i] === CELL_SOLID) continue;
         const [cx, cz] = cellCenter(i);
         const kind: LightDef['kind'] = r.theme === 'emergency' ? 'emergency' : r.type === 'tunnel' || r.type === 'corridor' ? 'tube' : 'panel';
-        const dead = rng.chance(0.12);
+        const inDark = darkQ >= 0 && (x < r.x + r.w / 2 ? 0 : 1) + (y < r.y + r.h / 2 ? 0 : 2) === darkQ;
+        const dead = big ? rng.chance(inDark ? 0.75 : 0.18) : rng.chance(0.12);
         map.lights.push({
-          x: cx, y: r.ceil - 0.08, z: cz, color, intensity: dead ? 0 : 1, room: r.id, kind,
+          x: cx, y: tpl ? Math.min(r.ceil - 0.08, 6.2) : r.ceil - 0.08, z: cz, color, intensity: dead ? 0 : 1, room: r.id, kind,
           flicker: rng.chance(r.theme === 'emergency' ? 0.4 : 0.2) ? rng.range(0.25, 1) : 0,
         });
       }

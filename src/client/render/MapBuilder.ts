@@ -107,6 +107,19 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
       const n = (occl(cx + dx, cz, aoH) ? 1 : 0) + (occl(cx, cz + dz, aoH) ? 1 : 0) + (occl(cx + dx, cz + dz, aoH) ? 1 : 0);
       return [1, 0.74, 0.55, 0.45][n];
     };
+    // nothing around to darken (the middle of a large room): one plain quad, same shading, 2 triangles
+    // instead of 8 (keeps the expanded maps' far larger floors and ceilings cheap)
+    let open = true;
+    for (let dz = -1; dz <= 1 && open; dz++) for (let dx = -1; dx <= 1 && open; dx++) if ((dx || dz) && occl(cx + dx, cz + dz, aoH)) open = false;
+    if (open) {
+      const sh = up ? 1 : 0.9, ny = up ? 1 : -1;
+      const c4 = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([gx, gz]) => {
+        const x = (cx + gx) * CELL, z = (cz + gz) * CELL;
+        return a.vert(x, y, z, 0, ny, 0, x / scale, z / scale, sh);
+      });
+      if (up) { a.tri(c4[0], c4[2], c4[1]); a.tri(c4[0], c4[3], c4[2]); } else { a.tri(c4[0], c4[1], c4[2]); a.tri(c4[0], c4[2], c4[3]); }
+      return;
+    }
     const ids: number[] = [];
     for (let gz = 0; gz <= 2; gz++) for (let gx = 0; gx <= 2; gx++) {
       const x = (cx + gx / 2) * CELL, z = (cz + gz / 2) * CELL;
@@ -261,7 +274,7 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
     const pipes: THREE.BufferGeometry[] = [];
     for (const r of map.rooms) {
       if (r.type === 'yard' || r.type === 'secret' || r.type === 'start') continue;
-      if (!(r.type === 'corridor' || r.type === 'tunnel' || r.type === 'depot' || r.type === 'hall' || r.type === 'garage')) continue;
+      if (!(r.type === 'corridor' || r.type === 'tunnel' || r.type === 'depot' || r.type === 'hall' || r.type === 'garage' || r.type === 'atrium')) continue;
       const alongX = r.w >= r.h;
       const len = (alongX ? r.w : r.h) * CELL;
       const side = (r.id % 2) ? 0 : 1;
@@ -310,6 +323,31 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
   fixtureMesh.instanceMatrix.needsUpdate = true;
   if (fixtureMesh.instanceColor) fixtureMesh.instanceColor.needsUpdate = true;
   group.add(fixtureMesh, housingMesh);
+
+  // lamps hung below a high ceiling: two thin cables each, one instanced mesh
+  {
+    const hung = map.lights.filter((l) => {
+      const c = Math.floor(l.z / CELL) * W + Math.floor(l.x / CELL);
+      return map.ceilH[c] > l.y + 0.6;
+    });
+    if (hung.length) {
+      const cable = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 4, 1, true), mats.darkMetal, hung.length * 2);
+      let k = 0;
+      for (const l of hung) {
+        const top = map.ceilH[Math.floor(l.z / CELL) * W + Math.floor(l.x / CELL)];
+        const len = top - l.y;
+        const rot = (Math.floor(l.x + l.z) % 2) * Math.PI / 2;
+        for (const side of [-0.55, 0.55]) {
+          const ox = Math.cos(rot) * side, oz = -Math.sin(rot) * side;
+          m4.compose(new THREE.Vector3(l.x + ox, l.y + len / 2 + 0.05, l.z + oz), q.identity(), new THREE.Vector3(1, len, 1));
+          cable.setMatrixAt(k++, m4);
+        }
+      }
+      cable.instanceMatrix.needsUpdate = true;
+      cable.matrixAutoUpdate = false;
+      group.add(cable);
+    }
+  }
 
   // volumetric light cones
   let coneMesh: THREE.InstancedMesh | null = null;

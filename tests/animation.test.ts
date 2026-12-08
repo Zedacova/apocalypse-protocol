@@ -194,6 +194,36 @@ describe('logic and animation stay in step', () => {
   });
 });
 
+describe('handgun sprint', () => {
+  /** screen position (NDC, fov 58, 16:9) of a camera-space point */
+  const ndc = (v: THREE.Vector3) => { const t = Math.tan(29 * Math.PI / 180); return [v.x / -v.z / (t * 16 / 9), v.y / -v.z / t]; };
+  it.each(['warden', 'marshal', 'undertaker'])('%s: high ready in view, the free hand lets go and pumps, back on the gun after', (id) => {
+    const v = vmFor(id);
+    const onGun = snap(v).l.clone();
+    const ys: number[] = [];
+    let muzzleUp = 0, ph = 0, apart = Infinity;
+    for (let i = 0; i < 240; i++) {
+      ph += 11.5 / 120;
+      v.vm.update(1 / 120, { ...idle, sprint: true, speed: 7, velZ: 7, gaitPhase: ph });
+      if (i > 120) {
+        ys.push(v.handL.position.y);
+        apart = Math.min(apart, v.handL.position.distanceTo(v.handR.position));
+        const s = v.model.sight;
+        const rear = toCam(v, new THREE.Vector3(0, s.y, s.zRear)), front = toCam(v, new THREE.Vector3(0, s.y, s.zFront));
+        const [x, y] = ndc(rear);
+        expect(Math.abs(x)).toBeLessThan(0.9); // the gun stays on screen (it used to sink out of the frame)
+        expect(y).toBeGreaterThan(-0.85);
+        muzzleUp = Math.max(muzzleUp, front.y - rear.y);
+      }
+    }
+    expect(muzzleUp).toBeGreaterThan(0.01); // carried muzzle-up
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.15); // the free arm pumps with the stride
+    expect(apart).toBeGreaterThan(0.1); // off the gun the whole time
+    for (let i = 0; i < 120; i++) v.vm.update(1 / 120, idle);
+    expect(snap(v).l.distanceTo(onGun)).toBeLessThan(0.01); // and back on the grip once the sprint ends
+  });
+});
+
 describe('body motion layer', () => {
   const base: MotionInput = { dt: 1 / 120, ads: 0, sprint: false, speed: 0, velX: 0, velZ: 0, vy: 0, grounded: true, crouch: false, downed: false, lookDX: 0, lookDY: 0, gaitPhase: 0, busy: false };
   it('springs settle on their target with the damping asked for', () => {

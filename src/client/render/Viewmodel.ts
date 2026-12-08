@@ -52,7 +52,8 @@ interface Handling {
   sprint: [number, number, number, number, number, number]; // pos xyz, rot xyz
 }
 const HANDLING: Record<AnimKind, Handling> = {
-  pistol: { kick: 0.5, rise: 2.0, roll: 0.4, side: 0.25, shake: 0, spring: 260, damp: 22, slide: 0.03, flash: 0.075, sprint: [-0.04, -0.07, 0.05, -0.75, 0.25, 0.3] },
+  // handguns at a sprint: drawn in to the chest, muzzle up and across, canted ("high ready"); the free hand pumps
+  pistol: { kick: 0.5, rise: 2.0, roll: 0.4, side: 0.25, shake: 0, spring: 260, damp: 22, slide: 0.03, flash: 0.075, sprint: [-0.045, -0.005, 0.08, 0.38, 0.5, 0.45] },
   smg: { kick: 0.14, rise: 0.36, roll: 0.2, side: 0.2, shake: 0.0022, spring: 320, damp: 26, slide: 0, flash: 0.08, sprint: [-0.07, -0.04, 0.03, -0.35, 0.8, 0.3] },
   rifle: { kick: 0.2, rise: 0.5, roll: 0.22, side: 0.16, shake: 0.0018, spring: 260, damp: 22, slide: 0, flash: 0.11, sprint: [-0.07, -0.04, 0.03, -0.35, 0.75, 0.25] },
   bullpup: { kick: 0.18, rise: 0.45, roll: 0.2, side: 0.15, shake: 0.0016, spring: 270, damp: 22, slide: 0, flash: 0.1, sprint: [-0.07, -0.045, 0.03, -0.38, 0.75, 0.25] },
@@ -68,7 +69,7 @@ const HANDLING: Record<AnimKind, Handling> = {
   break: { kick: 0.66, rise: 1.9, roll: 0.5, side: 0.32, shake: 0, spring: 145, damp: 15, slide: 0, flash: 0.22, sprint: [-0.08, -0.05, 0.03, -0.4, 0.8, 0.3] },
   tubeAuto: { kick: 0.46, rise: 1.25, roll: 0.42, side: 0.3, shake: 0.003, spring: 185, damp: 17, slide: 0, flash: 0.18, sprint: [-0.08, -0.05, 0.03, -0.4, 0.8, 0.3] },
   rocket: { kick: 0.55, rise: 0.8, roll: 0.25, side: 0.2, shake: 0, spring: 120, damp: 13, slide: 0, flash: 0.32, sprint: [-0.1, -0.08, 0.04, -0.45, 0.9, 0.3] },
-  revolver: { kick: 0.6, rise: 2.4, roll: 0.45, side: 0.28, shake: 0, spring: 220, damp: 19, slide: 0, flash: 0.1, sprint: [-0.04, -0.07, 0.05, -0.75, 0.25, 0.3] },
+  revolver: { kick: 0.6, rise: 2.4, roll: 0.45, side: 0.28, shake: 0, spring: 220, damp: 19, slide: 0, flash: 0.1, sprint: [-0.05, -0.01, 0.08, 0.34, 0.5, 0.42] },
 };
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -648,6 +649,9 @@ export class Viewmodel {
         support = 1 - ease(seg(u, 0.55, 0.92));
       }
     } else if (this.switchT < 1) { pos.y -= Math.sin(this.switchT * Math.PI) * 0.35; rx -= Math.sin(this.switchT * Math.PI) * 1.2; }
+    // one-handed guns at a sprint: the support hand lets go (and pumps with the stride, below)
+    const pumpArm = m && ONE_HAND.has(m.kind) && !reloadingNow && this.inspectT < 0 ? ease(clamp01((mo.sprint - 0.15) / 0.6)) : 0;
+    support = Math.max(support, pumpArm);
     // ---------------------------------------------------------------- dry fire
     if (this.dryT >= 0) { this.dryT += dt / 0.18; rx += bell(this.dryT, 0, 1) * 0.012; if (this.dryT >= 1) this.dryT = -1; }
     // ---------------------------------------------------------------- reload
@@ -862,6 +866,11 @@ export class Viewmodel {
     }
     // draw / holster: the support hand comes off the gun before it drops and joins it last when it comes up
     if (m && support > 0) foreW.lerp(REST_L, support).add(this.tmpV.set(-0.03, -0.02, 0.04).multiplyScalar(Math.sin(support * Math.PI)));
+    // ... and swings forward and back opposite the legs, rising into view on the forward swing
+    if (pumpArm > 0) {
+      const ph = inp.gaitPhase ?? this.bob, sw = Math.sin(ph), fwd = Math.pow(Math.max(0, sw), 1.5), back = Math.max(0, -sw);
+      foreW.add(this.tmpV.set(0.06 * fwd, 0.3 * fwd - 0.02 * back, -0.31 * fwd + 0.06 * back + 0.03).multiplyScalar(pumpArm));
+    }
     let propHand: THREE.Vector3 | null = null;
     if (m && RP && RP.left && RP.leftAmt > 0) {
       const target = RP.left === 'pocket' ? POCKET.clone()
@@ -913,7 +922,7 @@ export class Viewmodel {
     const cup = cupGrip && leftAmt < 0.5 && support < 0.5;
     let lPose: LeftPose = 'support';
     const holding = shellHeld || roundHeld || (!!RP && !!RP.prop) || ((leftTo === 'mag' || leftTo === 'follower') && leftAmt > 0.75 && !magHidden);
-    if (holding) lPose = 'grab';
+    if (holding || pumpArm > 0.6) lPose = 'grab'; // (a loose fist while it pumps)
     else if ((leftTo === 'charge' || leftTo === 'cover') && leftAmt > 0.75) lPose = 'pinch';
     else if ((leftAmt > 0.06 && leftAmt < 0.94 && leftTo !== 'pump' && leftTo !== 'fore') || support > 0.15 || (RP && RP.leftAmt > 0.06 && RP.leftAmt < 0.9)) lPose = 'open';
     else if (RP && RP.left && RP.left !== 'pocket' && RP.leftAmt >= 0.9) lPose = 'pinch';

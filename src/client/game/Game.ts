@@ -105,6 +105,9 @@ export class Game {
   private pendingSlot = -1;
   private pendingSlotT = 0;
   private prevRl = 0;
+  /** weapon being reloaded (slot:id) and the real frame time, for the viewmodel's reload clock */
+  private rlKey = '';
+  private realDt = 0;
   /** other players' last weapon / reload / state, for their positional foley */
   private remoteAudio = new Map<number, { id: string; rl: number; st: number }>();
   /** weapons whose sound banks were requested */
@@ -319,9 +322,19 @@ export class Game {
         // rounds going in (the single-loading revolver animates each one)
         const rounds = w && def ? Math.max(0, Math.min(tierMag(def, w.tier, 1 + 0.3 * (me.up.ammo ?? 0)) - this.displayMag(me), w.reserve)) : 0;
         this.vm.reload(me.rl, !!def?.shellReload, rounds);
+        this.rlKey = me.slot + ':' + (w?.id ?? '');
         // the reload foley is cued frame by frame by the viewmodel choreography (takeCues): an interrupted
         // reload simply stops cueing
-      } else if (me.rl <= 0 && this.prevRl > 0) this.vm.cancelReload();
+      } else if (me.rl <= 0 && this.prevRl > 0) {
+        // finished (same gun, and a shell-by-shell load got to a full tube or ran out of shells) -> let the
+        // animation play out its last sounds; switched away or a shell load stopped by firing -> cut it
+        const w = me.w[me.slot];
+        const def = w ? WEAPONS[w.id] : null;
+        const same = !!w && this.rlKey === me.slot + ':' + w.id;
+        const full = !!w && !!def && (!def.shellReload || w.reserve <= 0 || this.displayMag(me) >= tierMag(def, w.tier, 1 + 0.3 * (me.up.ammo ?? 0)));
+        if (same && full) this.vm.finishReload();
+        else this.vm.cancelReload();
+      }
       this.prevRl = me.rl;
     }
     this.remoteFoley(s);
@@ -741,6 +754,7 @@ export class Game {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.frame);
     const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.realDt = Math.min(0.5, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     this.time += dt;
     this.fpsAcc += dt; this.fpsFrames++;
@@ -902,7 +916,7 @@ export class Game {
     this.renderer.syncViewmodelCamera();
     this.vm.root.visible = !dead && !over && this.spectate < 0;
     if (me && alive) this.vm.setAmmo(this.displayMag(me));
-    this.vm.update(dt, { ads: this.ads, sprint: this.ctrl.sprinting, speed: this.ctrl.speed, grounded: this.ctrl.grounded, crouch: this.ctrl.crouching, downed, lookDX: this.lookDX, lookDY: this.lookDY });
+    this.vm.update(dt, { ads: this.ads, sprint: this.ctrl.sprinting, speed: this.ctrl.speed, grounded: this.ctrl.grounded, crouch: this.ctrl.crouching, downed, lookDX: this.lookDX, lookDY: this.lookDY }, this.paused ? dt : this.realDt);
     const scoped = !!def?.scope && this.ads > 0.92 && !dead;
     if (scoped) this.vm.root.visible = false;
     // spent casings and barrel smoke from the (screen-matched) ejection port / muzzle

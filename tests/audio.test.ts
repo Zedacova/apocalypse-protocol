@@ -230,6 +230,43 @@ describe('foley mapping and synchronisation', () => {
     expect(after).toEqual([]);
   });
 
+  it('a reload the server finishes while the animation lags behind still plays its last sounds, quickly', () => {
+    const D = 2.8;
+    for (const id of ['ak47', 'longshot', 'garrison', 'drifter', 'undertaker', 'thumper', 'trench', 'grinder']) {
+      const full = (() => {
+        const vm = new Viewmodel(M, new THREE.PerspectiveCamera(58, 16 / 9, 0.01, 10), 'kade');
+        vm.setWeapon(id, 0); run(vm, 0.5); vm.setAmmo(0);
+        vm.reload(D, false, 6);
+        return run(vm, D + 0.3).map(([, c]) => c);
+      })();
+      const vm = new Viewmodel(M, new THREE.PerspectiveCamera(58, 16 / 9, 0.01, 10), 'kade');
+      vm.setWeapon(id, 0); run(vm, 0.5); vm.setAmmo(0);
+      vm.reload(D, false, 6);
+      // slow frames: the animation is ~0.45 s behind when the server says it is done
+      const got = run(vm, D - 0.45).map(([, c]) => c);
+      vm.finishReload();
+      got.push(...run(vm, 0.25).map(([, c]) => c));
+      expect(got, id).toEqual(full);
+      expect(vm.reloading, id).toBe(false);
+    }
+    // far behind (e.g. a shell load stopped by firing): cut like an interruption
+    const vm = new Viewmodel(M, new THREE.PerspectiveCamera(58, 16 / 9, 0.01, 10), 'kade');
+    vm.setWeapon('ak47', 0); run(vm, 0.5); vm.setAmmo(0);
+    vm.reload(2.6, false, 30);
+    run(vm, 0.9);
+    vm.finishReload();
+    expect(run(vm, 2.5)).toEqual([]);
+  });
+
+  it('the reload follows real time through clamped (slow) frames', () => {
+    const vm = new Viewmodel(M, new THREE.PerspectiveCamera(58, 16 / 9, 0.01, 10), 'kade');
+    vm.setWeapon('ak47', 0); run(vm, 0.5); vm.setAmmo(0);
+    vm.reload(2.4, false, 30);
+    // 8 fps: dt clamped to 0.1 for motion, 0.125 s of real time per frame
+    for (let i = 0; i < Math.ceil(2.4 / 0.125) + 1; i++) { vm.update(0.1, idle, 0.125); vm.takeCues(); vm.takeEjects(); }
+    expect(vm.reloading).toBe(false);
+  });
+
   it('third-person reload scripts exist for every weapon, in order, inside the reload', () => {
     for (const id of WEAPON_IDS) for (const empty of [true, false]) {
       const s = reloadScript(id, empty, 4);

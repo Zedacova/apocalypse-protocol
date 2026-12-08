@@ -57,6 +57,10 @@ ou mais eventos de foley daquela arma (`foley/<evento>/<tamanho>/<v>`), com o ta
 - **Pump**, **alavanca**, **ferrolho**, ***straight-pull*** (Requiem: sem levantar/baixar a manopla), ***en-bloc***
   (Garrison: pente no bolso, clipe, ferrolho batendo, "ping" ao esvaziar), **cinta** (Ravager) × **prato**
   (Bulwark, sem som de cinta), **basculantes**, **lançadores** e **energia** têm cada um sua sequência.
+- O relógio da recarga segue o tempo real (não o `dt` limitado dos quadros lentos), e quando o servidor termina a
+  recarga com a animação um pouco atrasada (até 0,6 s) ela acelera o trecho final em 0,18 s, tocando os últimos sons
+  (encaixe, ferrolho, fechamento) em ordem — eles nunca são cortados por queda de FPS. Marcas cruzadas no mesmo quadro
+  saem em ordem de tempo; o revólver carregado pela portinhola emite todos os cartuchos cruzados.
 - Recarga interrompida (troca de arma) para de emitir cues na hora; troca de arma tem `holster` + `draw`;
   inspeção tem manuseio e toque no carregador; disparo em seco é diferente por mecanismo (percussor, cão, ferrolho,
   energia).

@@ -36,6 +36,8 @@ const GradeShader = {
     damage: { value: 0 },
     downed: { value: 0 },
     flash: { value: 0 },
+    daze: { value: 0 },
+    gas: { value: 0 },
     tint: { value: new THREE.Color(1, 1, 1) },
     vignette: { value: 0.9 },
     grain: { value: 0.05 },
@@ -43,17 +45,20 @@ const GradeShader = {
   },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float time, damage, downed, flash, vignette, grain, aberration; uniform vec3 tint;
+    uniform sampler2D tDiffuse; uniform float time, damage, downed, flash, daze, gas, vignette, grain, aberration; uniform vec3 tint;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)) + time*7.31) * 43758.5453); }
     void main(){
       vec2 c = vUv - 0.5;
       float r2 = dot(c,c);
-      float ab = aberration * (1.0 + damage * 4.0 + downed * 3.0);
+      // a scream's concussion: the image wavers and splits (fades with the hearing)
+      vec2 uv = vUv + vec2(sin(vUv.y * 13.0 + time * 3.1), cos(vUv.x * 11.0 + time * 2.6)) * 0.005 * daze;
+      float ab = aberration * (1.0 + damage * 4.0 + downed * 3.0 + daze * 6.0);
       vec3 col;
-      col.r = texture2D(tDiffuse, vUv + c * ab * 4.0).r;
-      col.g = texture2D(tDiffuse, vUv).g;
-      col.b = texture2D(tDiffuse, vUv - c * ab * 4.0).b;
+      col.r = texture2D(tDiffuse, uv + c * ab * 4.0).r;
+      col.g = texture2D(tDiffuse, uv).g;
+      col.b = texture2D(tDiffuse, uv - c * ab * 4.0).b;
+      if (daze > 0.01) col = mix(col, texture2D(tDiffuse, uv + vec2(0.014 * sin(time * 1.7), 0.006) * daze).rgb, 0.35 * daze);
       // gentle filmic contrast + cool shadows / warm highlights split toning
       float l = dot(col, vec3(0.2126,0.7152,0.0722));
       col = mix(col, col * vec3(0.92,1.0,1.1), smoothstep(0.25,0.0,l) * 0.5);
@@ -64,6 +69,8 @@ const GradeShader = {
       float edge = smoothstep(0.15, 0.55, r2 * 2.0);
       col = mix(col, col * vec3(1.4,0.25,0.2) + vec3(0.12,0.0,0.0), edge * damage);
       col *= 1.0 - vignette * smoothstep(0.1, 0.65, r2 * 1.6) * 0.75;
+      // toxic cloud: sickly green, closing in from the edges
+      col = mix(col, col * vec3(0.72, 1.05, 0.5) + vec3(0.02, 0.05, 0.0), gas * (0.35 + edge * 0.5));
       col += flash;
       col += (hash(vUv * 913.0) - 0.5) * grain * (0.6 + l);
       gl_FragColor = vec4(max(col, 0.0), 1.0);

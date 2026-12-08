@@ -1,5 +1,5 @@
 import { CELL, PLAYER_RADIUS } from '../constants';
-import { BARRICADE, activeEntries, aggression, barricadeHit, boardRebuildTime, entrySlots, lateDamageMult, paidBoards } from '../balance';
+import { BARRICADE, SPECIALS, activeEntries, aggression, barricadeHit, boardRebuildTime, entrySlots, lateDamageMult, paidBoards } from '../balance';
 import { ENEMY_DEFS, EnemyType } from '../enemies';
 import type { EntryDef } from '../mapgen';
 import { ES_BREACH, ES_CHASE, ES_CLIMB, ES_TEAR, PS_ALIVE, PS_DEAD } from '../protocol';
@@ -146,6 +146,7 @@ export function enterPassage(sim: Simulation, e: SimEnemy, en: EntryDef) {
   e.vx = e.vy = e.vz = 0;
   e.yaw = Math.atan2(en.nx, en.nz);
   e.entry = en.id;
+  e.surf = 0;
   e.queue = sim.entryQueue++;
   e.slot = 99;
   e.tearPlayer = -1;
@@ -195,7 +196,9 @@ export function updateBreach(sim: Simulation, e: SimEnemy, dt: number, speed: nu
         }
       } else if (sim.barHp[en.id] > 0) {
         const before = boardsLeft(sim.barHp[en.id]);
-        sim.barHp[en.id] = Math.max(0, sim.barHp[en.id] - barricadeHit(sim.round, e.type === EnemyType.Brute) * Math.max(0.5, prof.dmg));
+        // a Desmembrado rips planks off with its huge arms (still one swing at a time)
+        const rip = e.type === EnemyType.Dismembered ? SPECIALS.dismembered.barricadeMult : 1;
+        sim.barHp[en.id] = Math.max(0, sim.barHp[en.id] - barricadeHit(sim.round, e.type === EnemyType.Brute) * rip * Math.max(0.5, prof.dmg));
         const after = boardsLeft(sim.barHp[en.id]);
         sim.events.push({ e: 'bhit', id: en.id, z: e.id, b: after, torn: after < before });
       }

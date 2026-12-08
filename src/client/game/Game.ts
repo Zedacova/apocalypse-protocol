@@ -6,6 +6,7 @@ import { PERKS } from '../../shared/perks';
 import {
   BOX_IDLE, BOX_OFFER, BOX_ROLLING, PAP_IDLE, PAP_READY, PHASE_OVER, PS_ALIVE, PS_DEAD, PS_DOWNED,
   type ClientMsg, type GameEvent, type MatchSettings, type PlayerInfo, type PlayerSnap, type ServerMsg, type Snapshot,
+  ES_WALL, ES_WIND,
 } from '../../shared/protocol';
 import { UPGRADES } from '../../shared/upgrades';
 import {
@@ -17,6 +18,8 @@ import { audio, type EnvKind } from '../audio/Audio';
 import { music } from '../audio/Music';
 import type { Transport } from '../net/transport';
 import type { UserPrefs } from '../prefs';
+import { GasClouds, burstFx, landFx, ruptureFx, screamFx } from '../render/specialFx';
+import { isSpecialType } from '../render/specialAnim';
 import { Effects } from '../render/effects';
 import { EnemyViews } from '../render/enemyViews';
 import { LightPool } from '../render/LightPool';
@@ -132,6 +135,11 @@ export class Game {
   private sprintBlock = 0;
   private flashlightOn = true;
   private shake = 0;
+  private gas!: GasClouds;
+  /** smoothed hearing loss (Gritador) and toxic-cloud exposure, for the screen and the mix */
+  private daze = 0;
+  private gasK = 0;
+  private wasHeld = 0;
   private hurtFlash = 0;
   private screenFlash = 0;
   private lookDX = 0;
@@ -202,7 +210,22 @@ export class Game {
     scene.add(this.fx.group);
     this.enemyViews = new EnemyViews(this.M, this.world, this.fx, this.map);
     scene.add(this.enemyViews.group);
-    this.enemyViews.onGrowl = (v) => audio.growl(v.type, v);
+    this.enemyViews.onGrowl = (v) => {
+      if (isSpecialType(v.type)) audio.specialIdle(v.type, v, Math.hypot(v.x - this.ctrl.x, v.z - this.ctrl.z));
+      else audio.growl(v.type, v);
+    };
+    // the tells of the special infected: you hear them coming
+    this.enemyViews.onState = (v) => {
+      const at = { x: v.x, y: v.y + 1.4, z: v.z };
+      if (v.state === ES_WIND) {
+        if (v.type === EnemyType.Screamer) audio.special('inhale', at);
+        else if (v.type === EnemyType.Aberration) audio.special('creak', at);
+        else if (v.type === EnemyType.Dismembered) audio.special('grabTell', { x: v.x, y: v.y + 0.5, z: v.z });
+        else if (v.type === EnemyType.Arachnid) audio.specialIdle(EnemyType.Arachnid, { x: v.x, y: v.y - 0.5, z: v.z }, 0);
+      } else if (v.state === ES_WALL && v.type === EnemyType.Arachnid) audio.specialIdle(EnemyType.Arachnid, at, 0);
+    };
+    this.gas = new GasClouds(this.M, this.fx);
+    scene.add(this.gas.group);
     this.machines = new Machines(this.map, this.M, this.world, this.fx);
     scene.add(this.machines.group);
     this.barricades = new Barricades(this.map, this.M, this.fx);
@@ -509,6 +532,60 @@ export class Game {
           if (ev.t === 5) { this.addShake(0.8); this.hud.showBanner('COLOSSO ABATIDO', 'Recompensa liberada', '#ffb02e', 4); }
           break;
         }
+        case 'swell':
+          audio.special('swell', { x: ev.x, y: ev.y + 1, z: ev.z });
+          break;
+        case 'burst': {
+          this.enemyViews.burst(ev.x, ev.z);
+          burstFx(this.fx, ev.x, ev.y, ev.z, ev.r);
+          audio.special('burst', { x: ev.x, y: ev.y + 1, z: ev.z });
+          this.lights.flash(ev.x, ev.y + 1, ev.z, 0x9bc13a, 3, 6, 0.15);
+          this.addShake(0.45, ev.x, ev.z);
+          break;
+        }
+        case 'scream': {
+          screamFx(this.fx, ev.x, ev.y, ev.z);
+          audio.special('scream', { x: ev.x, y: ev.y, z: ev.z });
+          this.addShake(0.5, ev.x, ev.z);
+          break;
+        }
+        case 'lash': {
+          this.enemyViews.lash(ev.id, ev.x, ev.z, ev.p);
+          const p = this.enemyPos(ev.id);
+          audio.special(ev.p >= 0 ? 'lashHit' : 'lash', p);
+          if (ev.p === me) { this.hud.message('Puxado! Atire na Aberração para se soltar', '#ff6a5a'); this.addShake(0.5); }
+          break;
+        }
+        case 'grab': {
+          const p = this.enemyPos(ev.id);
+          audio.special('grab', p);
+          if (ev.p === me) { this.hud.message('Agarrado! Atire no Desmembrado para se soltar', '#ff6a5a'); this.addShake(0.4); }
+          if (p) this.fx.bloodHit(p.x, p.y - 0.6, p.z, 0, 0.3, 0, 4);
+          break;
+        }
+        case 'release':
+          if (ev.p === me) audio.special('release', null);
+          break;
+        case 'dash': {
+          const p = this.enemyPos(ev.id);
+          if (p) audio.special('dash', p);
+          break;
+        }
+        case 'drop': {
+          const p = this.enemyPos(ev.id);
+          if (p) audio.special('drop', p);
+          break;
+        }
+        case 'land': {
+          landFx(this.fx, ev.x, ev.z);
+          audio.special('land', { x: ev.x, y: this.world.floorAt(ev.x, ev.z) + 0.3, z: ev.z });
+          this.addShake(0.2, ev.x, ev.z);
+          break;
+        }
+        case 'rupture':
+          ruptureFx(this.fx, ev.x, ev.y, ev.z);
+          audio.special('rupture', { x: ev.x, y: ev.y, z: ev.z });
+          break;
         case 'pts':
           if (ev.p === me || (s.eco === 'shared' && ev.p < 0)) this.hud.addPoints(ev.n);
           break;
@@ -533,6 +610,8 @@ export class Game {
           this.barricades.hit(ev.id, ev.torn);
           const c = this.barricades.center(ev.id);
           if (c) { if (ev.torn) audio.woodBreak(c); else audio.woodHit(c, Math.random() < 0.5); }
+          // the Desmembrado strains and grunts with every plank it rips
+          if (c && s.enemies.some((q) => q[1] === EnemyType.Dismembered && Math.hypot(q[2] - c.x, q[4] - c.z) < 4)) audio.special('effort', c);
           break;
         }
         case 'bfix': {
@@ -910,10 +989,17 @@ export class Game {
     const wantAds = (this.prefs.toggleAds ? this.adsToggled : active && inp.rmb) && !!w && (alive || downed) && this.vm.currentKey !== '' && this.prevRl <= 0 || false;
     const speedMult = me ? (me.perks.includes('swift') ? 1.15 : 1) * (1 + 0.08 * (me.up.speed ?? 0)) : 1;
     this.sprintBlock = Math.max(0, this.sprintBlock - dt);
+    // held by a creature: the server owns the position (it drags or pins the survivor); aiming and shooting stay free
+    const held = !!me && me.hold > 0 && !dead;
+    if (held && me) {
+      const k = Math.min(1, dt * 14);
+      this.ctrl.teleport(this.ctrl.x + (me.x - this.ctrl.x) * k, this.ctrl.y + (me.y - this.ctrl.y) * k, this.ctrl.z + (me.z - this.ctrl.z) * k);
+    }
+    this.wasHeld = held ? 1 : 0;
     if (!dead) {
       this.ctrl.update(dt, {
         fwd, right, jump: active && inp.wasPressed('Space'), crouch: k('ControlLeft') || k('ControlRight') || this.crouchToggle,
-        sprint: k('ShiftLeft') && this.sprintBlock <= 0, ads: wantAds, downed, speedMult, weaponMoveMult: def?.moveMult ?? 1, frozen: over,
+        sprint: k('ShiftLeft') && this.sprintBlock <= 0, ads: wantAds, downed, speedMult, weaponMoveMult: def?.moveMult ?? 1, frozen: over || held,
       });
     }
     // aim-in speed by weapon family: light guns snap up, heavy ones come up slowly
@@ -982,7 +1068,14 @@ export class Game {
     if (interp) {
       if (this.latest) this.enemyViews.round = this.latest.round;
       this.enemyViews.marks.setView(cam.fov, this.renderer.renderer.domElement.height);
+      this.enemyViews.holders.clear();
+      if (s) for (const p of s.players) if (p.hold > 0) this.enemyViews.holders.add(p.hb);
       this.enemyViews.sync(interp.enemies, dt, cam.position);
+      this.enemyViews.updateLashes(dt, (id) => {
+        if (id === this.myId) return new THREE.Vector3(this.ctrl.x, this.ctrl.y + 1.4, this.ctrl.z);
+        const p = interp.players.find((q) => q.id === id);
+        return p ? new THREE.Vector3(p.x, p.y + 1.4, p.z) : null;
+      });
       const self = this.dance !== NO_DANCE ? { x: this.ctrl.x, y: this.ctrl.y, z: this.ctrl.z, yaw: this.danceYaw, dance: this.dance, t0: this.danceT0 } : null;
       this.playerViews.update(interp.players, this.myId, dt, this.spectate, this.renderClock, self);
     }
@@ -999,6 +1092,7 @@ export class Game {
     this.machines.update(dt, s, this.myId);
     if (s) this.barricades.sync(s.bar);
     this.barricades.update(dt);
+    this.gas.sync(s?.gas, dt);
     this.pickups.update(dt);
     this.fx.update(dt);
     camoTime.value = this.time;
@@ -1029,10 +1123,12 @@ export class Game {
       this.orbitCamera(cam, this.ctrl.x, this.ctrl.y + 1.2, this.ctrl.z, this.orbitYaw, this.orbitPitch, this.orbitDist);
     } else {
       cam.position.set(this.ctrl.x + bob.x * Math.cos(this.ctrl.yaw), this.ctrl.y + this.ctrl.eye + bob.y + this.ctrl.stepSmooth, this.ctrl.z - bob.x * Math.sin(this.ctrl.yaw));
+      // deafened by a scream: the view sways and drifts a little (visual only: aim and movement stay the player's)
+      const dz = this.daze;
       cam.rotation.set(
-        this.ctrl.pitch + this.recoilPitch + (Math.random() - 0.5) * sh * 0.05,
-        this.ctrl.yaw + this.recoilYaw + (Math.random() - 0.5) * sh * 0.05,
-        bob.roll + (downed ? 0.25 : 0) + (Math.random() - 0.5) * sh * 0.03, 'YXZ',
+        this.ctrl.pitch + this.recoilPitch + (Math.random() - 0.5) * sh * 0.05 + Math.sin(this.time * 1.1) * 0.012 * dz,
+        this.ctrl.yaw + this.recoilYaw + (Math.random() - 0.5) * sh * 0.05 + Math.sin(this.time * 0.73) * 0.03 * dz,
+        bob.roll + (downed ? 0.25 : 0) + (Math.random() - 0.5) * sh * 0.03 + Math.sin(this.time * 0.9 + 1) * 0.05 * dz, 'YXZ',
       );
     }
     const adsFov = def ? def.adsFov : 1;
@@ -1116,6 +1212,15 @@ export class Game {
     g.damage.value = Math.min(1, this.hurtFlash * 0.8 + lowHp * (0.7 + Math.sin(this.time * 6) * 0.3));
     g.downed.value += ((downed ? 1 : 0) - g.downed.value) * Math.min(1, dt * 3);
     g.flash.value = this.screenFlash * 0.8;
+    // Gritador: muffled hearing, a ringing whine, a wavering doubled image that fades over a few seconds
+    const deaf = me && !dead ? me.df ?? 0 : 0;
+    this.daze += (deaf - this.daze) * Math.min(1, dt * (deaf > this.daze ? 10 : 3));
+    g.daze.value = this.daze;
+    audio.setDeaf(this.daze);
+    // standing in an Inchado's cloud: the screen turns sick green
+    const inGas = me && alive && s ? this.gas.inside(s.gas, this.ctrl.x, this.ctrl.z) : 0;
+    this.gasK += (inGas - this.gasK) * Math.min(1, dt * 4);
+    g.gas.value = this.gasK;
     if (alive && lowHp > 0.2) audio.heartbeat(dt, Math.min(1, lowHp));
 
     // HUD

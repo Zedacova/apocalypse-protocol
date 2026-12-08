@@ -139,6 +139,23 @@ export const ENEMY_BALANCE = {
   hunter: { hpMult: 0.85, hpFlat: 0, speed: [5.3, 5.9], damage: 38, reach: 1.4, windup: 0.3, attackCooldown: 0.9, headMultCap: 99 },
   /** O Colosso: boss; health set by BOSS below */
   boss: { hpMult: 0, hpFlat: 0, speed: [3.0, 3.0], damage: 70, reach: 3.0, windup: 1.1, attackCooldown: 2.2, headMultCap: 1.5 },
+  // ---- special infected: dangerous for what they do (see SPECIALS), not for a pile of health
+  /** Inchado: slow and heavy; its death is the threat */
+  bloater: { hpMult: 1.6, hpFlat: 0, speed: [1.5, 1.8], damage: 40, reach: 1.4, windup: 0.6, attackCooldown: 1.4, headMultCap: 99 },
+  /** Gritador: frail, keeps its distance and screams */
+  screamer: { hpMult: 0.9, hpFlat: 0, speed: [3.0, 3.4], damage: 25, reach: 1.3, windup: 0.4, attackCooldown: 1.0, headMultCap: 99 },
+  /** Aberração: tall, tough-ish; its arms reach 3.6 m */
+  aberration: { hpMult: 3.0, hpFlat: 200, speed: [2.7, 3.1], damage: 40, reach: 3.6, windup: 0.7, attackCooldown: 1.6, headMultCap: 3 },
+  /** Espectro: fragile once spotted; fast strike out of a dash */
+  spectre: { hpMult: 0.75, hpFlat: 0, speed: [3.4, 3.8], damage: 42, reach: 1.4, windup: 0.25, attackCooldown: 1.2, headMultCap: 99 },
+  /** Hospedeiro: a little sturdier, slow; the parasites are the danger */
+  host: { hpMult: 1.8, hpFlat: 0, speed: [1.9, 2.3], damage: 38, reach: 1.35, windup: 0.5, attackCooldown: 1.2, headMultCap: 99 },
+  /** Aracnídeo: quick and light; hard to hit up on the ceiling */
+  arachnid: { hpMult: 0.8, hpFlat: 0, speed: [3.6, 4.2], damage: 30, reach: 1.3, windup: 0.3, attackCooldown: 0.9, headMultCap: 99 },
+  /** Desmembrado: crawls, long reach, grabs */
+  dismembered: { hpMult: 1.4, hpFlat: 0, speed: [2.4, 2.8], damage: 30, reach: 2.0, windup: 0.45, attackCooldown: 1.3, headMultCap: 99 },
+  /** Parasita: tiny, very fast, dies to a hit or two */
+  parasite: { hpMult: 0.12, hpFlat: 25, speed: [5.2, 6.2], damage: 9, reach: 0.9, windup: 0.18, attackCooldown: 0.55, headMultCap: 99 },
 } satisfies Record<string, EnemyBalance>;
 
 export const BOSS = {
@@ -325,4 +342,92 @@ export function boardRebuildTime(round: number, quick: boolean): number {
 /** Planks a player is paid for in a round (rebuilding past this still works, for free). */
 export function paidBoards(round: number): number {
   return Math.min(BARRICADE.paidMax, BARRICADE.paidBase + BARRICADE.paidPerRound * Math.max(1, round));
+}
+
+// ------------------------------------------------------------------------------------ special infected
+/**
+ * Abilities of the seven special infected. Every ability has a tell (wind-up, sound, animation) and a counter
+ * (distance, line of sight, shooting it during the wind-up, dodging sideways), and none can kill outright.
+ */
+export const SPECIALS = {
+  /** alive at once: uncommon base / special base, +1 every `every` rounds after the intro, and per extra 2 players */
+  alive: { uncommon: 2, special: 1, introRounds: 2, every: 8, uncommonMax: 4, specialMax: 2 },
+  bloater: {
+    /** seconds between the death and the burst (the body swells: time to step away) */
+    fuse: 0.8,
+    blastRadius: 3.4, blastDamage: 34,
+    cloudRadius: 3.3, cloudTime: 8, cloudDps: 9, cloudTick: 0.5,
+    /** at most this many clouds at once (oldest fades first) */
+    maxClouds: 6,
+  },
+  screamer: {
+    /** screams when a survivor is in sight this close */
+    range: 22,
+    /** stays this far from its target while it can scream */
+    keepAway: 9,
+    windup: 1.0, scream: 1.3, cooldown: [9, 13] as [number, number],
+    /** damage taken during the inhale that chokes the scream (fraction of max health) */
+    interrupt: 0.18,
+    deafRange: 18, deafTime: 4.5,
+    /** zombies within this range rush to the scream for `lureTime` seconds, `lureSpeed` faster */
+    lureRange: 30, lureTime: 7, lureSpeed: 1.25,
+  },
+  aberration: {
+    /** horizontal sweep: half-angle of the arc in front of it */
+    sweepArc: 1.05,
+    pullMin: 4.2, pullMax: 13, pullWindup: 0.85, pullTravel: 0.3,
+    /** sideways distance (m) from the aimed line that still gets caught: step aside during the wind-up */
+    pullWidth: 0.75,
+    pullSpeed: 10, pullStop: 1.8, pullTime: 1.4,
+    pullCooldown: [8, 11] as [number, number],
+    /** damage during the pull that makes it let go (fraction of max health) */
+    pullBreak: 0.15,
+  },
+  spectre: {
+    /** light level below which a cell counts as dark (0..1, see Simulation.light) */
+    dark: 0.35,
+    dashMin: 4, dashMax: 11, dashWindup: 0.5, dashSpeed: 10.5, dashTime: 1.0,
+    strike: 42, retreat: 1.2, cooldown: [5, 7] as [number, number],
+    /** slows down when lit and in a survivor's view */
+    exposedSpeed: 0.45,
+  },
+  host: {
+    parasites: 3, perTenRounds: 1, maxParasites: 5,
+    /** parasites alive in the whole match at once */
+    parasiteCap: 12,
+  },
+  arachnid: {
+    climbSpeed: 3.0, ceilingSpeed: 0.9,
+    /** drops onto a survivor within this horizontal distance under it */
+    dropRange: 2.3, dropWindup: 0.5, dropDamage: 34, recover: 0.9,
+    /** time on the floor before climbing again */
+    climbCooldown: [2.5, 4.5] as [number, number],
+    /** ceilings lower than this (doors, ducts) or open sky: it stays on the floor there */
+    minCeiling: 2.3,
+  },
+  dismembered: {
+    grabReach: 2.3, grabWindup: 0.45, grabHold: 1.5, grabTick: 0.35, grabDamage: 9,
+    /** damage taken while holding that makes it let go (fraction of max health) */
+    grabBreak: 0.12,
+    grabCooldown: [4, 6] as [number, number],
+    /** plank damage multiplier at a barricade (it still tears them swing by swing) */
+    barricadeMult: 2,
+  },
+} as const;
+
+/** Special infected of a rarity allowed alive at once. */
+export function specialCap(rarity: 'uncommon' | 'special', round: number, introRound: number, players: number): number {
+  const A = SPECIALS.alive;
+  const since = round - introRound;
+  if (since < 0) return 0;
+  if (since < A.introRounds) return 1;
+  const base = rarity === 'uncommon' ? A.uncommon : A.special;
+  const max = rarity === 'uncommon' ? A.uncommonMax : A.specialMax;
+  return Math.min(max, base + Math.floor(since / A.every)) + Math.floor(Math.max(0, players - 1) / 2);
+}
+
+/** Parasites released by a dying Hospedeiro in a round. */
+export function hostParasites(round: number): number {
+  const H = SPECIALS.host;
+  return Math.min(H.maxParasites, H.parasites + Math.floor(round / 10) * H.perTenRounds);
 }

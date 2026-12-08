@@ -59,7 +59,7 @@ export const POINTS = {
 export function killPoints(kind: 'body' | 'head' | 'melee', round: number, pointsMult = 1): number {
   const base = kind === 'melee' ? POINTS.meleeKill : kind === 'head' ? POINTS.headKill : POINTS.kill;
   const late = Math.min(POINTS.killRoundCap, Math.max(0, round - 1) * POINTS.killPerRound);
-  return Math.round((base + late) * Math.min(Math.max(1, pointsMult), 6));
+  return Math.round((base + late) * Math.min(Math.max(0.25, pointsMult), 6));
 }
 
 /** Bonus for clearing a round. */

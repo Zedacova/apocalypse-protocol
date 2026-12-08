@@ -2,8 +2,8 @@ import {
   BASE_HP, BLEEDOUT_TIME, CELL, CHARACTER_IDS, CROUCH_EYE_HEIGHT, DOWNED_EYE_HEIGHT, DOWNED_SPEED, EYE_HEIGHT, INTERACT_RANGE,
   MAX_ALIVE_ENEMIES, MAX_WEAPONS, POINTS, REVIVE_RANGE, REVIVE_TIME, ROGUELITE_EVERY, SPRINT_SPEED, roundClearBonus,
 } from '../constants';
-import { DIFFICULTY, GAITS, HORDE, SPEED, aliveCap, lateSpeedMult, pickGait } from '../balance';
-import { ENEMY_DEFS, EnemyType, enemyHealth, isBossRound, roundEnemyCount, spawnInterval } from '../enemies';
+import { DIFFICULTY, GAITS, HORDE, SPECIALS, SPEED, aliveCap, lateSpeedMult, pickGait, specialCap } from '../balance';
+import { ENEMY_DEFS, ENEMY_TYPES, EnemyType, SPECIAL_TYPES, enemyHealth, isBossRound, roundEnemyCount, spawnInterval } from '../enemies';
 import { generateMap, type MapData } from '../mapgen';
 import { FlowField } from '../nav';
 import { PERKS } from '../perks';
@@ -22,6 +22,7 @@ import { doFire, doGrenade, doMelee, killEnemy, updateProjectiles } from './comb
 import type { SimEnemy, SimPlayer, SimPowerup, SimProjectile } from './types';
 import { DANCE_LEASH, NO_DANCE, STOPS_DANCE, validDance } from '../dances';
 import { BOARD_FULL, assignSlots, enterPassage, pickEntry, setRebuild, updateRebuilds } from './barricades';
+import { lightMap, releaseHold, updateSpecialWorld } from './specials';
 
 const REBUILD_STOPS = new Set<ClientMsg['t']>(['fire', 'reload', 'switch', 'use', 'melee', 'grenade', 'emote']);
 const PREGAME_TIME = 8;
@@ -74,6 +75,14 @@ export class Simulation {
   over = false;
   private roundStallTimer = 0;
   private forceBruteAt = -1;
+  /** creatures that make their debut this round: each is guaranteed to show up once, mid-round */
+  private forcedIntro: { type: EnemyType; at: number }[] = [];
+  /** how bright every map cell is (0..1), from the map's lamps: the Espectro stalks the dark cells */
+  light: Float32Array;
+  /** Inchado corpses about to burst (seconds left on the fuse) */
+  bursts: { x: number; y: number; z: number; t: number }[] = [];
+  /** toxic clouds left by burst Inchados */
+  clouds: { id: number; x: number; y: number; z: number; r: number; t: number; tick: number }[] = [];
 
   constructor(settings: MatchSettings, players: PlayerInfo[]) {
     this.settings = settings;
@@ -85,6 +94,7 @@ export class Simulation {
     this.barHp = this.map.entries.map(() => BOARD_FULL);
     this.entryOccupants = this.map.entries.map(() => []);
     this.box = { spot: this.rng.int(0, this.map.boxSpots.length - 1), state: BOX_IDLE, t: 0, weapon: '', owner: -1, uses: 0 };
+    this.light = lightMap(this);
     players.forEach((p, i) => this.addPlayer(p, i));
   }
 
@@ -104,6 +114,7 @@ export class Simulation {
       choices: null, pendingPicks: 0, relicClaimed: false, lastStandUsed: false,
       emote: NO_DANCE, emoteStart: 0, emoteX: 0, emoteY: 0, emoteZ: 0,
       rebuild: -1, rebuildT: 0, rebuildPaid: 0,
+      deaf: 0, hold: 0, holdBy: -1,
       stats: { kills: 0, headshots: 0, damage: 0, earned: 0, downs: 0, revives: 0, shots: 0, hits: 0 },
     };
     this.players.set(p.id, p);
@@ -189,6 +200,8 @@ export class Simulation {
     p.pitch = Math.max(-1.55, Math.min(1.55, m.pitch));
     p.crouch = !!m.crouch; p.sprint = !!m.sprint; p.ads = !!m.ads;
     if (p.state === PS_DEAD) return;
+    // held by a creature: the survivor still aims (and shoots) but the creature owns the position
+    if (p.hold) { p.lastInputTime = this.time; return; }
     // movement validation: clients predict their own movement; the server bounds it.
     const dt = Math.max(0.05, Math.min(1, this.time - p.lastInputTime));
     p.lastInputTime = this.time;
@@ -451,6 +464,10 @@ export class Simulation {
 
   downPlayer(p: SimPlayer) {
     p.rebuild = -1; p.rebuildT = 0;
+    if (p.hold) {
+      const holder = this.enemies.find((e) => e.id === p.holdBy);
+      if (holder) releaseHold(this, holder);
+    }
     p.hp = 0;
     p.stats.downs++;
     p.state = PS_DOWNED;
@@ -509,6 +526,7 @@ export class Simulation {
     this.updateFields(dt);
     updateEnemies(this, dt);
     updateProjectiles(this, dt);
+    updateSpecialWorld(this, dt);
     this.updatePowerups(dt);
     this.updateMachines(dt);
     if (this.buffs.double > 0) this.buffs.double = Math.max(0, this.buffs.double - dt);
@@ -556,6 +574,9 @@ export class Simulation {
     if (boss) this.toSpawn = Math.round(this.toSpawn * 0.4);
     this.spawnTimer = 2;
     this.forceBruteAt = !boss && n >= 10 && n % 5 === 0 ? Math.floor(this.toSpawn / 2) : -1;
+    // a creature's debut round always shows it once, spread over the round (after the first wave of commons)
+    const debut = boss ? [] : SPECIAL_TYPES.filter((t) => ENEMY_DEFS[t].introRound === n);
+    this.forcedIntro = debut.map((type, i) => ({ type, at: Math.floor(this.toSpawn * (0.7 - 0.25 * i / Math.max(1, debut.length))) }));
     // respawn dead players
     for (const p of this.players.values()) {
       p.rebuildPaid = 0;
@@ -595,17 +616,45 @@ export class Simulation {
 
   private pickSpawnType(): EnemyType {
     const r = this.round;
-    const types = [EnemyType.Common, EnemyType.Crawler, EnemyType.Hunter, EnemyType.Leaper, EnemyType.Brute];
-    const alive = (t: EnemyType) => this.enemies.filter((e) => e.type === t).length;
+    const count = (t: EnemyType) => { let n = 0; for (const e of this.enemies) if (e.type === t) n++; return n; };
     // round 10 always brings a brute
     if (this.forceBruteAt >= 0 && this.toSpawn <= this.forceBruteAt) { this.forceBruteAt = -1; return EnemyType.Brute; }
-    return this.rng.weighted(types, (t) => {
+    // a creature's debut: it shows up once, guaranteed
+    const intro = this.forcedIntro.findIndex((f) => this.toSpawn <= f.at);
+    if (intro >= 0) {
+      const t = this.forcedIntro[intro].type;
+      this.forcedIntro.splice(intro, 1);
+      if (count(t) < this.specialLimit(t)) return t;
+    }
+    let uncommon = 0, special = 0;
+    for (const e of this.enemies) {
+      const k = ENEMY_DEFS[e.type].rarity;
+      if (k === 'uncommon') uncommon++; else if (k === 'special') special++;
+    }
+    const A = SPECIALS.alive;
+    const extra = Math.floor((this.players.size - 1) / 2);
+    const uncommonRoom = uncommon < Math.min(A.uncommonMax, 2 + Math.max(0, Math.floor((r - 5) / 5))) + extra;
+    const specialRoom = special < Math.min(A.specialMax + 2, 1 + Math.max(0, Math.floor((r - 10) / 8))) + extra;
+    return this.rng.weighted(ENEMY_TYPES, (t) => {
       const d = ENEMY_DEFS[t];
-      if (r < d.introRound) return 0;
-      if (t === EnemyType.Brute && alive(EnemyType.Brute) >= HORDE.bruteMaxBase + Math.floor((r - d.introRound) / HORDE.bruteEvery)) return 0;
+      if (d.weight <= 0 || r < d.introRound || t === EnemyType.Boss) return 0;
+      if (t === EnemyType.Brute && count(EnemyType.Brute) >= HORDE.bruteMaxBase + Math.floor((r - d.introRound) / HORDE.bruteEvery)) return 0;
       if (t === EnemyType.Common) return d.weight;
+      if (d.rarity) {
+        if (d.rarity === 'uncommon' ? !uncommonRoom : !specialRoom) return 0;
+        if (count(t) >= this.specialLimit(t)) return 0;
+        // rare at first, gradually more frequent (never more than the commons)
+        return d.weight * Math.min(1.5, 0.35 + (r - d.introRound) * 0.07);
+      }
       return d.weight * Math.min(1.6, 0.6 + (r - d.introRound) * 0.08);
     });
+  }
+
+  /** How many of one uncommon/special creature may be alive at once (balance.ts specialCap). */
+  specialLimit(t: EnemyType): number {
+    const d = ENEMY_DEFS[t];
+    if (!d.rarity) return Infinity;
+    return specialCap(d.rarity, this.round, d.introRound, this.players.size);
   }
 
   /**
@@ -643,6 +692,7 @@ export class Simulation {
       partHp: PARTS.map((d) => d.hp * hp), partHits: new Array(PART_COUNT).fill(0), wound: new Array(PART_COUNT).fill(0),
       severed: 0, critMask: 0, headGone: 0, fallDur: 0, lastPart: -1,
       entry: -1, slot: 99, queue: 0, tearPlayer: -1,
+      surf: 0, lure: 0, tx: 0, tz: 0, holdP: -1, holdT: 0, abilityHp: 0, recover: 0,
     };
     if (en) enterPassage(this, e, en);
     if (at) { e.x = e.ox = e.spawnX = at.x; e.z = e.oz = e.spawnZ = at.z; e.y = this.world.floorAt(at.x, at.z); }
@@ -860,6 +910,7 @@ export class Simulation {
         choice: p.choices, picks: p.pendingPicks, kills: p.stats.kills, relic: p.relicClaimed, corr: p.corr, ack: p.seq, conn: p.connected,
         emo: p.emote, emt: r3(p.emoteStart),
         rb: p.rebuild, rbp: r3(p.rebuildT), rbn: p.rebuildPaid,
+        df: r3(p.deaf), hold: p.hold, hb: p.holdBy,
       });
     }
     const mark = this.lastFew() ? EF_MARKED : 0;
@@ -868,6 +919,7 @@ export class Simulation {
       tick: this.tick, time: r3(this.time), round: this.round, phase: this.phase, phaseT: r3(Math.max(0, this.phaseT)),
       left: this.toSpawn + this.enemies.length, team: this.teamPoints, eco: this.settings.economy,
       players, enemies,
+      gas: this.clouds.flatMap((c) => [c.id, r3(c.x), r3(c.y), r3(c.z), r3(c.r), r3(c.t)]),
       proj: this.projectiles.map((q) => [q.id, q.kind, r3(q.x), r3(q.y), r3(q.z)]),
       doors: [...this.world.doorOpen].flatMap((v, i) => (v ? [i] : [])),
       secrets: [...this.world.secretOpen].flatMap((v, i) => (v ? [i] : [])),

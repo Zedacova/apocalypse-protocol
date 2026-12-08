@@ -147,6 +147,34 @@ e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
 - **Multiplayer:** o servidor decide a vida de cada barricada, os golpes, as reconstruções e os pontos. O cliente só
   manda "estou segurando E na barricada N" ou "soltei"; o snapshot traz apenas as barricadas danificadas.
 
+## Infectados especiais
+
+Sete criaturas raras que surgem no meio da horda comum, cada uma com uma habilidade, um aviso visível e sonoro antes
+dela e uma forma de reagir. Nenhuma tem vida inflada: a ameaça está na habilidade.
+
+| Criatura | Rodada | Raridade | Habilidade | Como reagir |
+|---|---|---|---|---|
+| **Aracnídeo** | 5 | incomum | anda nas paredes e no teto, para no alto e se solta em cima de um jogador | tremor e estalos antes da queda (0,5 s): sair de baixo; um tiro forte derruba ele do teto |
+| **Inchado** | 6 | incomum | ao morrer incha (0,8 s), estoura (dano por distância, não atravessa paredes) e deixa uma nuvem tóxica (dano por segundo, 8 s) | matar de longe, sair do raio e da nuvem |
+| **Gritador** | 8 | incomum | inspira (1 s) e grita: som abafado, zumbido, imagem dupla e tremor por alguns segundos, sem tirar o controle; os zumbis num raio de 30 m correm até o grito pela navegação normal (nada surge nem teletransporta) | alvo prioritário, pouca vida; dano forte durante a inspiração cancela o grito |
+| **Hospedeiro** | 10 | especial | parasitas se mexem sob a pele; ao morrer rompe e solta 3 a 5 parasitas pequenos e rápidos (no máximo 12 vivos no total) | matar perto de uma porta ou com explosivo; parasitas morrem com um tiro |
+| **Desmembrado** | 11 | especial | rasteja aos espasmos com braços invertidos; se ergue (0,45 s) e agarra por até 1,5 s; arranca tábuas no dobro da velocidade, mas uma a uma, pelas regras normais da barricada | recuar durante o aviso; atirar nele solta na hora |
+| **Espectro** | 17 | especial | escuro e de baixo contraste (nunca invisível); prefere as áreas escuras, chega em silêncio, se encolhe (0,5 s), avança rápido, golpeia e recua | lanterna e luz: iluminado e olhado ele fica lento; ouvir a respiração a menos de 7 m |
+| **Aberração** | 21 | especial | braços longos: varredura horizontal com preparação; arremessa o braço (0,85 s de aviso) e puxa pelo chão quem estiver na linha, nunca através de paredes | sair da linha durante o aviso; atirar nela durante o puxão solta |
+
+- **Surgimento:** cada uma estreia sozinha na sua rodada (um único exemplar garantido). Depois o limite de vivos ao
+  mesmo tempo cresce devagar (incomuns: 1 → até 4; especiais: 1 → até 2; +1 a cada 2 jogadores extras) e o peso no
+  sorteio sobe aos poucos. Os comuns continuam sendo a maior parte da horda.
+- **Modelos:** low-poly facetado sobre o mesmo esqueleto humanoide dos zumbis (a mesma ragdoll, ferimentos e
+  desmembramento), com partes extras animadas: barriga que respira e incha, papo do Gritador, sete caroços que andam sob
+  a pele do Hospedeiro, olhos extras do Aracnídeo. Animações próprias de locomoção, aviso, habilidade e recuperação.
+- **Som:** cada criatura tem uma biblioteca sintetizada e posicional (respiração, chiados, estalos, gorgolejos), com
+  variações a cada chamada, e sons próprios de aviso, habilidade e morte.
+- **Multiplayer:** tudo é decidido pelo servidor (estados, golpes, agarrões, puxões, nuvens, surdez). Enquanto
+  agarrado ou puxado, o servidor controla a posição do jogador e ignora a enviada pelo cliente; mirar continua livre.
+  O snapshot leva a surdez (`df`), quem segura (`hold`/`hb`) e as nuvens (`gas`). Não há mensagem do cliente para
+  habilidades.
+
 ## Danças
 
 Cinco danças: Dança Desengonçada, Hip Hop da Cobra, Twerk, Breakdance 1990 e Flair.
@@ -174,6 +202,7 @@ src/shared/        código usado pelo servidor E pelo cliente
   nav.ts           flow fields (Dijkstra) para a IA
   sim/             simulação autoritativa: Simulation (rodadas, economia, caixa, altar, vantagens, mutações,
                    quedas/reanimação), combat.ts (tiros, projéteis, explosões, regiões de acerto), ai.ts (6 classes de inimigos + chefe),
+                   specials.ts (7 infectados especiais: habilidades, agarrões, nuvens, mapa de luz),
                    barricades.ts (entradas: filas, golpes nas tábuas, passagem, reconstrução e recompensa)
   protocol.ts      mensagens cliente/servidor e snapshot
   validate.ts      validação estrita de toda mensagem do cliente
@@ -182,7 +211,7 @@ site/              site de apresentação (copiado para dist/client na build; o 
 src/client/
   game/            Game (interpolação, previsão de movimento, armas, interação, espectador), Input, PlayerController
   render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, barricades (tábuas instanciadas), rig humanoide + ragdoll,
-                   inimigos, máquinas, viewmodel (+ vmMotion: camada de corpo), efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
+                   inimigos (+ specialModels/specialAnim/specialFx: modelos, animações e efeitos dos especiais), máquinas, viewmodel (+ vmMotion: camada de corpo), efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
   audio/           som das armas sintetizado num Worker (dsp/synth/bank/foleyMap, ver docs/AUDIO.md), motor WebAudio
                    (posicional, oclusão, IRs por ambiente, limitador) + Music/Soundtrack: trilhas originais
                    (menu: "Stillness Between the Stones"; rodadas: "Iron Maw Closing" e "Beneath the Heavy Steel" se

@@ -4,7 +4,8 @@ import type { ClientMsg, ServerMsg } from '../src/shared/protocol';
 import { startServer } from '../src/server/server';
 import { LEG_R, Part } from '../src/shared/body';
 import { EnemyType } from '../src/shared/enemies';
-import { EF_MARKED, ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
+import { EF_MARKED, ES_CHASE, HOLD_GRAB, HOLD_NONE, PHASE_ACTIVE } from '../src/shared/protocol';
+import { CELL } from '../src/shared/constants';
 import { partCapsule } from '../src/shared/sim/combat';
 import { BOARD_FULL, enterPassage } from '../src/shared/sim/barricades';
 import { BARRICADE } from '../src/shared/balance';
@@ -398,6 +399,75 @@ describe('multiplayer server', () => {
     a.send({ t: 'rebuild', id: en.id });
     await new Promise((r) => setTimeout(r, 1500));
     expect(pa.points - ptsA).toBe(byA * BARRICADE.boardPoints);
+    a.close(); b.close();
+  }, 20000);
+  it('special infected: abilities run on the server and every client sees the same grab and scream', async () => {
+    const a = new TestClient();
+    const b = new TestClient();
+    await Promise.all([a.open(), b.open()]);
+    a.send({ t: 'create', name: 'Iara', character: 'vega' });
+    const lobby = await a.wait<Extract<ServerMsg, { t: 'lobby' }>>((m) => m.t === 'lobby');
+    b.send({ t: 'join', code: lobby.code, name: 'Joel', character: 'kade' });
+    await a.wait((m) => m.t === 'lobby' && m.players.length === 2);
+    b.send({ t: 'lobby', ready: true });
+    await a.wait((m) => m.t === 'lobby' && m.players.every((p) => p.ready));
+    a.send({ t: 'start' });
+    const startA = await a.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    const startB = await b.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    a.send({ t: 'loaded' }); b.send({ t: 'loaded' });
+    await a.wait((m) => m.t === 'snap' && m.s.time > 0.1);
+
+    type Snap = Extract<ServerMsg, { t: 'snap' }>;
+    const sim = srv.rooms.get(lobby.code)!.sim!;
+    sim.phase = PHASE_ACTIVE; sim.round = 12; sim.toSpawn = 1000; sim.spawnTimer = 1e9; sim.phaseT = 1e9; sim.enemies.length = 0;
+    for (const q of sim.players.values()) { q.hp = q.maxHp = 1e9; }
+    const pa = sim.players.get(startA.you)!, pb = sim.players.get(startB.you)!;
+    // a clear stretch of floor in the start room
+    const r = sim.map.rooms[sim.map.startRoom];
+    let L: { x: number; z: number } | null = null;
+    for (let cz = r.y + r.h - 1; cz >= r.y && !L; cz--) for (let cx = r.x; cx < r.x + r.w - 1 && !L; cx++) {
+      const x = (cx + 0.5) * CELL, z = (cz + 0.5) * CELL;
+      const c = sim.world.cellAt(x + 1.8, z);
+      if (sim.world.blocked[c] || sim.map.navBlock[c] || sim.map.navBlock[sim.world.cellAt(x, z)]) continue;
+      if ([0.4, 1.2].every((h) => sim.world.lineOfSight(x, h, z, x + 1.8, h, z))) L = { x, z };
+    }
+    expect(L).toBeTruthy();
+    pa.x = L!.x; pa.z = L!.z; pa.y = sim.world.floorAt(pa.x, pa.z);
+    pb.x = L!.x - 1.2; pb.z = L!.z; pb.y = pa.y;
+    const snapAfter = (c: TestClient, from: number, pred: (m: Snap) => boolean, ms = 6000) =>
+      c.wait<Snap>((m) => m.t === 'snap' && c.msgs.indexOf(m) >= from && pred(m as Snap), ms);
+
+    // the Desmembrado grabs survivor A: both clients get the grab and see A held by it
+    const d = sim.spawnEnemy(EnemyType.Dismembered, { x: L!.x + 1.8, z: L!.z }, true)!;
+    d.x = L!.x + 1.8; d.z = L!.z; d.state = ES_CHASE; d.target = pa.id; d.specialCd = 0; d.hp = d.maxHp = 1e9;
+    let fa = a.msgs.length, fb = b.msgs.length;
+    const grabbed = (m: Snap) => m.s.players.some((q) => q.id === pa.id && q.hold === HOLD_GRAB && q.hb === d.id);
+    const [ga, gb] = await Promise.all([snapAfter(a, fa, grabbed), snapAfter(b, fb, grabbed)]);
+    expect(ga.s.players.find((q) => q.id === pa.id)!.hb).toBe(gb.s.players.find((q) => q.id === pa.id)!.hb);
+    const evA = a.msgs.slice(fa).flatMap((m) => (m.t === 'snap' ? m.s.ev : [])).filter((e) => e.e === 'grab');
+    const evB = b.msgs.slice(fb).flatMap((m) => (m.t === 'snap' ? m.s.ev : [])).filter((e) => e.e === 'grab');
+    expect(evA.length).toBeGreaterThan(0);
+    expect(evB).toEqual(evA);
+    // a held client cannot walk away by sending positions: the server owns where it is
+    const hx = pa.x;
+    a.send({ t: 'input', seq: 1000, x: pa.x - 1, y: pa.y, z: pa.z, yaw: 0, pitch: 0, crouch: false, sprint: false, ads: false } as never);
+    await new Promise((res) => setTimeout(res, 150));
+    expect(Math.abs(pa.x - hx)).toBeLessThan(0.3);
+    // it lets go on its own (limited hold): both clients see it
+    const free = (m: Snap) => m.s.players.some((q) => q.id === pa.id && q.hold === HOLD_NONE);
+    fa = a.msgs.length; fb = b.msgs.length;
+    await Promise.all([snapAfter(a, fa, free), snapAfter(b, fb, free)]);
+    sim.enemies.length = 0;
+
+    // a Gritador screams: one scream event for both, deafness carried in the snapshot
+    const g = sim.spawnEnemy(EnemyType.Screamer, { x: L!.x + 1.8, z: L!.z }, true)!;
+    g.x = L!.x + 1.8; g.z = L!.z; g.state = ES_CHASE; g.target = pa.id; g.specialCd = 0; g.hp = g.maxHp = 1e9;
+    fa = a.msgs.length; fb = b.msgs.length;
+    const screamed = (m: Snap) => m.s.ev.some((e) => e.e === 'scream' && e.id === g.id);
+    const [sa, sb] = await Promise.all([snapAfter(a, fa, screamed), snapAfter(b, fb, screamed)]);
+    expect(sa.s.ev.find((e) => e.e === 'scream')).toEqual(sb.s.ev.find((e) => e.e === 'scream'));
+    const deaf = await snapAfter(b, b.msgs.indexOf(sb), (m) => (m.s.players.find((q) => q.id === pa.id)!.df ?? 0) > 0.3);
+    expect(deaf.s.players.find((q) => q.id === pb.id)!.df).toBeGreaterThan(0);
     a.close(); b.close();
   }, 20000);
 });

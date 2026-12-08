@@ -44,7 +44,13 @@ const skinP = (c: number, dark = 1): Paint => ({ color: c, tone: 0.55, vary: 0.0
 
 /** Faceted gloved / bare hand (palm, four slightly curled fingers, thumb). Local -Y runs along the fingers. */
 /** Faceted hand: wrist at the origin, fingers along -Y, palm toward -Z, thumb toward -side·X. `curl` 0 = relaxed, 1 = fist. */
-export function survivorHand(f: Facets, L: SurvivorLook, side: number, w: number, len: number, curl = 0) {
+/**
+ * `curl`: one value for every finger, or per finger in knuckle-row order [k0..k3] (the index finger is k3 on
+ * the right hand (side -1), k0 on the left); `thumb` overrides the thumb's curl.
+ */
+export function survivorHand(f: Facets, L: SurvivorLook, side: number, w: number, len: number, curl: number | number[] = 0, thumb?: number) {
+  const cf = (k: number) => (typeof curl === 'number' ? curl : curl[k] ?? 0);
+  const ct = thumb ?? (typeof curl === 'number' ? curl : (curl[0] + curl[3]) / 2);
   const glove = L.gloves !== null ? cloth(L.gloves, 0.95) : skinP(L.skin, 0.95);
   const finger = L.gloves !== null && !L.fingerless ? glove : skinP(L.skin, 0.92);
   f.paint = glove;
@@ -57,15 +63,15 @@ export function survivorHand(f: Facets, L: SurvivorLook, side: number, w: number
     const fx = (k - 1.5) * w * 0.25, fr = w * 0.1;
     const fl = len * (k === 1 || k === 2 ? 0.5 : 0.42);
     f.paint = L.fingerless ? finger : glove;
-    f.at(fx, -len * 0.46, 0, 0.35 + curl * 0.95, 0, 0);
+    f.at(fx, -len * 0.46, 0, 0.35 + cf(k) * 0.95, 0, 0);
     f.paint = finger;
     f.loft([{ y: 0, rx: fr, rz: fr }, { y: -fl * 0.55, rx: fr * 0.95, rz: fr }], 4, 0.06);
-    f.at(0, -fl * 0.55, 0, 0.5 + curl * 1.05, 0, 0);
+    f.at(0, -fl * 0.55, 0, 0.5 + cf(k) * 1.05, 0, 0);
     f.loft([{ y: 0, rx: fr * 0.95, rz: fr * 0.95 }, { y: -fl * 0.45, rx: fr * 0.75, rz: fr * 0.75 }], 4, 0.06);
     f.pop().pop();
   }
   f.paint = finger;
-  f.at(-side * w * 0.38, -len * 0.12, -w * 0.06, 0.45 + curl * 0.45, 0, -side * (0.6 - curl * 0.25));
+  f.at(-side * w * 0.38, -len * 0.12, -w * 0.06, 0.45 + ct * 0.45, 0, -side * (0.6 - ct * 0.25));
   f.loft([{ y: 0, rx: w * 0.12, rz: w * 0.12 }, { y: -len * 0.32, rx: w * 0.09, rz: w * 0.09 }], 4, 0.06);
   f.pop();
 }

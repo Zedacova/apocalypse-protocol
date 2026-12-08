@@ -8,6 +8,8 @@
  *   Both points are found in the decoded audio, not hard-coded, so a re-encode keeps looping cleanly.
  * - Moods drive a fade gain (fade in / fade out on the audio clock, so a blocked main thread — e.g. while
  *   the map is generated — never stutters the fade). Volume and mute live on a separate gain.
+ * - Handoff: with a `handoff` hook, reaching the ring-out can start another track there instead of looping
+ *   (the next piece begins over this one's tail, which then plays out and goes quiet).
  * - The track is not processed: no EQ, reverb or effects, only gain.
  */
 export type MusicMood = 'menu' | 'round' | 'calm' | 'silent';
@@ -63,8 +65,15 @@ export class Soundtrack {
   private resumeAt = 0;
   private mood: MusicMood = 'silent';
   private pending: MoodOptions = {};
+  /** a handoff happened: the closing ring-out is still playing out under the next track */
+  private releasing = false;
   volume = 0.7;
   muted = false;
+  /**
+   * Called when the piece is about to reach its closing ring-out: return true if another track was started
+   * at audio time `when` (this one then plays out its tail and goes quiet), false to loop as usual.
+   */
+  handoff: ((when: number) => boolean) | null = null;
 
   private trim: number;
   constructor(private url: string, title: string, private opts: TrackOptions) {
@@ -136,11 +145,9 @@ export class Soundtrack {
     if (!ctx || !this.fade) return; // applied on attach
     if (this.stopTimer) { clearTimeout(this.stopTimer); this.stopTimer = null; }
     const target = MOOD_LEVEL[mood];
-    if (target <= 0) {
-      this.ramp(0, FADE_OUT, 0);
-      this.stopTimer = setTimeout(() => { this.stopTimer = null; if (MOOD_LEVEL[this.mood] <= 0) this.stop(); }, (FADE_OUT + 0.15) * 1000);
-      return;
-    }
+    if (target <= 0) { this.fadeOut(); return; }
+    const wasReleasing = this.releasing;
+    this.releasing = false;
     if (!this.buffer) {
       if (!this.failed) void this.load().then(() => { if (this.buffer && MOOD_LEVEL[this.mood] > 0) { const m = this.mood; this.mood = 'silent'; this.setMood(m, this.pending); } });
       return;
@@ -157,13 +164,40 @@ export class Soundtrack {
       }, RESTART_FADE * 1000);
       return;
     }
-    if (!this.isPlaying) this.start(opts.restart ? this.head : this.resumeAt, delay);
+    if (!this.isPlaying || wasReleasing) this.start(opts.restart || wasReleasing ? this.head : this.resumeAt, delay);
     this.ramp(target, FADE_IN, delay);
+  }
+
+  /** Silence, including a ring-out still playing after a handoff. */
+  hush() {
+    if (this.releasing) { this.releasing = false; if (this.ctx && this.fade) this.fadeOut(); return; }
+    this.setMood('silent');
+  }
+
+  /**
+   * Start the piece from its beginning at audio time `when`, already at the mood's level (it takes over
+   * from another track's ring-out). False if the track is not ready (not attached or not loaded).
+   */
+  startAt(when: number, mood: MusicMood): boolean {
+    const ctx = this.ctx;
+    if (!ctx || !this.fade || !this.buffer || MOOD_LEVEL[mood] <= 0) return false;
+    if (this.stopTimer) { clearTimeout(this.stopTimer); this.stopTimer = null; }
+    this.releasing = false;
+    this.stop();
+    this.mood = mood;
+    this.pending = {};
+    const g = this.fade.gain, t = ctx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.setValueAtTime(MOOD_LEVEL[mood], Math.max(t, when));
+    this.schedule(Math.max(when, t + 0.02), this.head);
+    this.timer = setInterval(() => this.tick(), 500);
+    return true;
   }
 
   /** Fetch and decode the track (once). */
   load(): Promise<void> {
-    if (this.buffer || !this.ctx) return Promise.resolve();
+    if (this.buffer || !this.ctx || this.failed) return Promise.resolve();
     if (this.loading) return this.loading;
     const ctx = this.ctx;
     this.loading = fetch(this.url)
@@ -176,6 +210,33 @@ export class Soundtrack {
   }
 
   private userGain() { return this.muted ? 0 : this.volume * this.trim; }
+
+  private fadeOut() {
+    if (this.stopTimer) { clearTimeout(this.stopTimer); this.stopTimer = null; }
+    this.ramp(0, FADE_OUT, 0);
+    this.stopTimer = setTimeout(() => { this.stopTimer = null; if (MOOD_LEVEL[this.mood] <= 0 && !this.releasing) this.stop(); }, (FADE_OUT + 0.15) * 1000);
+  }
+
+  /** after a handoff: no more iterations; the ring-out plays out at the current level, then the track stops */
+  private release() {
+    const ctx = this.ctx!, buf = this.buffer!;
+    this.nextLoop = 0;
+    this.mood = 'silent';
+    this.pending = {};
+    this.releasing = true;
+    const last = this.voices[this.voices.length - 1];
+    const end = last ? last.start + (buf.duration - last.offset) : ctx.currentTime;
+    if (this.stopTimer) clearTimeout(this.stopTimer);
+    this.stopTimer = setTimeout(() => {
+      this.stopTimer = null;
+      if (!this.releasing) return;
+      this.releasing = false;
+      this.stop();
+      this.resumeAt = this.head;
+      this.fade!.gain.cancelScheduledValues(ctx.currentTime);
+      this.fade!.gain.setValueAtTime(0, ctx.currentTime);
+    }, Math.max(0, end - ctx.currentTime + 0.2) * 1000);
+  }
 
   private ramp(to: number, dur: number, delay: number) {
     const ctx = this.ctx!, g = this.fade!.gain;
@@ -233,7 +294,10 @@ export class Soundtrack {
   private tick() {
     const ctx = this.ctx;
     if (!ctx || !this.buffer || !this.nextLoop) return;
-    if (this.nextLoop - ctx.currentTime < LOOKAHEAD) this.schedule(Math.max(this.nextLoop, ctx.currentTime + 0.02), this.head);
+    if (this.nextLoop - ctx.currentTime >= LOOKAHEAD) return;
+    const when = Math.max(this.nextLoop, ctx.currentTime + 0.02);
+    if (this.handoff?.(when)) { this.release(); return; }
+    this.schedule(when, this.head);
   }
 
   private positionAt(t: number) {

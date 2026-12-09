@@ -73,6 +73,7 @@ export interface WeaponDef {
   scope?: boolean;
   projectile?: ProjectileSpec;
   chain?: { targets: number; radius: number; falloff: number };
+  /** Price on a wall. Only commons and uncommons carry one: rare, epic and legendary guns come only from the mystery box. */
   wallCost?: number;
   /** Never sold on walls: only the mystery box hands it out (a survivor may still start with it). */
   boxOnly?: boolean;
@@ -165,7 +166,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     id: 'stinger', name: 'Stinger MP', category: 'smg', rarity: 'rare', boxWeight: 10,
     damage: 55, pellets: 1, rpm: 720, auto: true, spread: 0.03, adsSpread: 0.01,
     recoil: 0.95, recoilH: 0.45, mag: 40, reserve: 240, reload: 2.1, range: 16, maxRange: 50,
-    headMult: 2.8, pierce: 0, moveMult: 1.0, adsFov: 0.85, wallCost: 1250,
+    headMult: 2.8, pierce: 0, moveMult: 1.0, adsFov: 0.85,
     tierNames: ['Stinger Mk I', 'Stinger Mk II', 'Ferrão do Abismo'],
   },
   deacon: {
@@ -186,7 +187,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     id: 'kestrel', name: 'Kestrel BR', category: 'ar', rarity: 'rare', boxWeight: 9,
     damage: 94, pellets: 1, rpm: 900, auto: false, burst: 3, spread: 0.022, adsSpread: 0.004,
     recoil: 1.3, recoilH: 0.35, mag: 30, reserve: 150, reload: 2.4, range: 35, maxRange: 90,
-    headMult: 3.0, pierce: 1, moveMult: 0.93, adsFov: 0.75, wallCost: 1800,
+    headMult: 3.0, pierce: 1, moveMult: 0.93, adsFov: 0.75,
     tierNames: ['Kestrel Mk I', 'Kestrel Mk II', 'Falcão de Cinzas'],
   },
   breacher: {
@@ -274,9 +275,10 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   // --------------------------------------------------------------------------------- pistols
   // Full-size tactical .45 sold on the walls: the reliable upgrade over the starting sidearm, with
-  // more damage per round, a 12-round magazine and a flat, accurate shot. Never in the box.
+  // more damage per round, a 12-round magazine and a flat, accurate shot. Never in the box: an uncommon,
+  // so it hangs only on the walls of the later rooms (behind at least two doors).
   marshal: {
-    id: 'marshal', name: 'Marshal .45T', category: 'pistol', rarity: 'rare', boxWeight: 0,
+    id: 'marshal', name: 'Marshal .45T', category: 'pistol', rarity: 'uncommon', boxWeight: 0,
     damage: 95, pellets: 1, rpm: 360, auto: false, spread: 0.012, adsSpread: 0.0024,
     recoil: 2.2, recoilH: 0.5, mag: 12, reserve: 96, reload: 1.55, range: 22, maxRange: 66,
     headMult: 3.9, pierce: 0, moveMult: 1.0, adsFov: 0.84, wallCost: 850,
@@ -362,7 +364,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   // Trench pump gun: perforated heat shield and bayonet lug; harder hitting than the Breacher.
   trench: {
-    id: 'trench', name: 'Trench 12', category: 'shotgun', rarity: 'rare', boxWeight: 8, family: 'shotgun', wallCost: 1650,
+    id: 'trench', name: 'Trench 12', category: 'shotgun', rarity: 'rare', boxWeight: 8, family: 'shotgun',
     caliber: '12 ga 00 Buck', variant: 'Pump de trincheira com cão exposto, guarda-calor perfurado e ressalto de baioneta',
     damage: 60, pellets: 8, rpm: 85, auto: false, spread: 0.08, adsSpread: 0.062,
     recoil: 6, recoilH: 1.5, mag: 6, reserve: 54, reload: 0.45, shellReload: 0.45, range: 8, maxRange: 26,
@@ -370,7 +372,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   // Side-by-side double: two barrels, two shots back to back, both reloaded at once.
   ferryman: {
-    id: 'ferryman', name: 'Ferryman SxS', category: 'shotgun', rarity: 'rare', boxWeight: 8, family: 'shotgun', wallCost: 1200,
+    id: 'ferryman', name: 'Ferryman SxS', category: 'shotgun', rarity: 'rare', boxWeight: 8, family: 'shotgun',
     caliber: '12 ga 00 Buck', variant: 'Paralela de canos lado a lado, abertura basculante, extratores e dois gatilhos',
     damage: 68, pellets: 9, rpm: 240, auto: false, spread: 0.1, adsSpread: 0.08,
     recoil: 7, recoilH: 1.8, mag: 2, reserve: 40, reload: 2.3, range: 7, maxRange: 22,
@@ -394,7 +396,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   // Semi-automatic service rifle fed by an eight-round en-bloc clip that pings out when empty.
   garrison: {
-    id: 'garrison', name: 'Garrison M1', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'rifle', wallCost: 1600, enbloc: true,
+    id: 'garrison', name: 'Garrison M1', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'rifle', enbloc: true,
     caliber: '.30-06 Springfield', variant: 'Fuzil semiautomático de serviço, clipe en-bloc de 8, coronha de nogueira',
     damage: 153, pellets: 1, rpm: 330, auto: false, spread: 0.018, adsSpread: 0.0018,
     recoil: 2.8, recoilH: 0.5, mag: 8, reserve: 96, reload: 2.0, range: 40, maxRange: 100,
@@ -419,7 +421,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   // Brazilian paratrooper FAL: folding skeleton stock, 20-round 7.62 NATO magazine.
   parafal: {
-    id: 'parafal', name: 'Parafal M964A1', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'parafal', wallCost: 1900,
+    id: 'parafal', name: 'Parafal M964A1', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'parafal',
     caliber: '7,62×51 mm NATO', variant: 'IMBEL M964A1 MD1 ParaFAL: coronha esqueletada rebatível, alça de transporte, carregador de 20',
     damage: 99, pellets: 1, rpm: 520, auto: true, spread: 0.03, adsSpread: 0.005,
     recoil: 1.9, recoilH: 0.6, mag: 20, reserve: 140, reload: 2.5, range: 35, maxRange: 95,
@@ -427,7 +429,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   // SCAR heavy pattern in flat dark earth: accurate 7.62 with a quick reload.
   scar: {
-    id: 'scar', name: 'SCAR-H', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'scar', wallCost: 2000,
+    id: 'scar', name: 'SCAR-H', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'scar',
     caliber: '7,62×51 mm NATO', variant: 'SCAR-H (Mk 17) cor areia, coronha rebatível, alavanca de manejo à esquerda, carregador de 20',
     damage: 96, pellets: 1, rpm: 540, auto: true, spread: 0.026, adsSpread: 0.0045,
     recoil: 1.7, recoilH: 0.5, mag: 20, reserve: 140, reload: 2.3, range: 35, maxRange: 95,
@@ -435,7 +437,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   // Lever-action saddle carbine: precise, steady cadence, loaded round by round through the gate.
   frontier: {
-    id: 'frontier', name: 'Frontier Carbine', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'repeater', wallCost: 1100,
+    id: 'frontier', name: 'Frontier Carbine', category: 'ar', rarity: 'rare', boxWeight: 8, family: 'repeater',
     caliber: '.44-40 WCF', variant: 'Carabina de alavanca com receptor de aço, anel de sela e portinhola lateral',
     damage: 208, pellets: 1, rpm: 115, auto: false, spread: 0.02, adsSpread: 0.0015,
     recoil: 3.2, recoilH: 0.6, mag: 10, reserve: 70, reload: 0.38, shellReload: 0.38, range: 35, maxRange: 90,
@@ -459,7 +461,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   // Compact submachine gun fed through the pistol grip, with a folding stock.
   viper: {
-    id: 'viper', name: 'Viper 9', category: 'smg', rarity: 'rare', boxWeight: 8, family: 'smg', wallCost: 1150,
+    id: 'viper', name: 'Viper 9', category: 'smg', rarity: 'rare', boxWeight: 8, family: 'smg',
     caliber: '9×19 mm', variant: 'Submetralhadora compacta de chapa estampada, carregador no punho e coronha rebatível',
     damage: 52, pellets: 1, rpm: 780, auto: true, spread: 0.032, adsSpread: 0.011,
     recoil: 0.9, recoilH: 0.5, mag: 32, reserve: 192, reload: 1.95, range: 15, maxRange: 48,
@@ -486,7 +488,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
   },
   // 1928 pattern Thompson: finned barrel, Cutts compensator, vertical foregrip, 30-round stick.
   thompson: {
-    id: 'thompson', name: 'Thompson M1928', category: 'smg', rarity: 'rare', boxWeight: 8, family: 'thompson', wallCost: 1700,
+    id: 'thompson', name: 'Thompson M1928', category: 'smg', rarity: 'rare', boxWeight: 8, family: 'thompson',
     caliber: '.45 ACP', variant: 'Thompson M1928A1: cano aletado, compensador Cutts, punho frontal vertical, carregador reto de 30',
     damage: 70, pellets: 1, rpm: 640, auto: true, spread: 0.03, adsSpread: 0.011,
     recoil: 1.15, recoilH: 0.55, mag: 30, reserve: 180, reload: 2.2, range: 16, maxRange: 50,

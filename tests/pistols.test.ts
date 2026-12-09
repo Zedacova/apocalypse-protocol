@@ -42,11 +42,11 @@ function hold(sim: Simulation, p: SimPlayer, seconds: number) {
 const M_ = WEAPONS.marshal, W_ = WEAPONS.wraith, L_ = WEAPONS.lancet;
 
 describe('pistols: definitions and obtain rules', () => {
-  it('three pistols: wall-bought rare Marshal, Ossian\'s Wraith, Marlow\'s automatic Lancet', () => {
+  it('three pistols: wall-bought uncommon Marshal, Ossian\'s Wraith, Marlow\'s automatic Lancet', () => {
     expect([...PISTOL_IDS]).toEqual(['marshal', 'wraith', 'lancet']);
     for (const d of [M_, W_, L_]) expect(d.category).toBe('pistol');
-    // Marshal: rare, semi-automatic, sold on walls, never in the box
-    expect(M_.rarity).toBe('rare');
+    // Marshal: uncommon (walls only sell commons and uncommons), semi-automatic, sold on walls, never in the box
+    expect(M_.rarity).toBe('uncommon');
     expect(M_.auto).toBe(false);
     expect(M_.wallCost).toBeGreaterThan(0);
     expect(M_.boxWeight).toBe(0);

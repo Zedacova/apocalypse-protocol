@@ -10,7 +10,7 @@ import { enemyFlags } from '../src/shared/sim/ai';
 import { partCapsule, updateClouds, updateProjectiles } from '../src/shared/sim/combat';
 import { Simulation } from '../src/shared/sim/Simulation';
 import type { SimEnemy, SimPlayer } from '../src/shared/sim/types';
-import { SCRAP_IDS, WEAPONS, boxPool, type WeaponDef } from '../src/shared/weapons';
+import { SCRAP_IDS, UNCOMMON_IDS, WEAPONS, boxPool, type WeaponDef } from '../src/shared/weapons';
 
 const D = (id: string) => WEAPONS[id];
 /** Sustained damage per second of one weapon against a single target (all pellets landing, reloads included). */
@@ -137,8 +137,8 @@ describe('scrap line: definitions and balance', () => {
       // (the paint marker trades damage for blinding clouds)
       if (id !== 'paint') expect(d.damage * d.pellets + (d.projectile?.splash ?? 0), id).toBeGreaterThanOrEqual(20);
     }
-    // the cheapest are the weakest: the dearest scrap gun costs less than the cheapest classic rare
-    expect(Math.max(...SCRAP_IDS.map((id) => D(id).wallCost!))).toBeLessThan(D('stinger').wallCost!);
+    // the cheapest are the weakest: the dearest scrap gun costs less than the cheapest experimental uncommon
+    expect(Math.max(...SCRAP_IDS.map((id) => D(id).wallCost!))).toBeLessThan(Math.min(...UNCOMMON_IDS.map((id) => D(id).wallCost!)));
   });
 
   it('later-round wall buys are the stronger scrap guns', () => {

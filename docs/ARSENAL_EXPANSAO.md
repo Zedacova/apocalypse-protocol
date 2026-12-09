@@ -41,15 +41,12 @@ Nenhum método novo foi inventado: as armas usam os dois canais que o jogo já t
 
 * **Caixa Misteriosa**: todas as 22, com peso por raridade (rara 7–8, épica 4–5,5, lendária 2,5;
   a bazuca 4). Nenhuma é exclusiva de personagem.
-* **Parede de armas**: só as 8 raras de uso comum (`WALLBUY_EXPANSION` em `src/shared/mapgen.ts`):
-  Trench 12 (1650), Ferryman SxS (1200), Frontier Carbine (1100), Garrison M1 (1600), Thompson (1700),
-  Parafal (1900), SCAR-H (2000) e Viper 9 (1150). Cada mapa pendura no máximo 3 delas
-  (`WALLBUY_EXPANSION_SLOTS`), no lugar de repetições das clássicas, com um sorteio separado: o layout
-  gerado pela semente continua idêntico e a Marshal continua garantida.
-* Épicas, lendárias, a bazuca e as raras pesadas/de precisão (Bulwark, Huntsman) ficam só na caixa.
+* **Parede de armas**: nenhuma. As paredes vendem só comuns e incomuns, por progressão do mapa (veja
+  "Armas de parede por progressão" no README). As 8 raras que eram vendidas também na parede (Trench, Ferryman,
+  Frontier, Garrison, Thompson, Parafal, SCAR-H e Viper) perderam o `wallCost` e ficam só na caixa, com o mesmo peso.
 
 Cada arma é configurável individualmente pela própria definição: `boxWeight` (0 tira da caixa),
-`wallCost` + presença em `WALLBUY_EXPANSION` (parede), `boxOnly`, `exclusive`. A tela **Arsenal**
+`wallCost` (parede; só comuns e incomuns), `boxOnly`, `exclusive`. A tela **Arsenal**
 lê essas regras para mostrar a origem e registra a primeira obtenção de cada arma.
 
 Observação: com 22 armas a mais na caixa, a chance de cada arma clássica cair diminui proporcionalmente.

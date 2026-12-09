@@ -11,7 +11,7 @@ import { survivorPortraits } from './render/portraits';
 import { DEFAULT_PREFS, loadPrefs, loadRecords, savePrefs, saveRecord, type UserPrefs } from './prefs';
 import { ARSENAL_IDS, loadArsenal } from './arsenal';
 import { EXPANSION_IDS, FAMILY_LABEL, PISTOL_IDS, RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, SCRAP_IDS, WEAPONS, startingWeapon, type WeaponFamily } from '../shared/weapons';
-import { WALLBUY_EXPANSION, WALLBUY_EXPANSION_SLOTS, WALLBUY_SCRAP_EARLY, WALLBUY_SCRAP_SLOTS } from '../shared/mapgen';
+import { WALLBUY_SCRAP_EARLY, WALLBUY_SCRAP_SLOTS } from '../shared/mapgen';
 import type { WeaponPreview } from './render/weaponPreview';
 
 type Screen = 'main' | 'arsenal' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
@@ -178,26 +178,23 @@ class App {
     const scrap = (SCRAP_IDS as readonly string[]).includes(pick);
     const expansion = scrap || (EXPANSION_IDS as readonly string[]).includes(pick);
     const onWall = !!d.wallCost && !d.boxOnly;
-    const expWall = expansion && WALLBUY_EXPANSION.includes(pick);
     const rule = scrap
-      ? `Arma comum de <b>parede</b> por ${d.wallCost} pontos${d.wallRound ? `, à venda a partir da <b>rodada ${d.wallRound}</b>` : ', à venda desde a primeira rodada'}. Cada mapa pendura ${WALLBUY_SCRAP_SLOTS} das ${SCRAP_IDS.length} armas de sucata (${WALLBUY_SCRAP_EARLY} delas baratas, perto do início). Não sai da Caixa Misteriosa.`
+      ? `Arma comum de <b>parede</b> por ${d.wallCost} pontos${d.wallRound ? `, à venda a partir da <b>rodada ${d.wallRound}</b>` : ', à venda desde a primeira rodada'}. Cada mapa pendura ${WALLBUY_SCRAP_SLOTS} das ${SCRAP_IDS.length} armas de sucata nas primeiras salas (${WALLBUY_SCRAP_EARLY} delas baratas, na sala inicial). Não sai da Caixa Misteriosa.`
         + (d.shock ? ` Descarga elétrica que salta para mais um alvo e deixa os zumbis lentos por ${d.shock.dur} s.` : '')
         + (d.projectile?.cloud ? ` Cada cápsula estoura numa nuvem de tinta que cega os zumbis por alguns segundos.` : '')
         + (d.projectile?.knock ? ` O impacto derruba zumbis comuns.` : '')
         + (d.projectile?.kind === 'bottle' ? ` Foguetes instáveis: explodem em área (raio ${d.projectile.radius} m).` : '')
       : expansion
-      ? (expWall
-        ? `<b>Caixa Misteriosa</b> e <b>parede de armas</b> por ${d.wallCost} pontos. Cada mapa pendura ${WALLBUY_EXPANSION_SLOTS} das ${WALLBUY_EXPANSION.length} armas de parede da expansão, então ela nem sempre está à venda.`
-        : `Somente na <b>Caixa Misteriosa</b>. Não é vendida nas paredes nem em lojas.`)
+      ? `Somente na <b>Caixa Misteriosa</b>: armas raras, épicas e lendárias não são vendidas nas paredes nem em lojas.`
       + (d.projectile?.kind === 'rocket' ? ` Dano explosivo em área (raio ${d.projectile.radius} m), que também atinge quem dispara de perto; só ${d.mag + d.reserve} foguetes.` : '')
       : owner
       ? `Arma inicial exclusiva de <b>${owner.name}</b>. Nenhum outro sobrevivente pode obtê-la, recebê-la ou usá-la; não aparece na Caixa Misteriosa nem nas paredes.`
-      : onWall ? `Vendida na <b>parede de armas</b> por ${d.wallCost} pontos (toda partida tem uma). Não sai da Caixa Misteriosa.`
+      : onWall ? `Vendida na <b>parede de armas</b> por ${d.wallCost} pontos (toda partida tem uma${d.rarity === 'uncommon' ? ', numa sala atrás de pelo menos duas portas' : ''}). Não sai da Caixa Misteriosa.`
       : starter ? `Arma inicial de <b>${starter.name}</b>. Os demais sobreviventes só a encontram na <b>Caixa Misteriosa</b>; não é vendida nas paredes.`
       : `Somente na <b>Caixa Misteriosa</b>. Não é vendida nas paredes nem em lojas.`;
     const date = (t: number) => new Date(t).toLocaleDateString('pt-BR');
     const from = { box: 'Caixa Misteriosa', character: 'arma do personagem', wall: 'parede de armas' } as const;
-    const lockHint = scrap ? 'compre na parede de armas' : expansion ? (expWall ? 'compre na parede ou tire da caixa' : 'ainda não saiu da caixa') : owner ? `jogue uma partida com ${owner.name}` : onWall ? 'compre na parede de armas' : starter ? `jogue com ${starter.name} ou tire da caixa` : 'ainda não saiu da caixa';
+    const lockHint = scrap ? 'compre na parede de armas' : expansion ? 'ainda não saiu da caixa' : owner ? `jogue uma partida com ${owner.name}` : onWall ? 'compre na parede de armas' : starter ? `jogue com ${starter.name} ou tire da caixa` : 'ainda não saiu da caixa';
     const status = e
       ? `<span class="ars-ok">Desbloqueado</span> em ${date(e.first)} · obtido ${e.count}× (${from[e.source]})`
       : `<span class="ars-lock">Bloqueado</span> · ${lockHint}`;

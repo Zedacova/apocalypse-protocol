@@ -66,7 +66,7 @@ animações (tiro, engatilhar, recarga, inspeção, saque) em `render/revolverAn
 
 | Pistola | Raridade | Como obter | Funcionamento |
 |---|---|---|---|
-| Marshal .45T | Rara | **parede de armas** (850 pontos; toda partida tem uma) | semiautomática, .45 tática, cão externo, protetor de rosca |
+| Marshal .45T | Incomum | **parede de armas** (850 pontos; toda partida tem uma, numa sala atrás de pelo menos duas portas) | semiautomática, .45 tática, cão externo, protetor de rosca |
 | Wraith 9 SD | Comum | arma inicial exclusiva do **Ossian** | semiautomática com supressor: disparo abafado e clarão mínimo |
 | Lancet 9A | Rara | arma inicial da **Marlow**; para os demais, só na Caixa Misteriosa | **automática** (900 tiros/min enquanto o gatilho estiver pressionado), recuo progressivo, carregador estendido |
 
@@ -83,8 +83,8 @@ com tapa na base, na Lancet; com a arma vazia, o ferrolho é puxado na serrilha 
 22 armas em 11 famílias: Bazuca, Metralhadoras pesadas (Bulwark, Ravager), Rifles de precisão (Huntsman,
 Bastion, Requiem), Shotguns (Trench, Ferryman, Vanguard, Deadwood), Rifles (Garrison, Talon), Repetidores
 (Frontier, Pilgrim, Goldcrest), AK-47, Parafal, Submetralhadoras (Viper, Hush, Tempest), SCAR-H e Thompson.
-Todas saem da Caixa Misteriosa (peso por raridade); as 8 raras de uso comum também são vendidas nas
-paredes, até 3 por mapa. A bazuca dispara foguetes com dano em área e munição curta. Detalhes de
+Todas saem só da Caixa Misteriosa (peso por raridade): nenhuma rara, épica ou lendária é vendida nas paredes
+(veja "Armas de parede por progressão"). A bazuca dispara foguetes com dano em área e munição curta. Detalhes de
 obtenção, balanceamento, modelos (com LOD) e animações por mecanismo em
 [`docs/ARSENAL_EXPANSAO.md`](docs/ARSENAL_EXPANSAO.md).
 
@@ -123,6 +123,30 @@ e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
   (`EF_MARKED` no snapshot), e cada cliente desenha um contorno ao redor deles. Atrás de paredes eles aparecem
   como uma silhueta brilhante, para o jogador saber onde estão; à vista, só o contorno. Continuam visíveis no
   escuro e à distância.
+
+## Armas de parede por progressão
+
+As armas de parede seguem o avanço pelo mapa, medido em portas compradas a partir da sala inicial (`doorDepth` em
+`src/shared/mapgen.ts`; salas ligadas por aberturas contam como uma só zona):
+
+| Área | Portas até ela | Paredes |
+|---|---|---|
+| Sala inicial | 0 | só comuns: Deacon (600), Wasp (1000) e 2 armas de sucata baratas, como sempre |
+| Salas atrás da primeira porta (área inicial) | 1 | só comuns: AR-7 Ranger (1400), Breacher 12 (1500) e as outras 4 armas de sucata (350–1100) |
+| Salas intermediárias e avançadas | 2 ou mais | as incomuns: a Marshal (850) e 4 das 8 armas experimentais (1300–1800), uma por sala, cada uma numa zona |
+| — | — | raras, épicas e lendárias: nunca na parede, só na Caixa Misteriosa, com os pesos de antes |
+
+- As incomuns se espalham pelas zonas da mais próxima à mais funda; a mais barata (a Marshal) fica na mais próxima,
+  as de rodada mais alta mais longe. Nenhuma fica na área inicial: para chegar nelas é preciso comprar pelo menos
+  duas portas.
+- A Stinger, a Kestrel e as 8 raras da expansão saíram das paredes (perderam o `wallCost`) e continuam na caixa com
+  o mesmo peso. A Marshal, que só existia na parede (`boxWeight: 0`), passou a ser **incomum** para continuar à venda
+  sem mexer nas probabilidades da caixa. A caixa continua oferecendo as comuns e raras que já oferecia.
+- A compra continua decidida pelo servidor: a parede só vende se a zona dela já estiver aberta (`zoneOpen`), e cada
+  jogador paga uma vez pela arma; usar a parede de novo só repõe munição. Servidor e clientes geram o mesmo mapa a
+  partir da semente, então todos veem as mesmas armas nos mesmos lugares.
+- A sala inicial e todo o resto do mapa (portas, entradas, móveis, luzes) saem idênticos: só as armas de parede fora
+  da sala inicial mudaram de lugar. Testes em `tests/weaponProgression.test.ts`.
 
 ## Mapas e barricadas
 

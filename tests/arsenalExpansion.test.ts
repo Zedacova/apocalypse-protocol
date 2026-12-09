@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CHARACTER_IDS, TICK_DT } from '../src/shared/constants';
-import { WALLBUY_EXPANSION, WALLBUY_EXPANSION_SLOTS, generateMap } from '../src/shared/mapgen';
+import { generateMap } from '../src/shared/mapgen';
 import { PHASE_ACTIVE, PROJ_KINDS } from '../src/shared/protocol';
 import { explode, updateProjectiles } from '../src/shared/sim/combat';
 import { Simulation } from '../src/shared/sim/Simulation';
@@ -82,34 +82,24 @@ describe('arsenal expansion: how each weapon is obtained', () => {
     }
   });
 
-  it('only the eight rare wall weapons carry a price; epics, legendaries and the bazooka are box-only', () => {
-    expect([...WALLBUY_EXPANSION].sort()).toEqual(EXPANSION_IDS.filter((id) => D(id).wallCost).sort());
-    for (const id of WALLBUY_EXPANSION) expect(D(id).rarity, id).toBe('rare');
-    for (const id of ['bazooka', 'ravager', 'bastion', 'requiem', 'vanguard', 'deadwood', 'talon', 'pilgrim', 'goldcrest', 'ak47', 'hush', 'tempest']) {
-      expect(D(id).wallCost, id).toBeUndefined();
-    }
-    // the obtain method stays configurable per weapon: the arsenal reads it from each definition
+  it('the whole expansion is box-only: rares, epics and legendaries carry no wall price', () => {
     for (const id of EXPANSION_IDS) {
+      expect(D(id).wallCost, id).toBeUndefined();
+      expect(D(id).boxWeight, id).toBeGreaterThan(0);
+      // the obtain method stays configurable per weapon: the arsenal reads it from each definition
       expect(ARSENAL_IDS).toContain(id);
-      expect(arsenalSources(id)).toEqual(D(id).wallCost ? ['box', 'wall'] : ['box']);
+      expect(arsenalSources(id)).toEqual(['box']);
     }
   });
 
-  it('each map hangs at most three expansion weapons; the classic layout and the Marshal stay', () => {
-    const seen = new Set<string>();
+  it('no map hangs an expansion weapon on a wall; the Marshal still hangs once', () => {
     for (let i = 0; i < 80; i++) {
       const map = generateMap('arsenal-walls-' + i);
       const ids = map.wallbuys.map((w) => w.weapon);
-      const extra = ids.filter((w) => WALLBUY_EXPANSION.includes(w));
-      expect(extra.length, 'seed ' + i).toBeLessThanOrEqual(WALLBUY_EXPANSION_SLOTS);
-      expect(new Set(extra).size).toBe(extra.length);
+      for (const w of ids) expect(EXPANSION_IDS as readonly string[], 'seed ' + i).not.toContain(w);
       expect(ids.filter((w) => w === 'marshal').length, 'seed ' + i).toBe(1);
       for (const w of ids) expect(WEAPONS[w].wallCost, w).toBeGreaterThan(0);
-      // nothing box-only ever goes on a wall
-      for (const w of ids) if ((EXPANSION_IDS as readonly string[]).includes(w)) expect(WALLBUY_EXPANSION).toContain(w);
-      extra.forEach((w) => seen.add(w));
     }
-    expect([...seen].sort()).toEqual([...WALLBUY_EXPANSION].sort());
     // same seed, same map
     expect(generateMap('arsenal-walls-3').wallbuys).toEqual(generateMap('arsenal-walls-3').wallbuys);
   }, 30000);

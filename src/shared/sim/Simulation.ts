@@ -157,7 +157,20 @@ export class Simulation {
         p.reviveTarget = typeof msg.target === 'number' ? msg.target : -1;
         return;
       case 'pick': return this.pickUpgrade(p, msg.index);
+      case 'charge': return this.onCharge(p, msg.on === true);
     }
+  }
+
+  /** The held weapon starts / stops charging (magnetic cannon): checked at fire, relayed so others see the coils. */
+  private onCharge(p: SimPlayer, on: boolean) {
+    const w = p.weapons[p.slot];
+    const def = w && WEAPONS[w.id];
+    if (!def?.charge) return;
+    if (on && (p.state !== PS_ALIVE || p.reloadUntil > 0 || w.mag <= 0)) on = false;
+    const was = (p.chargeAt ?? -1) >= 0;
+    if (on === was) return;
+    p.chargeAt = on ? this.time : -1;
+    this.events.push({ e: 'charge', p: p.id, on });
   }
 
   private onEmote(p: SimPlayer, d: unknown) {
@@ -256,6 +269,7 @@ export class Simulation {
     this.cancelReload(p);
     p.slot = slot;
     p.fireClock = Math.max(p.fireClock, this.time + 0.3);
+    if ((p.chargeAt ?? -1) >= 0) { p.chargeAt = -1; this.events.push({ e: 'charge', p: p.id, on: false }); }
   }
 
   maxWeapons(p: SimPlayer) { return MAX_WEAPONS + (p.upgrades.mule ? 1 : 0); }
@@ -826,7 +840,7 @@ export class Simulation {
       left: this.toSpawn + this.enemies.length, team: this.teamPoints, eco: this.settings.economy,
       players, enemies,
       proj: this.projectiles.map((q) => [q.id, q.kind, r3(q.x), r3(q.y), r3(q.z), q.variant ?? 0]),
-      clouds: this.clouds.map((c) => [c.id, r3(c.x), r3(c.y), r3(c.z), r3(c.r), r3(c.ttl), c.color]),
+      clouds: this.clouds.map((c) => [c.id, r3(c.x), r3(c.y), r3(c.z), r3(c.r), r3(c.ttl), c.color, c.kind ?? 0]),
       doors: [...this.world.doorOpen].flatMap((v, i) => (v ? [i] : [])),
       secrets: [...this.world.secretOpen].flatMap((v, i) => (v ? [i] : [])),
       destroyed: this.destroyed,

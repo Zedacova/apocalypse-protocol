@@ -47,8 +47,8 @@ describe('arsenal expansion: definitions', () => {
       smg: ['viper', 'hush', 'tempest'],
       scar: ['scar'], thompson: ['thompson'],
     });
-    // the scrap line (12 improvised commons) is its own family, outside the expansion
-    expect(Object.keys(FAMILY_LABEL).filter((f) => f !== 'scrap').sort()).toEqual(Object.keys(byFamily).sort() as WeaponFamily[]);
+    // the scrap line (12 improvised commons) is its own family, outside the expansion, and so is the experimental line (8 uncommons)
+    expect(Object.keys(FAMILY_LABEL).filter((f) => f !== 'scrap' && f !== 'lab').sort()).toEqual(Object.keys(byFamily).sort() as WeaponFamily[]);
     // names are unique across the whole sheet
     const names = Object.values(WEAPONS).map((w) => w.name);
     expect(new Set(names).size).toBe(names.length);

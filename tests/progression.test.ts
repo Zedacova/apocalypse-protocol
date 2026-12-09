@@ -125,7 +125,7 @@ describe('zombie progression', () => {
 /** Damage of one trigger pull on a common zombie (all pellets landing). */
 const pull = (w: WeaponDef, tier: number, head: boolean) => w.damage * TIER_MULT[tier].damage * (head ? w.headMult : 1) * w.pellets;
 const stk = (w: WeaponDef, tier: number, round: number, head = false) => Math.ceil(enemyHealth(EnemyType.Common, round, 'normal') / pull(w, tier, head));
-const guns = () => Object.values(WEAPONS).filter((w) => !w.projectile && !w.chain);
+const guns = () => Object.values(WEAPONS).filter((w) => !w.projectile && !w.chain && !w.cone);
 
 describe('arsenal against the new curve', () => {
   it('the starting pistols kill round 1 zombies in two body shots or one headshot', () => {

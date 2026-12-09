@@ -35,6 +35,8 @@ export interface SimPlayer {
   upgrades: Record<string, number>;
   grenades: number;
   nextMelee: number;
+  /** sim time a charging weapon (magnetic cannon) started charging; -1 when not */
+  chargeAt?: number;
   nextGrenade: number;
   choices: string[] | null;
   pendingPicks: number;
@@ -99,6 +101,19 @@ export interface SimEnemy {
   /** blinded by paint: seconds left, and the paint colour on it */
   blind?: number;
   paint?: number;
+  // ---- uncommon line statuses (damage over time is applied in ticks of DOT_TICK)
+  /** burning: seconds left, damage per second, who lit it */
+  burn?: number; burnDps?: number; burnBy?: number;
+  /** corroding: seconds left, damage per second, who coated it; how far the acid has eaten in (0..1, keeps) */
+  acid?: number; acidDps?: number; acidBy?: number; corroded?: number;
+  /** choking in a gas cloud: seconds left (refreshed while inside) */
+  gas?: number;
+  /** stunned by a pressure wave: seconds left */
+  stun?: number;
+  /** shoved: seconds of reduced grip on the floor (the push velocity carries it) */
+  shove?: number;
+  /** damage over time waiting for the next tick, and the time to it */
+  dotAcc?: number; dotT?: number; dotBy?: number;
 }
 
 export interface SimProjectile {
@@ -117,6 +132,10 @@ export interface SimProjectile {
   /** scrap line: bounces left, piece / colour variant, swerve phase */
   bounces?: number;
   variant?: number;
+  /** piercing rounds: creatures already struck (each one once) */
+  hits?: number[];
+  /** remaining energy of a piercing round (1 = full) */
+  energy?: number;
 }
 
 export interface SimCloud {
@@ -126,6 +145,10 @@ export interface SimCloud {
   ttl: number;
   color: number;
   owner: number;
+  /** AREA_PAINT (blinds), AREA_GAS (toxic), AREA_ACID (puddle on the floor) */
+  kind?: number;
+  /** damage per second to the creatures inside (gas, acid) */
+  dps?: number;
 }
 
 export interface SimPowerup {

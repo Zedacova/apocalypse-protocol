@@ -3,7 +3,7 @@ import { GAITS, SPEED, aggression, lateDamageMult } from '../balance';
 import { ENEMY_DEFS, EnemyType } from '../enemies';
 import { armsLost, feetLost, handsLost, legsLost, ARM_L, ARM_R } from '../body';
 import {
-  EF_CRAWLING, EF_LIMP, EF_NOARM_L, EF_NOARM_R, EF_PAINT, EF_PAINT_SHIFT, EF_RUNNER, EF_SHOCK, EF_WOUNDED,
+  EF_ACID, EF_ACID_SHIFT, EF_BURN, EF_CRAWLING, EF_GAS, EF_LIMP, EF_NOARM_L, EF_NOARM_R, EF_PAINT, EF_PAINT_SHIFT, EF_RUNNER, EF_SHOCK, EF_STUN, EF_WOUNDED,
   ES_ATTACK, ES_CHARGE, ES_CHASE, ES_FALL, ES_IDLE, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER, ES_THROW, ES_VENT,
   PROJ_KINDS, PS_ALIVE,
 } from '../protocol';
@@ -18,7 +18,8 @@ const G = 22;
  * they are derived from the integrity of every limb rather than stored as exclusive states.
  */
 export function enemyFlags(e: SimEnemy): number {
-  let f = e.flags & ~(EF_RUNNER | EF_CRAWLING | EF_NOARM_L | EF_NOARM_R | EF_LIMP | EF_WOUNDED | EF_SHOCK | EF_PAINT | (3 << EF_PAINT_SHIFT));
+  let f = e.flags & ~(EF_RUNNER | EF_CRAWLING | EF_NOARM_L | EF_NOARM_R | EF_LIMP | EF_WOUNDED | EF_SHOCK | EF_PAINT | (3 << EF_PAINT_SHIFT)
+    | EF_BURN | EF_ACID | (3 << EF_ACID_SHIFT) | EF_STUN | EF_GAS);
   if (e.runner) f |= EF_RUNNER;
   if (e.crawling) f |= EF_CRAWLING;
   if (e.severed & ARM_L) f |= EF_NOARM_L;
@@ -27,6 +28,12 @@ export function enemyFlags(e: SimEnemy): number {
   if (e.hp < e.maxHp * 0.5) f |= EF_WOUNDED;
   if (e.slow && e.slow > 0) f |= EF_SHOCK;
   if (e.blind && e.blind > 0) f |= EF_PAINT | (((e.paint ?? 0) & 3) << EF_PAINT_SHIFT);
+  if (e.burn && e.burn > 0) f |= EF_BURN;
+  if (e.acid && e.acid > 0) f |= EF_ACID;
+  // how deep the acid has eaten in (0..3) stays after the coat is gone
+  f |= Math.min(3, Math.round((e.corroded ?? 0) * 3)) << EF_ACID_SHIFT;
+  if (e.stun && e.stun > 0) f |= EF_STUN;
+  if (e.gas && e.gas > 0) f |= EF_GAS;
   return f;
 }
 
@@ -407,6 +414,8 @@ export function updateEnemies(sim: Simulation, dt: number) {
 
     // electrified: legs seize up
     if (e.slow && e.slow > 0) speed *= e.slowMult ?? 0.5;
+    // choking in gas: it staggers on, half-blind
+    if (e.gas && e.gas > 0) speed *= 0.72;
     // ---- locomotion
     const dl = Math.hypot(desiredX, desiredZ);
     let tvx = 0, tvz = 0;
@@ -434,7 +443,8 @@ export function updateEnemies(sim: Simulation, dt: number) {
     const sepK = e.type === EnemyType.Boss ? 0.5 : 3.5;
     tvx += sx * sepK; tvz += sz * sepK;
     const accel = e.type === EnemyType.Boss || e.type === EnemyType.Brute ? SPEED.heavyAccel : SPEED.accel;
-    const k = Math.min(1, accel * dt);
+    // thrown by a pressure wave: the feet barely grip until the shove is spent
+    const k = Math.min(1, accel * dt * (e.shove && e.shove > 0 ? 0.12 : 1));
     e.vx += (tvx - e.vx) * k;
     e.vz += (tvz - e.vz) * k;
     e.x += e.vx * dt;

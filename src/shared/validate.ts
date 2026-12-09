@@ -52,6 +52,8 @@ export function validateClientMsg(raw: unknown): ClientMsg | null {
       return m.d === NO_DANCE || validDance(m.d) ? { t: 'emote', d: m.d as number } : null;
     case 'ping':
       return num(m.time) ? (m as ClientMsg) : null;
+    case 'charge':
+      return bool(m.on) ? { t: 'charge', on: m.on as boolean } : null;
   }
   return null;
 }

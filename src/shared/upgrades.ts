@@ -25,4 +25,4 @@ export const UPGRADES: Record<string, UpgradeDef> = {
   firerate: { id: 'firerate', name: 'Gatilho Nervoso', desc: '+10% de cadência de tiro', rarity: 'rare', max: 4 },
 };
 export const UPGRADE_IDS = Object.keys(UPGRADES);
-export const UPGRADE_RARITY_WEIGHT: Record<Rarity, number> = { common: 10, rare: 6, epic: 3, legendary: 1.2 };
+export const UPGRADE_RARITY_WEIGHT: Record<Rarity, number> = { common: 10, uncommon: 0, rare: 6, epic: 3, legendary: 1.2 };

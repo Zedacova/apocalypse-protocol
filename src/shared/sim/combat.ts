@@ -3,12 +3,13 @@ import { ENEMY_DEFS, EnemyType, roundHealth } from '../enemies';
 import {
   Build, PARTS, PART_CORE, bodyBuild, PART_COUNT, POSE_PRONE, POSE_QUAD, POSE_STAND, Part, SEVER_MASK, bit, legsLost, localCapsules, partResist, rayCapsule, raySphere, severable,
 } from '../body';
-import { EF_PHASE2, EF_PHASE3, ES_FALL, ES_ROAR, ES_SPAWN, ES_VENT, FALL_CRAWL, FALL_GETUP, PROJ_KINDS, PS_ALIVE, PS_DOWNED, type ClientMsg } from '../protocol';
+import { EF_PHASE2, EF_PHASE3, ES_FALL, ES_ROAR, ES_SPAWN, ES_VENT, AREA_PAINT, FALL_CRAWL, FALL_GETUP, PROJ_KINDS, PS_ALIVE, PS_DOWNED, type ClientMsg } from '../protocol';
 import type { ProjectileSpec } from '../weapons';
 import { GRENADE_DAMAGE, GRENADE_FUSE, GRENADE_RADIUS, MELEE_COOLDOWN, MELEE_DAMAGE, MELEE_RANGE, TIER_MULT, WEAPONS, fireInterval, rampMult } from '../weapons';
 import { HIT_FLOOR, HIT_NONE, HIT_SECRET, type RayHit } from '../world';
 import type { Simulation } from './Simulation';
 import type { SimEnemy, SimPlayer, SimProjectile } from './types';
+import { acidPuddle, chestY, corrode, fireCone, gasCloud, updateLab } from './lab';
 
 export const R_BODY = 0, R_HEAD = 1, R_LEGS = 2, R_CORE = 4;
 
@@ -180,6 +181,8 @@ export function damageEnemy(sim: Simulation, e: SimEnemy, dmg: number, p: SimPla
   let d = dmg;
   let crit = false;
   if (p && (kind === 'bullet' || kind === 'melee') && sim.rng.chance(0.1 * (p.upgrades.crit ?? 0))) { d *= 2; crit = true; }
+  // flesh the acid has eaten into gives way: up to +30% damage from anything
+  if (e.corroded) d *= 1 + 0.3 * e.corroded;
   if (sim.buffs.insta > 0 && e.type !== EnemyType.Boss && e.type !== EnemyType.Brute) d = Math.max(d, e.hp + 1);
   const before = e.hp;
   if (fatal) d = Math.max(d, e.hp + 1);
@@ -304,6 +307,11 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
     if (def.shellReload) sim.cancelReload(p); else return;
   }
   if (w.mag <= 0) return;
+  // a charging weapon only fires once its coils were held long enough
+  if (def.charge) {
+    if ((p.chargeAt ?? -1) < 0 || sim.time - p.chargeAt! < def.charge.time * 0.75) return;
+    p.chargeAt = -1;
+  }
   // rate limiting with jitter tolerance
   const interval = fireInterval(def, w.tier) / (1 + 0.1 * (p.upgrades.firerate ?? 0)) * (def.burst ? 1 : 0.9);
   p.fireClock = Math.max(p.fireClock, sim.time - 0.3);
@@ -326,6 +334,15 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
   if (def.ramp) spread *= rampMult(def, p.spray);
   if (def.pellets > 1) spread = Math.max(spread, def.adsSpread);
 
+  if (def.cone) {
+    // flame / pressure wave: no ray, a cone in front of the muzzle (the shot's end marks its reach)
+    fireCone(sim, p, def, w.tier, m.ox, m.oy, m.oz, dx, dy, dz);
+    const r = def.cone.range;
+    sim.events.push({ e: 'shot', p: p.id, w: w.id, tier: w.tier, o: [+m.ox.toFixed(2), +m.oy.toFixed(2), +m.oz.toFixed(2)],
+      ends: [+(m.ox + dx * r).toFixed(2), +(m.oy + dy * r).toFixed(2), +(m.oz + dz * r).toFixed(2), 2] });
+    return;
+  }
+
   if (def.projectile) {
     const pr = def.projectile;
     const kind = PROJ_KINDS.indexOf(pr.kind);
@@ -338,7 +355,8 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
         id: sim.nextId++, kind, owner: p.id, x: m.ox + px * 0.6, y: m.oy + py * 0.6 - (pr.gravity > 0 ? 0.1 : 0), z: m.oz + pz * 0.6,
         vx: px * sp, vy: py * sp, vz: pz * sp, fuse: pr.fuse ?? 6, damage: def.damage * dmgMult,
         splash: pr.splash * dmgMult, radius: pr.radius * (1 + 0.12 * w.tier), gravity: pr.gravity, age: 0, weapon: w.id,
-        bounces: pr.bounces ?? 0, variant: pr.kind === 'junk' || pr.kind === 'paint' ? sim.rng.int(0, 3) : pr.kind === 'stone' ? sim.rng.int(0, 1) : 0,
+        bounces: pr.bounces ?? 0, variant: pr.kind === 'junk' || pr.kind === 'paint' || pr.kind === 'acid' ? sim.rng.int(0, 3) : pr.kind === 'stone' ? sim.rng.int(0, 1) : 0,
+        ...(pr.pierce ? { hits: [], energy: 1 } : {}),
       });
     }
     sim.events.push({ e: 'shot', p: p.id, w: w.id, tier: w.tier, o: [m.ox, m.oy, m.oz], ends: [] });
@@ -371,7 +389,7 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
       } else hitEnemies.set(h.e, { dmg, region: h.region, part: h.part, x: hx, y: hy, z: hz, fatal });
       anyHit = true;
       if (pierce-- <= 0) { endT = h.t; endKind = 1; break; }
-      falloffMult *= 0.75;
+      falloffMult *= def.pierceKeep ?? 0.75;
     }
     ends.push(+(m.ox + px * endT).toFixed(2), +(m.oy + py * endT).toFixed(2), +(m.oz + pz * endT).toFixed(2), endKind);
     if (endKind === 0) {
@@ -435,6 +453,7 @@ export const MAX_CLOUDS = 10;
 /** A paint capsule bursts: a new cloud, or the nearby one grows and lasts longer. */
 export function addCloud(sim: Simulation, x: number, y: number, z: number, r: number, dur: number, color: number, owner: number) {
   for (const c of sim.clouds) {
+    if ((c.kind ?? AREA_PAINT) !== AREA_PAINT) continue;
     if (Math.hypot(c.x - x, c.y - y, c.z - z) < c.r * 0.7) {
       c.ttl = Math.max(c.ttl, dur);
       c.r = Math.min(r * 1.45, c.r + 0.12);
@@ -442,7 +461,11 @@ export function addCloud(sim: Simulation, x: number, y: number, z: number, r: nu
       return c;
     }
   }
-  if (sim.clouds.length >= MAX_CLOUDS) sim.clouds.sort((a, b) => b.ttl - a.ttl).pop();
+  const paint = sim.clouds.filter((c) => (c.kind ?? AREA_PAINT) === AREA_PAINT);
+  if (paint.length >= MAX_CLOUDS) {
+    const old = paint.reduce((a, b) => (a.ttl < b.ttl ? a : b));
+    sim.clouds.splice(sim.clouds.indexOf(old), 1);
+  }
   const c = { id: sim.nextId++, x, y, z, r, ttl: dur, color, owner };
   sim.clouds.push(c);
   return c;
@@ -460,6 +483,7 @@ export function updateClouds(sim: Simulation, dt: number) {
     const c = sim.clouds[i];
     c.ttl -= dt;
     if (c.ttl <= 0) { sim.clouds.splice(i, 1); continue; }
+    if ((c.kind ?? AREA_PAINT) !== AREA_PAINT) continue; // gas and acid: lab.ts
     // the colour sinks and spreads a little as it settles
     c.r = Math.min(c.r + dt * 0.08, 4);
     for (const e of sim.enemies) {
@@ -471,6 +495,7 @@ export function updateClouds(sim: Simulation, dt: number) {
     if (e.slow && e.slow > 0) e.slow = Math.max(0, e.slow - dt);
     if (e.blind && e.blind > 0) e.blind = Math.max(0, e.blind - dt);
   }
+  updateLab(sim, dt);
 }
 
 export function damageSecret(sim: Simulation, id: number, dmg: number, p: SimPlayer | null) {
@@ -619,8 +644,8 @@ export function updateProjectiles(sim: Simulation, dt: number) {
       } else if (spec?.impact) {
         if (q.damage > 0) {
           const eh = rayEnemies(sim, q.x, q.y, q.z, dx, dy, dz, Math.min(dist + 0.12, wh.t));
-          if (eh.length) {
-            const hit = eh[0];
+          const hit = q.hits ? eh.find((h) => !q.hits!.includes(h.e.id)) : eh[0];
+          if (hit) {
             q.x += dx * hit.t; q.y += dy * hit.t; q.z += dz * hit.t;
             done = impactEnemy(sim, q, spec, kind, hit, owner, dx, dy, dz);
             if (done) break;
@@ -670,6 +695,25 @@ export function updateProjectiles(sim: Simulation, dt: number) {
         q.fuse -= dt;
         if (q.fuse <= 0) { explode(sim, q.x, q.y, q.z, q.radius, q.splash, owner, 'bottle', false); done = true; }
       }
+      if (kind === 'gas' && !done) {
+        // the canister rolls to a stop, hissing; its valve blows when the fuse runs out
+        if (q.gravity === 0) {
+          q.vx *= Math.pow(0.05, dt); q.vz *= Math.pow(0.05, dt);
+          q.y = Math.max(q.y, sim.world.floorAt(q.x, q.z) + 0.1);
+        }
+        q.fuse -= dt;
+        if (q.fuse <= 0) { gasCloud(sim, q.x, q.y, q.z, spec.gas!, q.owner); pimpact(sim, q, 3, 0, 1, 0, 0, 1, 0); done = true; }
+      }
+      if (kind === 'ricochet' && !done) {
+        q.fuse -= dt;
+        if (q.fuse <= 0) { burst(sim, q, owner); done = true; }
+      }
+      if (kind === 'saw' && !done && q.damage <= 0 && q.gravity === 0) {
+        // a spent blade skids to a stop on the floor
+        q.vx *= Math.pow(0.02, dt); q.vz *= Math.pow(0.02, dt);
+        q.y = Math.max(q.y, sim.world.floorAt(q.x, q.z) + 0.05);
+        if (Math.hypot(q.vx, q.vz) < 0.5) done = true;
+      }
     }
     if (kind === 'frag' && !done) {
       if (q.gravity === 0) {
@@ -688,6 +732,16 @@ function impactEnemy(sim: Simulation, q: SimProjectile, spec: ProjectileSpec, ki
   dx: number, dy: number, dz: number): boolean {
   const def = WEAPONS[q.weapon];
   const e = hit.e;
+  if (kind === 'acid') {
+    // a gob of acid: no wound channel, it coats and eats in
+    const killed = damageEnemy(sim, e, q.damage, owner, hit.region, 'acid', dx, dy, dz, q.x, q.y, q.z, true, hit.part);
+    pimpact(sim, q, 1, -dx, -dy, -dz, dx, dy, dz);
+    if (!killed && def?.acid) corrode(e, def.acid.dps * (q.damage / Math.max(1, def.damage)), def.acid.dur, q.owner);
+    // what runs off the body pools at its feet
+    if (spec.puddle && sim.rng.chance(0.3)) acidPuddle(sim, e.x, e.y, e.z, spec.puddle, q.owner, 0.8);
+    return true;
+  }
+  if (spec.pierce) return pierceEnemy(sim, q, spec, kind, hit, owner, dx, dy, dz);
   const fatal = woundPart(sim, e, hit.part, q.damage, 'bullet', q.x, q.y, q.z, dx, dy, dz);
   const dmg = q.damage * partMult(e, hit.part, def?.headMult ?? 1.5);
   const killed = damageEnemy(sim, e, dmg, owner, hit.region, 'bullet', dx, dy, dz, q.x, q.y, q.z, true, hit.part, fatal);
@@ -697,6 +751,11 @@ function impactEnemy(sim: Simulation, q: SimProjectile, spec: ProjectileSpec, ki
   if (spec.cloud) {
     if (!killed) paintEnemy(e, 2.2, q.variant ?? 0);
     addCloud(sim, q.x, q.y, q.z, spec.cloud.radius * 0.8, spec.cloud.dur, q.variant ?? 0, q.owner);
+  }
+  if (spec.gas) {
+    // the canister cracks open on the body
+    gasCloud(sim, q.x, q.y, q.z, spec.gas, q.owner);
+    return true;
   }
   if (spec.splash > 0) {
     explode(sim, q.x - dx * 0.2, q.y - dy * 0.2, q.z - dz * 0.2, q.radius, q.splash, owner, kind === 'bottle' ? 'bottle' : 'explosive', false);
@@ -720,6 +779,24 @@ function impactWorld(sim: Simulation, q: SimProjectile, spec: ProjectileSpec, ki
   const speed = Math.hypot(q.vx, q.vy, q.vz);
   if (speed > 3) pimpact(sim, q, floor ? 2 : 0, wh.nx, wh.ny, wh.nz, dx, dy, dz);
   if (wh.kind === HIT_SECRET && wh.id >= 0 && q.damage > 0) damageSecret(sim, wh.id, q.damage, owner);
+  if (spec.puddle) {
+    acidPuddle(sim, q.x, q.y, q.z, spec.puddle, q.owner);
+    return true;
+  }
+  if (kind === 'ricochet') {
+    if ((q.bounces ?? 0) <= 0) { burst(sim, q, owner); return true; }
+    q.bounces = (q.bounces ?? 0) - 1;
+    reflect(q, wh.nx, wh.ny, wh.nz, spec.bounce ?? 0.9);
+    return false;
+  }
+  if (kind === 'saw') {
+    if (q.damage <= 0) { if (floor) { q.vy = 0; q.gravity = 0; return false; } return true; }
+    if ((q.bounces ?? 0) <= 0 || speed < (spec.pierce?.minSpeed ?? 0)) return true; // bites into the wall and stays
+    q.bounces = (q.bounces ?? 0) - 1;
+    reflect(q, wh.nx, wh.ny, wh.nz, spec.bounce ?? 0.75);
+    q.damage *= 0.8;
+    return false;
+  }
   if (spec.cloud) {
     addCloud(sim, q.x + wh.nx * 0.6, q.y + wh.ny * 0.4 + 0.3, q.z + wh.nz * 0.6, spec.cloud.radius, spec.cloud.dur, q.variant ?? 0, q.owner);
     return true;
@@ -738,12 +815,85 @@ function impactWorld(sim: Simulation, q: SimProjectile, spec: ProjectileSpec, ki
     if (floor && Math.abs(q.vy) < 1.5) { q.vy = 0; q.gravity = 0; }
     return false;
   }
+  if (kind === 'gas') {
+    // the canister clatters to rest and keeps hissing until its valve blows
+    if (floor) { q.vy = 0; q.gravity = 0; q.damage = 0; } else reflect(q, wh.nx, wh.ny, wh.nz, 0.3);
+    return false;
+  }
   if (floor && kind === 'coconut' && speed > 0.5) {
     // out of bounces: settles and rolls
     q.vy = 0; q.gravity = 0; q.damage = 0;
     return false;
   }
   return true;
+}
+
+/** Mirror the velocity off a surface of normal n, keeping `e` of the speed. */
+function reflect(q: SimProjectile, nx: number, ny: number, nz: number, e: number) {
+  const vn = q.vx * nx + q.vy * ny + q.vz * nz;
+  if (vn >= 0) return;
+  q.vx -= 2 * vn * nx; q.vy -= 2 * vn * ny; q.vz -= 2 * vn * nz;
+  q.vx *= e; q.vy *= e; q.vz *= e;
+}
+
+/** The nearest creature a ricochet sphere can carom on to: not struck yet, in sight, within 7 m. */
+function carom(sim: Simulation, q: SimProjectile): SimEnemy | null {
+  let best: SimEnemy | null = null, bd = 7;
+  for (const o of sim.enemies) {
+    if (o.dead || q.hits!.includes(o.id) || o.state === ES_SPAWN || o.state === ES_VENT) continue;
+    const d = Math.hypot(o.x - q.x, chestY(o) - q.y, o.z - q.z);
+    if (d < bd && sim.world.lineOfSight(q.x, q.y, q.z, o.x, chestY(o), o.z)) { bd = d; best = o; }
+  }
+  return best;
+}
+
+/** A ricochet sphere bursts. */
+function burst(sim: Simulation, q: SimProjectile, owner: SimPlayer | null) {
+  if (q.splash > 0) explode(sim, q.x, q.y, q.z, q.radius, q.splash, owner, 'ricochet', false);
+}
+
+/**
+ * A saw blade / ricochet sphere goes through a creature: the creature takes the round once, the round loses
+ * part of its speed and bite. Blades cut limbs; spheres glance off the body. Returns true when the round is spent.
+ */
+function pierceEnemy(sim: Simulation, q: SimProjectile, spec: ProjectileSpec, kind: string, hit: EnemyRayHit, owner: SimPlayer | null,
+  dx: number, dy: number, dz: number): boolean {
+  const def = WEAPONS[q.weapon];
+  const e = hit.e;
+  const pr = spec.pierce!;
+  q.hits!.push(e.id);
+  const energy = q.energy ?? 1;
+  // a spinning blade takes limbs far more readily than a bullet of the same damage
+  const limb = hit.part !== Part.Chest && hit.part !== Part.Abdomen && hit.part !== Part.Head && hit.part !== Part.Neck;
+  const raw = q.damage * (kind === 'saw' && limb ? 1.8 : 1);
+  const fatal = woundPart(sim, e, hit.part, raw, 'bullet', q.x, q.y, q.z, dx, dy, dz);
+  const dmg = q.damage * partMult(e, hit.part, def?.headMult ?? 1.5);
+  damageEnemy(sim, e, dmg, owner, hit.region, kind === 'saw' ? 'saw' : 'bullet', dx, dy, dz, q.x, q.y, q.z, true, hit.part, fatal);
+  pimpact(sim, q, 1, -dx, -dy, -dz, dx, dy, dz);
+  q.energy = energy - pr.loss;
+  const k = 1 - pr.loss;
+  q.vx *= k; q.vy *= k; q.vz *= k;
+  q.damage *= 1 - pr.loss * 0.6;
+  if (kind === 'ricochet') {
+    // the sphere caroms on to the nearest creature it has not struck yet (in sight, a few meters away),
+    // or else glances off the round body, mirrored about the line from its axis to the point struck
+    const next = carom(sim, q);
+    let nx = q.x - e.x, nz = q.z - e.z;
+    const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;
+    q.x += nx * 0.12; q.z += nz * 0.12;
+    if (next) {
+      const sp = Math.hypot(q.vx, q.vy, q.vz) * 0.95;
+      const tx = next.x - q.x, ty = chestY(next) - q.y, tz = next.z - q.z;
+      const tl = Math.hypot(tx, ty, tz) || 1;
+      q.vx = (tx / tl) * sp; q.vy = (ty / tl) * sp; q.vz = (tz / tl) * sp;
+    } else reflect(q, nx, 0, nz, 0.95);
+  }
+  const spent = q.hits!.length >= pr.max || Math.hypot(q.vx, q.vy, q.vz) < pr.minSpeed;
+  if (!spent) return false;
+  if (kind === 'ricochet') { burst(sim, q, owner); return true; }
+  // a blade out of bite drops out of the air
+  q.damage = 0; q.vx *= 0.3; q.vz *= 0.3; q.vy = Math.min(q.vy, 0); q.gravity = 9;
+  return false;
 }
 
 function pimpact(sim: Simulation, q: SimProjectile, hit: number, nx: number, ny: number, nz: number, dx: number, dy: number, dz: number) {

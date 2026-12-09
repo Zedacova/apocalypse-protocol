@@ -37,6 +37,8 @@ export type ClientMsg =
   /** start a dance (index into DANCES) or stop it (-1) */
   | { t: 'emote'; d: number }
   | { t: 'ping'; time: number }
+  /** charging (on) / released (off) a weapon that charges: relayed to every client */
+  | { t: 'charge'; on: boolean }
   | { t: 'loaded' };
 
 export interface WeaponState {
@@ -91,6 +93,17 @@ export const EF_PAINT = 1024;
 export const EF_PAINT_SHIFT = 11;
 /** Paint colours of the Lança-Tinta (capsules, clouds and splashed creatures). */
 export const PAINT_COLORS = [0xff2d8a, 0x2bd3ff, 0xb6ff2b, 0xffa21f] as const;
+/** Set alight by the incinerator: burning, damage over time. */
+export const EF_BURN = 1 << 13;
+/** Coated by the acid sprayer: corroding, damage over time; how far it has eaten in (0..3) in bits 15-16. */
+export const EF_ACID = 1 << 14;
+export const EF_ACID_SHIFT = 15;
+/** Stunned by the sonic emitter's pressure wave. */
+export const EF_STUN = 1 << 17;
+/** Choking in a toxic gas cloud. */
+export const EF_GAS = 1 << 18;
+/** Area kinds of the snapshot's `clouds` list (index 7). */
+export const AREA_PAINT = 0, AREA_GAS = 1, AREA_ACID = 2;
 /** Knockdown lengths: falls and gets back up / falls and starts crawling. */
 export const FALL_GETUP = 2.1, FALL_CRAWL = 1.1;
 
@@ -111,6 +124,12 @@ export type GameEvent =
   | { e: 'pimpact'; k: number; x: number; y: number; z: number; nx: number; ny: number; nz: number; hit: number; v: number; id: number; dx: number; dy: number; dz: number }
   /** A creature was electrified by the pocket stun gun (sparks on the client). */
   | { e: 'zap'; id: number; x: number; y: number; z: number }
+  /** A player started (on) or let go of (off) charging a weapon that charges (magnetic cannon). */
+  | { e: 'charge'; p: number; on: boolean }
+  /** A pressure wave left a sonic emitter: origin, direction, reach and half-angle; ids = creatures shoved. */
+  | { e: 'wave'; p: number; o: number[]; d: number[]; r: number; a: number; ids: number[] }
+  /** A cone weapon's pull (flame): origin, direction, reach; ids = creatures caught (they ignite on the client). */
+  | { e: 'cone'; p: number; w: string; o: number[]; d: number[]; r: number; ids: number[] }
   | { e: 'hit'; id: number; p: number; dmg: number; r: number; x: number; y: number; z: number; crit: boolean; pt: number }
   /** a projectile wounded a body part: lv = new wound level of the part, big = high-power round (exit wound) */
   | { e: 'wound'; id: number; pt: number; x: number; y: number; z: number; dx: number; dy: number; dz: number; lv: number; big: boolean; k: number }
@@ -175,7 +194,7 @@ export interface Snapshot {
   players: PlayerSnap[];
   enemies: EnemySnap[];
   proj: number[][]; // [id, kind, x, y, z, variant]
-  /** paint clouds: [id, x, y, z, radius, ttl, colour] */
+  /** areas on the ground / in the air: [id, x, y, z, radius, ttl, colour, kind (AREA_*)] */
   clouds?: number[][];
   doors: number[];
   secrets: number[];
@@ -189,7 +208,7 @@ export interface Snapshot {
 }
 
 export const POWERUP_KINDS = ['ammo', 'double', 'insta', 'nuke', 'cash'] as const;
-export const PROJ_KINDS = ['plasma', 'grenade', 'frag', 'rock', 'rocket', 'junk', 'stone', 'coconut', 'bottle', 'harpoon', 'paint'] as const;
+export const PROJ_KINDS = ['plasma', 'grenade', 'frag', 'rock', 'rocket', 'junk', 'stone', 'coconut', 'bottle', 'harpoon', 'paint', 'acid', 'gas', 'ricochet', 'saw'] as const;
 
 export type ServerMsg =
   | { t: 'lobby'; code: string; host: number; you: number; players: LobbyPlayer[]; settings: MatchSettings }

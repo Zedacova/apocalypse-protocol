@@ -1,14 +1,14 @@
 import type { CharacterId } from './constants';
 
 export type WeaponCategory = 'pistol' | 'smg' | 'ar' | 'shotgun' | 'sniper' | 'lmg' | 'special';
-export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 
 export interface ProjectileSpec {
   speed: number;
   gravity: number;
   radius: number; // splash radius
   splash: number; // splash damage
-  kind: 'plasma' | 'grenade' | 'rocket' | 'junk' | 'stone' | 'coconut' | 'bottle' | 'harpoon' | 'paint';
+  kind: 'plasma' | 'grenade' | 'rocket' | 'junk' | 'stone' | 'coconut' | 'bottle' | 'harpoon' | 'paint' | 'acid' | 'gas' | 'ricochet' | 'saw';
   fuse?: number;
   /**
    * Kinetic round: a direct hit wounds the body part it strikes (headshots count, with the weapon's
@@ -24,7 +24,24 @@ export interface ProjectileSpec {
   wobble?: number;
   /** Bursts into a coloured cloud that blinds the creatures inside it. */
   cloud?: { radius: number; dur: number };
+  /** Corrosive liquid: a creature hit is coated (acid status) and the round leaves a puddle where it lands. */
+  puddle?: { radius: number; dur: number; dps: number };
+  /** Canister: vents a toxic cloud (damage over time to the creatures inside) when it lands or its fuse runs out. */
+  gas?: { radius: number; dur: number; dps: number };
+  /**
+   * Passes through creatures instead of stopping: each one struck (once per round) costs `loss` of its speed and
+   * damage; after `max` creatures, or below `minSpeed`, the round is spent. Saw blades and ricochet spheres.
+   */
+  pierce?: { max: number; loss: number; minSpeed: number };
+  /** Ricochet sphere: bounces off creatures as well as walls, and bursts (splash) when out of bounces or fuse. */
+  ricochet?: boolean;
 }
+
+/**
+ * Close-range cone weapons (flamethrower, sonic emitter): every creature inside `range` and within `angle`
+ * (half-angle, radians) of the aim, with a clear line from the muzzle, is struck by the pull (at most `max`).
+ */
+export interface ConeSpec { range: number; angle: number; max: number }
 
 export interface WeaponDef {
   id: string;
@@ -49,6 +66,8 @@ export interface WeaponDef {
   maxRange: number;
   headMult: number;
   pierce: number; // number of extra enemies a bullet can pass through
+  /** fraction of the damage a round keeps through each body it passes (default 0.75) */
+  pierceKeep?: number;
   moveMult: number;
   adsFov: number; // FOV multiplier when aiming
   scope?: boolean;
@@ -81,24 +100,42 @@ export interface WeaponDef {
   spreadAspect?: number;
   /** Electric round: the creature hit is slowed (speed × `mult`) for `dur` seconds. */
   shock?: { dur: number; mult: number };
+  // ---- uncommon line (experimental wall buys)
+  /** Fires a cone instead of a ray (see ConeSpec). */
+  cone?: ConeSpec;
+  /** Sets what it hits alight: `dps` for `dur` seconds (refreshed by every hit). */
+  burn?: { dps: number; dur: number };
+  /** Corrodes what it hits: `dps` for `dur` seconds; repeated coats eat further into the creature (visual). */
+  acid?: { dps: number; dur: number };
+  /** Pressure wave: shoves creatures back (`push` m/s at the muzzle, fading with range) and stuns them for `stun` s. */
+  blast?: { push: number; stun: number };
+  /** Has to be charged (trigger held for `time` s) before each shot leaves; the charge is shown to every player. */
+  charge?: { time: number };
+  /** Rotary feed: the fire rate climbs from `from` × rpm to full over `time` s of continuous fire (client side). */
+  spinup?: { time: number; from: number };
+  /** Fires a continuous stream while the trigger is held (flame, acid): sound and visuals loop instead of cracking. */
+  stream?: boolean;
 }
 
 /** Design families of the arsenal expansion. */
-export type WeaponFamily = 'bazooka' | 'hmg' | 'sniper' | 'shotgun' | 'rifle' | 'repeater' | 'ak' | 'parafal' | 'smg' | 'scar' | 'thompson' | 'scrap';
+export type WeaponFamily = 'bazooka' | 'hmg' | 'sniper' | 'shotgun' | 'rifle' | 'repeater' | 'ak' | 'parafal' | 'smg' | 'scar' | 'thompson' | 'scrap' | 'lab';
 export const FAMILY_LABEL: Record<WeaponFamily, string> = {
   bazooka: 'Bazuca', hmg: 'Metralhadoras pesadas', sniper: 'Rifles de precisão', shotgun: 'Shotguns', rifle: 'Rifles',
   repeater: 'Repetidores', ak: 'AK-47', parafal: 'Parafal', smg: 'Submetralhadoras', scar: 'SCAR', thompson: 'Thompson',
   scrap: 'Sucata (comuns de parede)',
+  lab: 'Experimentais (incomuns de parede)',
 };
 
 export const RARITY_COLOR: Record<Rarity, string> = {
   common: '#c9c4b8',
+  uncommon: '#5fd068',
   rare: '#4aa3ff',
   epic: '#b05cff',
   legendary: '#ffb02e',
 };
 export const RARITY_LABEL: Record<Rarity, string> = {
   common: 'Comum',
+  uncommon: 'Incomum',
   rare: 'Rara',
   epic: 'Épica',
   legendary: 'Lendária',
@@ -577,6 +614,100 @@ export const WEAPONS: Record<string, WeaponDef> = {
     headMult: 1.8, pierce: 0, moveMult: 0.97, adsFov: 0.92,
     tierNames: ['Dupla de Cano Mk I', 'Dupla de Cano Mk II', 'Gêmeas do Ferro-Velho'],
   },
+  // ------------------------------------------------------------------ uncommon line (experimental wall buys)
+  // Eight experimental machines, a step above the scrap line: each one does something no gun does (areas,
+  // statuses, piercing, shoving). Sold only on walls, from a given round on, for more than any scrap gun and
+  // less than the classic rares; their single-target damage sits between the two lines, their crowd work
+  // is what they are bought for.
+
+  // Pressurised tank of corrosive sludge, a hand pump and a spray lance: a hissing stream that coats what it
+  // hits (corrosion over time, eating visibly into the creature) and leaves smoking puddles that burn
+  // whatever walks through them.
+  acid: {
+    id: 'acid', name: 'Pulverizador de Ácido', category: 'special', rarity: 'uncommon', boxWeight: 0, family: 'lab', wallCost: 1500, wallRound: 4,
+    caliber: 'Lama corrosiva pressurizada', variant: 'Tanque de vidro blindado, bomba manual de pressão, lança de pulverização com válvula de agulha',
+    damage: 14, pellets: 1, rpm: 600, auto: true, stream: true, spread: 0.035, adsSpread: 0.025,
+    recoil: 0.15, recoilH: 0.12, mag: 60, reserve: 240, reload: 3.0, range: 14, maxRange: 14,
+    headMult: 1.2, pierce: 0, moveMult: 0.95, adsFov: 0.92,
+    projectile: { speed: 21, gravity: 9, radius: 0, splash: 0, kind: 'acid', impact: true, puddle: { radius: 1.1, dur: 6, dps: 34 } },
+    acid: { dps: 55, dur: 3 },
+    tierNames: ['Pulverizador Mk I', 'Pulverizador Mk II', 'Banho de Sal Grosso'],
+  },
+  // Belt-fed rotary nailer: four barrels around a hub fed from a drum of collated nails, spinning up as the
+  // trigger is held; nails pass through the first creatures in line.
+  nailgun: {
+    id: 'nailgun', name: 'Metralhadora de Pregos', category: 'lmg', rarity: 'uncommon', boxWeight: 0, family: 'lab', wallCost: 1600, wallRound: 4,
+    caliber: 'Pregos de 3" em tambor', variant: 'Cubo rotativo de quatro canos, tambor de pregos colados, compressor e mangueira',
+    damage: 28, pellets: 1, rpm: 900, auto: true, spinup: { time: 0.55, from: 0.35 }, spread: 0.032, adsSpread: 0.018,
+    recoil: 0.35, recoilH: 0.3, mag: 90, reserve: 270, reload: 3.4, range: 18, maxRange: 42,
+    headMult: 2.6, pierce: 2, moveMult: 0.9, adsFov: 0.88, ramp: { per: 0.02, max: 0.5, reset: 0.3 },
+    tierNames: ['Metralhadora de Pregos Mk I', 'Metralhadora de Pregos Mk II', 'Linha de Montagem'],
+  },
+  // Backpack-less flamethrower: a fuel bottle under the barrel, a pilot flame at the nozzle; a short roaring
+  // cone that sets the whole front of a crowd alight.
+  incinerator: {
+    id: 'incinerator', name: 'Incinerador Portátil', category: 'special', rarity: 'uncommon', boxWeight: 0, family: 'lab', wallCost: 1750, wallRound: 5,
+    caliber: 'Combustível gelificado', variant: 'Garrafa de combustível sob o cano, chama-piloto, bocal com defletor e regulador de pressão',
+    damage: 18, pellets: 1, rpm: 600, auto: true, stream: true, spread: 0, adsSpread: 0,
+    recoil: 0.1, recoilH: 0.1, mag: 100, reserve: 300, reload: 3.2, range: 7, maxRange: 7,
+    headMult: 1, pierce: 0, moveMult: 0.93, adsFov: 0.94,
+    cone: { range: 7, angle: 0.3, max: 8 }, burn: { dps: 55, dur: 3 },
+    tierNames: ['Incinerador Mk I', 'Incinerador Mk II', 'Fornalha Ambulante'],
+  },
+  // Coilgun: a stack of copper coils around a rail, a capacitor bank that has to charge before each slug
+  // leaves; the slug crosses a whole line of creatures.
+  railgun: {
+    id: 'railgun', name: 'Canhão Magnético', category: 'special', rarity: 'uncommon', boxWeight: 0, family: 'lab', wallCost: 1800, wallRound: 5,
+    caliber: 'Lingote de aço ferromagnético', variant: 'Seis bobinas de cobre em série, trilho guia, banco de capacitores e mira de anel',
+    damage: 420, pellets: 1, rpm: 50, auto: false, charge: { time: 0.7 }, spread: 0.006, adsSpread: 0.001,
+    recoil: 4.5, recoilH: 0.8, mag: 5, reserve: 30, reload: 2.8, range: 60, maxRange: 80,
+    headMult: 2.0, pierce: 8, pierceKeep: 0.9, moveMult: 0.92, adsFov: 0.7,
+    tierNames: ['Canhão Magnético Mk I', 'Canhão Magnético Mk II', 'Acelerador de Partículas Caseiro'],
+  },
+  // Pneumatic canister launcher: lobs gas canisters that hiss open where they land, a green cloud that eats at
+  // whatever stands in it.
+  gaslauncher: {
+    id: 'gaslauncher', name: 'Lança-Gás', category: 'special', rarity: 'uncommon', boxWeight: 0, family: 'lab', wallCost: 1400, wallRound: 3,
+    caliber: 'Cilindros de gás tóxico', variant: 'Lançador pneumático de cano largo, cilindro de ar comprimido e tambor de quatro cápsulas',
+    damage: 40, pellets: 1, rpm: 70, auto: false, spread: 0.02, adsSpread: 0.01,
+    recoil: 2.6, recoilH: 0.8, mag: 4, reserve: 24, reload: 2.8, range: 30, maxRange: 30,
+    headMult: 1.5, pierce: 0, moveMult: 0.94, adsFov: 0.88,
+    projectile: { speed: 24, gravity: 9, radius: 0, splash: 0, kind: 'gas', impact: true, bounces: 1, bounce: 0.3, fuse: 1.6, gas: { radius: 2.8, dur: 7, dps: 70 } },
+    tierNames: ['Lança-Gás Mk I', 'Lança-Gás Mk II', 'Névoa da Peste'],
+  },
+  // Ricochet launcher: magnetically wound steel spheres fired off an accelerator ring, bouncing off walls and
+  // bodies alike until they burst.
+  ricochet: {
+    id: 'ricochet', name: 'Ricocheteador', category: 'special', rarity: 'uncommon', boxWeight: 0, family: 'lab', wallCost: 1450, wallRound: 3,
+    caliber: 'Esferas de aço carregadas', variant: 'Anel acelerador frontal, tambor de seis esferas e núcleo de carga visível',
+    damage: 70, pellets: 1, rpm: 150, auto: false, spread: 0.012, adsSpread: 0.004,
+    recoil: 2.2, recoilH: 0.7, mag: 6, reserve: 36, reload: 2.6, range: 30, maxRange: 30,
+    headMult: 1.6, pierce: 0, moveMult: 0.97, adsFov: 0.86,
+    projectile: { speed: 30, gravity: 1.2, radius: 2.2, splash: 110, kind: 'ricochet', impact: true, bounces: 5, bounce: 0.92, fuse: 2.6, ricochet: true, pierce: { max: 5, loss: 0.08, minSpeed: 6 } },
+    tierNames: ['Ricocheteador Mk I', 'Ricocheteador Mk II', 'Fliperama do Juízo'],
+  },
+  // Sonic emitter: a horn of stacked ceramic transducers in front of a capacitor; each pull is a pressure wave
+  // that shoves the front of a crowd back and leaves it reeling.
+  sonic: {
+    id: 'sonic', name: 'Emissor Sônico', category: 'special', rarity: 'uncommon', boxWeight: 0, family: 'lab', wallCost: 1300, wallRound: 3,
+    caliber: 'Célula de pulso acústico', variant: 'Corneta de transdutores cerâmicos, diafragma, capacitor de pulso e dissipadores',
+    damage: 45, pellets: 1, rpm: 75, auto: false, spread: 0, adsSpread: 0,
+    recoil: 3.2, recoilH: 0.6, mag: 8, reserve: 48, reload: 2.5, range: 8, maxRange: 8,
+    headMult: 1, pierce: 0, moveMult: 0.97, adsFov: 0.92,
+    cone: { range: 8, angle: 0.5, max: 10 }, blast: { push: 8, stun: 1.4 },
+    tierNames: ['Emissor Sônico Mk I', 'Emissor Sônico Mk II', 'Trombeta de Jericó'],
+  },
+  // Saw launcher: a motor spins a circular blade up to speed and flings it; the blade cuts through a line of
+  // creatures (taking limbs as it goes), glances off walls, and loses its bite with every body.
+  sawlauncher: {
+    id: 'sawlauncher', name: 'Lança-Serras', category: 'special', rarity: 'uncommon', boxWeight: 0, family: 'lab', wallCost: 1650, wallRound: 4,
+    caliber: 'Discos de serra de 9"', variant: 'Motor elétrico com embreagem, braço de lançamento, guia de discos e carregador de seis lâminas',
+    damage: 150, pellets: 1, rpm: 130, auto: false, spread: 0.008, adsSpread: 0.003,
+    recoil: 2.0, recoilH: 0.9, mag: 6, reserve: 36, reload: 2.9, range: 35, maxRange: 35,
+    headMult: 2.0, pierce: 0, moveMult: 0.95, adsFov: 0.86,
+    projectile: { speed: 34, gravity: 1.5, radius: 0, splash: 0, kind: 'saw', impact: true, bounces: 2, bounce: 0.75, pierce: { max: 5, loss: 0.18, minSpeed: 9 } },
+    tierNames: ['Lança-Serras Mk I', 'Lança-Serras Mk II', 'Serraria do Apocalipse'],
+  },
 };
 
 export const WEAPON_IDS = Object.keys(WEAPONS);
@@ -597,6 +728,9 @@ export const EXPANSION_IDS = [
 export const SCRAP_IDS = [
   'junk', 'sling', 'nailer', 'coconut', 'pipecannon', 'bottlerocket', 'dartgun', 'shock', 'harpoon', 'paint', 'scraprevolver', 'doublebarrel',
 ] as const;
+
+/** The uncommon line: eight experimental machines sold only on walls (shared/mapgen places them per map). */
+export const UNCOMMON_IDS = ['acid', 'nailgun', 'incinerator', 'railgun', 'gaslauncher', 'ricochet', 'sonic', 'sawlauncher'] as const;
 
 /** Sidearm each survivor starts (and respawns) with. */
 const STARTING_WEAPON: Partial<Record<CharacterId, string>> = { vega: 'lodestar', ossian: 'wraith', marlow: 'lancet' };

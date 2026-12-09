@@ -1,7 +1,7 @@
 import { Rng, hashSeed } from './rng';
 import { CELL } from './constants';
 import { PERK_IDS } from './perks';
-import { SCRAP_IDS, WEAPONS } from './weapons';
+import { SCRAP_IDS, UNCOMMON_IDS, WEAPONS } from './weapons';
 
 /**
  * Procedural facility generator.
@@ -150,6 +150,12 @@ export const WALLBUY_EXPANSION_SLOTS = 3;
  */
 export const WALLBUY_SCRAP_SLOTS = 6;
 export const WALLBUY_SCRAP_EARLY = 2;
+/**
+ * Experimental line (8 uncommons): WALLBUY_LAB_SLOTS of them per map, away from the start room
+ * (the deeper rooms first), placed after the scrap line on wall cells nothing else took, with their
+ * own random stream, so everything placed before comes out exactly as before.
+ */
+export const WALLBUY_LAB_SLOTS = 4;
 const MAP_W = 68;
 const MAP_H = 68;
 
@@ -785,6 +791,43 @@ function tryGenerate(seedText: string, seed: number): MapData | null {
         });
         reserved[cell] = 1;
         if (k >= WALLBUY_SCRAP_EARLY) oi = (others.indexOf(r) + 1) % Math.max(1, others.length);
+        break;
+      }
+    }
+  }
+
+  // experimental-line wall buys (own random stream): one per room, rooms without a wall buy and deeper ones first
+  {
+    const side = new Rng((seed ^ 0x1abc0de5) >>> 0);
+    // at least one of the cheaper ones (round 3) so the line opens early in a run
+    const cheap = side.shuffle(UNCOMMON_IDS.filter((w) => (WEAPONS[w].wallRound ?? 1) <= 3));
+    const rest = side.shuffle(UNCOMMON_IDS.filter((w) => !cheap.slice(0, 1).includes(w)));
+    const picks = [cheap[0], ...rest].slice(0, WALLBUY_LAB_SLOTS);
+    const taken = new Set(map.wallbuys.map((b) => b.room));
+    const order = side.shuffle(featureRooms.filter((r) => r.type !== 'start' && r.type !== 'secret' && r.depth >= 1));
+    order.sort((a, b) => ((taken.has(a.id) ? 1 : 0) - (taken.has(b.id) ? 1 : 0)) || b.depth - a.depth);
+    // the cheap one goes to the shallowest of the chosen rooms
+    const fall = [...rooms].filter((r) => r.type !== 'secret' && r.type !== 'start').sort((a, b) => a.depth - b.depth);
+    const used = new Set<number>();
+    const chosen: typeof rooms = [];
+    for (const r of [...order, ...fall]) {
+      if (chosen.length >= picks.length) break;
+      if (used.has(r.id)) continue;
+      chosen.push(r); used.add(r.id);
+    }
+    chosen.sort((a, b) => a.depth - b.depth);
+    for (let k = 0; k < picks.length; k++) {
+      for (const r of [chosen[k], ...fall].filter(Boolean)) {
+        const cand = side.shuffle(wallCells(r)).filter(([c]) => !reserved[c] && !props.some((pr) => pr.cell === c && pr.solid));
+        if (!cand.length) continue;
+        const [cell, d] = cand[0];
+        const [cx, cz] = cellCenter(cell);
+        map.wallbuys.push({
+          id: map.wallbuys.length, weapon: picks[k], room: r.id, cell,
+          x: cx + DIRS[d][0] * (CELL / 2 - 0.02), y: 1.55, z: cz + DIRS[d][1] * (CELL / 2 - 0.02),
+          nx: -DIRS[d][0], nz: -DIRS[d][1],
+        });
+        reserved[cell] = 1;
         break;
       }
     }

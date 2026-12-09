@@ -276,7 +276,7 @@ describe('scrap line: firing in the simulation', () => {
     expect(enemyFlags(e) & EF_PAINT).toBeTruthy();
     const snap = sim.snapshot();
     expect(snap.clouds!.length).toBe(1);
-    expect(snap.clouds![0].length).toBe(7);
+    expect(snap.clouds![0].length).toBe(8);
     // more capsules on the same spot feed the same cloud instead of stacking new ones
     for (let k = 0; k < 6; k++) { fireAt(sim, p, e); fly(sim, 0.4); }
     expect(sim.clouds.length).toBeLessThanOrEqual(2);

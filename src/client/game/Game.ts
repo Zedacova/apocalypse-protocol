@@ -322,12 +322,13 @@ export class Game {
     const c = this.world.cellAt(x, z);
     const r = c >= 0 && this.map.room[c] >= 0 ? this.map.rooms[this.map.room[c]] : null;
     if (!r) return 'room';
-    if (r.ceil === 0 || r.type === 'yard') return 'outdoor';
+    if (r.ceil === 0 || r.type === 'yard' || this.map.ceilH[c] === 0) return 'outdoor';
     switch (r.type) {
       case 'corridor': case 'stairwell': return 'corridor';
-      case 'tunnel': return 'tunnel';
-      case 'hall': case 'depot': case 'garage': return 'hall';
-      case 'small': case 'secret': return 'small';
+      case 'tunnel': case 'undercroft': return 'tunnel';
+      case 'hall': case 'depot': case 'garage': case 'atrium': case 'grandhall': case 'warehouse': case 'pavilion': case 'ruins': return 'hall';
+      case 'small': case 'secret': case 'morgue': return 'small';
+      case 'ward': return 'room';
     }
     const area = r.w * r.h * CELL * CELL;
     return area < 50 ? 'small' : area > 320 ? 'hall' : 'room';
@@ -337,8 +338,9 @@ export class Game {
     const c = this.world.cellAt(x, z);
     const r = c >= 0 && this.map.room[c] >= 0 ? this.map.rooms[this.map.room[c]] : null;
     if (!r) return 'concrete';
+    if (r.theme === 'grand') return 'concrete'; // stone stairs and marble
     if (this.map.stairDir[c] >= 0 || this.map.floorH[c] > 0.5) return 'metal';
-    return r.theme === 'yard' ? 'dirt' : 'concrete';
+    return r.theme === 'yard' || r.theme === 'ruin' ? 'dirt' : 'concrete';
   }
 
   get me(): PlayerSnap | undefined { return this.latest?.players.find((p) => p.id === this.myId); }
@@ -1215,6 +1217,8 @@ export class Game {
     if (rf) this.renderer.setFogTarget(rf.color, rf.density);
     this.renderer.updateAtmosphere(dt, this.time);
     this.fx.setFog(this.renderer.fog.color, this.renderer.fog.density);
+    // props past the point where the fog swallows them are not drawn at all
+    this.props.update(cam.position.x, cam.position.z, 2.3 / Math.max(0.02, this.renderer.fog.density));
     // flashlight: dim it when a surface is right in front of the lens to avoid blowing out
     {
       const hit = this.world.raycast(cam.position.x, cam.position.y, cam.position.z, fwdV.x, fwdV.y, fwdV.z, 4);

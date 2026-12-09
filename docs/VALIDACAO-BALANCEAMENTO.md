@@ -63,6 +63,130 @@ Constantes em `BARRICADE` (`src/shared/balance.ts`); comportamento em `src/share
 
 A sala inicial é a mesma do gerador original, campo a campo (`tests/barricades.test.ts`, 25 sementes).
 
+### Abertura dos mapas: salas amplas, colunatas e átrio (30 sementes)
+
+Comparação com a versão anterior do mapa expandido (104×104). Medido com o gerador em 30 sementes; a sala inicial
+continua idêntica à do gerador original (`tests/barricades.test.ts`) e as novas regras têm testes próprios em
+`tests/mapExpansion.test.ts`.
+
+| | Antes (104×104) | Agora (128×128) |
+|---|---|---|
+| Salas | 28–33 (média 30) | 35–41 (média 37,5) |
+| Área de chão | 2 268 células | 5 060 células (2,2×) |
+| Área média / mediana das salas | 311 / 261 m² | 552 / 521 m² |
+| Maior sala | 837 m² | 1 441 m² (Grande Átrio ou salão) |
+| Salas com 400 m² ou mais | 8,9 | 23,2 |
+| Corredores de 2 células | 7,4 por mapa | 0 (galerias de 3–4 células) |
+| Passagens de 2 células (4 m) | 73% | 6% (só as portas originais da sala inicial) |
+| Largura média das passagens | 4,5 m | 8,8 m (portas de 3–5 células e colunatas) |
+| Pé-direito médio | 4,7 m | 7,0 m (salões 9 m, depósitos 8,5 m, átrio 10 m) |
+| Obstáculos sólidos por célula de chão | 0,088 | 0,054 (soltos, longe das paredes) |
+| Luzes por célula de chão | 0,082 | 0,065 (penduradas, mais queimadas, um quadrante escuro) |
+| Entradas com barricada | 66 | 113 |
+| Tempo de geração | 8 ms | 11 ms |
+
+Estrutura nova:
+
+- **Colunata:** toda ligação aberta entre duas salas (fora a sala inicial) abre a parede inteira que elas
+  compartilham, com um pilar a cada 4 células (vãos de 6 m) e viga na altura do teto mais baixo menos 0,8 m.
+- **Grande Átrio** (1 ou 2 por mapa, sempre pelo menos 1): 36–44 × 32–38 m, teto de 10 m, anel de colunas
+  a 8 m das paredes formando nave e corredores laterais, monumento 2×2 células no centro.
+- **Pilares estruturais:** salões com grade a cada 4 células e faixa livre de 6 m junto às paredes; depósitos e
+  garagens grandes com grade a cada 5 células.
+- **Obstáculos:** só em células que não encostam na parede (salas com 6+ células de lado) e sem nada sólido nas 8
+  células em volta, então todo obstáculo pode ser contornado.
+- **Sem mezanino:** a sala com plataforma elevada e escada saiu do mapa expandido (o gerador original, de onde
+  vem a sala inicial, continua com ela). As salas desta seção foram depois substituídas (ver a seção seguinte).
+- **Rotas:** 90% das salas vizinhas ganham uma ligação extra; dentro da mesma zona ela é uma passagem aberta (rota
+  de fuga gratuita), entre zonas uma porta comprável.
+
+Navegação e desempenho:
+
+- 16 zumbis colocados nas salas mais distantes de 3 mapas, com as portas abertas, alcançam um sobrevivente parado
+  no átrio (teste em `tests/mapExpansion.test.ts`); todas as entradas continuam alcançáveis (`validateMap`).
+- Campo de fluxo (Dijkstra por jogador): leitura direta das tabelas e altura de degrau só nas escadas, resultado
+  idêntico bit a bit ao anterior (300 campos comparados) e 35% mais rápido.
+- Simulação com 4 jogadores espalhados, todas as portas abertas e 28 zumbis (rodada 25): 0,46 ms → 0,85 ms por tick
+  (orçamento de 33 ms a 30 Hz).
+- Geometria fixa do mapa: 56 mil → 83 mil triângulos (piso e teto sem nada em volta viram 1 quad de 2 triângulos
+  em vez de 8). No navegador, por quadro: cerca de 470 mil triângulos e 400 chamadas de desenho na sala inicial,
+  nas duas versões; até 490 chamadas olhando o átrio.
+
+### Substituição das salas: seis ambientes novos (30 sementes)
+
+O mapa expandido deixou de usar as salas do gerador original (corredor, sala pequena, salão, depósito, laboratório,
+garagem, pátio, túnel, átrio). Agora ele é feito de sete tipos próprios, que formam seis ambientes; a sala inicial
+continua a do gerador original, campo a campo (`tests/barricades.test.ts`, 25 sementes). Os ambientes são
+originais, com escala, alturas, níveis, passarelas e materiais pensados para cada tipo, e não cópias de cenários
+de outros jogos.
+
+| Tipo | Por mapa | Área média | Teto | Estrutura |
+|---|---|---|---|---|
+| Grande Salão | 1,3 (sempre ≥ 1) | 1 650 m² (1 360–1 920) | 12 m | nave rebaixada 3,6 m, galeria de 3 células com balaustrada, 2 escadarias de 4×4 células, pilares, monumento |
+| Galpão industrial | 5,0 | 907 m² | 10 m | pilares de aço a cada 10 m, tesouras, ponte rolante, máquinas e estantes |
+| Enfermaria | 7,5 | 410 m² | 5,4 m | leitos encostados na parede, janelas gradeadas |
+| Pavilhão hospitalar | 3,6 | 980 m² | 9,5 m | 2 pavimentos: passarela em volta de um poço de 3,4 m, ponte, 1 escada por metade |
+| Complexo destruído | 5,0 | 893 m² | 7 m (com buracos) | teto aberto em 2–4 pontos, tocos de parede, vigas caídas |
+| Corredor subterrâneo | 7,5 | 178 m² | 4,4 m | 3–4 células de largura, portas lacradas, tubulação |
+| Necrotério / câmara fria | 5,6 | 374 m² | 5 m | gavetas mortuárias, mesas de autópsia |
+
+| | Antes (salas antigas) | Agora |
+|---|---|---|
+| Salas por mapa | 37,5 | 37,5 (35–41) |
+| Área de chão | 5 060 células | 5 448 células |
+| Área média das salas | 552 m² | 595 m² |
+| Maior sala | 1 441 m² | 1 684 m² (Grande Salão) |
+| Pé-direito médio | 7,0 m | 6,7 m (o subsolo é baixo de propósito: 4,4–5 m; fora dele, 7,8 m) |
+| Células no andar de baixo / degraus | 0 / 0 | 450 / 93 por mapa |
+| Células a céu aberto | pátios | 113 por mapa (buracos no teto das ruínas) |
+| Entradas com barricada | 113 | 108 |
+| Tempo de geração | 11 ms | 16 ms |
+
+Níveis, colisão e navegação:
+
+- **Andar de baixo:** a nave do salão e o poço do pavilhão ficam abaixo do nível 0, e as escadas são rampas por
+  célula (0,9 m por célula no salão, 0,85 m no pavilhão), dentro do limite de 0,6 m por aresta do campo de fluxo.
+  Barricadas, máquinas e armas de parede ficam na galeria (nível 0); o andar de baixo é chão de combate.
+- **Guarda-corpo com colisão:** toda borda com desnível maior que 0,5 m tem guarda-corpo desenhado (balaustrada
+  de pedra no salão, tubo esmaltado no hospital) e `World.collide` segura jogadores e zumbis nessa borda; só se
+  desce pelas escadas. Os obstáculos soltos não ficam colados ao guarda-corpo nem no pé ou no topo das escadas.
+- **Campo de fluxo:** `FlowField.next` agora só escolhe vizinhos para os quais dá para andar (mesma regra de
+  altura e de canto do cálculo do campo). Antes, um zumbi ao pé da parede do poço ia na direção da célula de cima,
+  que tem distância menor, e ficava parado contra a parede em vez de ir até a escada.
+- **Testes** (`tests/mapExpansion.test.ts`): só salas novas em 20 sementes, e todas aparecem; salão e pavilhão com
+  andar de baixo, escadas e guarda-corpo que segura um corpo empurrado contra ele; ruínas com céu aberto e sem
+  lâmpada sob o buraco; móveis de parede encostados na parede e com a colisão dentro da célula; 20 zumbis de todo
+  o mapa (4 deles na galeria) alcançam um sobrevivente no fundo da nave do salão em 3 mapas; zumbis no andar de
+  baixo do pavilhão sobem até um sobrevivente na passarela.
+
+Desempenho:
+
+- **Props por blocos:** os props são instanciados por tipo **e** por bloco de 16×16 células (32 m), então o
+  frustum descarta blocos fora da visão, e os blocos além da distância em que a neblina da sala apaga tudo
+  (2,3 / densidade, 35–72 m) nem são desenhados. Antes cada tipo era um único conjunto do mapa inteiro, sempre
+  desenhado.
+- **Menos triângulos por prop:** cantos arredondados com 1 segmento (108 triângulos por caixa em vez de 300).
+- **Aberturas de zumbi (janelas, dutos, buracos):** fundidas numa malha por material em vez de 5–9 malhas cada.
+- **Luz:** um conjunto fixo de luzes pontuais (sem recompilar shaders), nenhuma luz com sombra além da lanterna;
+  lâmpadas penduradas muito acima do chão (nave do salão, galpão, poço do pavilhão) têm alcance e intensidade
+  proporcionais à altura, em vez de mais luzes.
+- **Estrutura** (tesouras, ponte rolante, janelas, portas lacradas, molduras dos pilares, guarda-corpos, bordas
+  da laje): geometria estática fundida numa malha por material, materiais compartilhados com os props.
+- Simulação com 4 jogadores, todas as portas abertas e 28 zumbis: 0,86 ms por tick (antes 0,85 ms).
+- **Texturas sob demanda:** as texturas de cada superfície de sala são geradas na primeira vez que uma sala as usa;
+  as das salas antigas (laboratório, tijolo, asfalto, terra, chapa) não são mais geradas no mapa expandido, o que
+  compensa as 8 texturas novas (cerca de 150 ms cada na geração).
+- Navegador, por quadro (sem zumbis em cena; 12 salas × 2 direções por mapa, mesmas posições nas duas versões):
+
+  | Mapa | Chamadas de desenho (média / máx.) antes → agora | Triângulos (média / máx.) antes → agora |
+  |---|---|---|
+  | plan-1 | 401 / 736 → 386 / 774 | 504 mil / 562 mil → 311 mil / 405 mil |
+  | plan-2 | 307 / 657 → 305 / 602 | 362 mil / 427 mil → 237 mil / 307 mil |
+
+  Chamadas de desenho iguais em média e cerca de 35% menos triângulos, com muito mais geometria no mapa
+  (props, estrutura, níveis). A taxa de quadros não é medida aqui: o navegador sem GPU deste ambiente renderiza
+  em software (cerca de 2–3 quadros por segundo nas duas versões).
+
 ### Progressão das barricadas (6 tábuas × 100 de vida)
 
 Tempo para quebrar = um Infectado sozinho, do surgimento até a última tábua cair (simulado).

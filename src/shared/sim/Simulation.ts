@@ -4,7 +4,7 @@ import {
 } from '../constants';
 import { DIFFICULTY, GAITS, HORDE, SPECIALS, SPEED, aliveCap, lateSpeedMult, pickGait, specialCap } from '../balance';
 import { ENEMY_DEFS, ENEMY_TYPES, EnemyType, SPECIAL_TYPES, enemyHealth, isBossRound, roundEnemyCount, spawnInterval } from '../enemies';
-import { generateMap, type MapData } from '../mapgen';
+import { generateMap, isGallery, type MapData } from '../mapgen';
 import { FlowField } from '../nav';
 import { PERKS } from '../perks';
 import {
@@ -699,7 +699,7 @@ export class Simulation {
     if (at) { e.x = e.ox = e.spawnX = at.x; e.z = e.oz = e.spawnZ = at.z; e.y = this.world.floorAt(at.x, at.z); }
     if (type === EnemyType.Boss) {
       // boss appears at the center of the largest open room
-      const rooms = this.map.rooms.filter((q) => this.zoneOpen.has(this.map.zoneOfRoom[q.id]) && q.type !== 'corridor' && q.type !== 'tunnel' && q.type !== 'secret');
+      const rooms = this.map.rooms.filter((q) => this.zoneOpen.has(this.map.zoneOfRoom[q.id]) && !isGallery(q.type) && q.type !== 'secret');
       const big = rooms.sort((a, b) => b.w * b.h - a.w * a.h)[0];
       if (big) {
         for (let k = 0; k < 40; k++) {

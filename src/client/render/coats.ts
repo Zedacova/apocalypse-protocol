@@ -71,10 +71,13 @@ function shockMaterial(): THREE.ShaderMaterial {
         float t = floor(uTime * 24.0);
         float n = n3(vObj * 11.0 + vec3(t * 0.37, t * 0.61, t * 0.23));
         float vein = 1.0 - abs(n - 0.5) * 2.0;
-        float f = pow(1.0 - clamp(abs(vN.z), 0.0, 1.0), 2.0);
-        float a = pow(vein, 9.0) * 1.6 + f * 0.35;
-        a *= 0.6 + 0.4 * fract(sin(t * 12.9898) * 43758.5453);
-        gl_FragColor = vec4(vec3(0.45, 0.75, 1.6) * a, 1.0);
+        // only a few patches carry current at a time (they jump around every flicker), so the creature
+        // reads as crawled over by sparks, not lit up as a whole
+        float zone = smoothstep(0.52, 0.68, n3(vObj * 3.2 + vec3(t * 0.53, t * 0.29, t * 0.71)));
+        float f = pow(1.0 - clamp(abs(vN.z), 0.0, 1.0), 3.0);
+        float a = pow(vein, 16.0) * 1.2 * zone + f * 0.08;
+        a *= 0.5 + 0.5 * fract(sin(t * 12.9898) * 43758.5453);
+        gl_FragColor = vec4(vec3(0.3, 0.6, 1.25) * a, 1.0);
       }`,
     blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false,
   });

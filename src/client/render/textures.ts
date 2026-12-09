@@ -561,7 +561,8 @@ export function crackTex(): THREE.Texture {
 }
 
 /** Chalk outline of a weapon with its name and price (wall buy). */
-export function chalkTex(name: string, cost: number, category: string): THREE.Texture {
+/** Wall-buy chalk board: silhouette, name and price; scrap weapons sold later also chalk the round. */
+export function chalkTex(name: string, cost: number, category: string, round = 0): THREE.Texture {
   const [c, g] = canvas(512, 256);
   g.strokeStyle = 'rgba(235,235,225,0.9)';
   g.fillStyle = 'rgba(235,235,225,0.92)';
@@ -587,6 +588,13 @@ export function chalkTex(name: string, cost: number, category: string): THREE.Te
   g.fillText(name.toUpperCase(), 256, 220);
   g.font = 'bold 30px "Arial Narrow", Impact, sans-serif';
   g.fillText(String(cost), 256, 32);
+  if (round > 1) {
+    g.font = 'bold 24px "Arial Narrow", Impact, sans-serif';
+    g.textAlign = 'right';
+    g.fillText(`RODADA ${round}+`, 500, 30);
+    g.strokeRect(372, 6, 134, 34);
+    g.textAlign = 'center';
+  }
   // rough chalk texture: erase random speckles
   g.globalCompositeOperation = 'destination-out';
   for (let k = 0; k < 2500; k++) { g.fillRect(Math.random() * 512, Math.random() * 256, 2, 2); }

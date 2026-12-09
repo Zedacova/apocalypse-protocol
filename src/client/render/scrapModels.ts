@@ -1053,7 +1053,8 @@ export function bottlerocket(k: K): GunOut {
         vis(spareP, false);
         if (c.reload >= 0) {
           const t = c.reload;
-          present(o, t, -0.04, 0.05, 0.08, -0.25, 0.3, -0.18);
+          // the rack is dropped and pushed out so its long tubes stay a slice of the frame, mouths toward the hand
+          present(o, t, -0.02, -0.03, -0.05, -0.18, 0.24, -0.16);
           const n = Math.max(1, Math.min(4, c.empty ? 4 : c.rounds));
           const base = Math.max(0, 4 - n);
           const L = loopPhase(t, 0.1, 0.74, n);
@@ -1336,7 +1337,7 @@ export function shock(k: K): GunOut {
         }
         if (c.reload >= 0) {
           const t = c.reload;
-          present(o, t, -0.02, 0.05, 0.04, 0.2, 0.15, 0.5);
+          present(o, t, -0.02, 0.02, 0.0, 0.2, 0.15, 0.5);
           if (t < 0.24) { off = ease(seg(t, 0.06, 0.16)) * 0.06; setL(o, cellGrab, hold(t, 0.12, 0.17, 0.22, 0.3), magP); o.lPose = 'grab'; }
           else if (t < 0.5) {
             const away = t < 0.36;
@@ -1605,7 +1606,7 @@ export function paint(k: K): GunOut {
     bind(find) {
       const boltP = find('bolt')!, lidP = find('lid')!, ballsP = find('balls')!, podP = find('pod')!, needleP = find('needle')!;
       const br = rest(boltP).clone(), ballR = rest(ballsP).clone();
-      const lidGrab = V(HX, HY + 0.046, HZ1 + 0.01), pour = V(HX + 0.012, HY + 0.05, -0.03), foreG = V(0, -0.06, -0.05);
+      const lidGrab = V(HX, HY + 0.046, HZ1 + 0.01), pour = V(HX + 0.012, HY + 0.038, -0.05), foreG = V(0, -0.06, -0.05);
       let jig = 0;
       return (c: ScrapCtx, o: ScrapPose) => {
         let lid = 0, level = Math.max(0.15, Math.min(1, c.ammo / 40));
@@ -1619,7 +1620,7 @@ export function paint(k: K): GunOut {
         if (c.reload >= 0) {
           const t = c.reload;
           // the hopper turned up and away so the pouring hand works below the eye line, not over it
-          present(o, t, 0.02, -0.01, -0.04, 0.1, 0.36, -0.38);
+          present(o, t, 0.03, -0.02, -0.07, 0.1, 0.36, -0.38);
           lid = hold(t, 0.06, 0.12, 0.66, 0.72);
           if (t < 0.16) { setL(o, lidGrab, hold(t, 0.02, 0.07, 0.12, 0.17), lidP); o.lPose = 'pinch'; }
           else if (t < 0.66) {
@@ -1748,11 +1749,12 @@ export function doublebarrel(k: K): GunOut {
         if (c.reload < 0 && c.ammo >= 2 && c.fire > 1) { cockR = 1; cockL = 1; }
         if (c.reload >= 0) {
           const t = c.reload;
-          present(o, t, -0.02, 0.05, 0.04, 0.0, 0.25, 0.3);
+          // brought in toward the centre and held out so the open chambers face the eye, not the grip
+          present(o, t, -0.075, 0.035, -0.03, 0.06, 0.32, 0.26);
           // right thumb works the top lever; the barrels drop under their own weight
           if (t < 0.16) { setR(o, lever, hold(t, 0.02, 0.06, 0.12, 0.17)); o.rPose = 'grab'; lev = hold(t, 0.05, 0.08, 0.14, 0.18); }
           open = ease(seg(t, 0.08, 0.18)) * (1 - ease(seg(t, 0.7, 0.77)));
-          o.r[0] -= open * 0.28;
+          o.r[0] -= open * 0.16;
           ext = ease(seg(t, 0.18, 0.22)) * (t < 0.3 ? 1 : 0);
           // spent shells (the fired barrels) leave; the live one stays
           const firedR = c.empty || cockR === 0 || !loadedR, firedL = c.empty;

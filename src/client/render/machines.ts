@@ -140,7 +140,7 @@ export class Machines {
       const g = new THREE.Group();
       g.position.set(w.x + w.nx * 0.01, w.y, w.z + w.nz * 0.01);
       g.rotation.y = Math.atan2(w.nx, w.nz);
-      const chalk = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.8), new THREE.MeshBasicMaterial({ map: chalkTex(def.name, def.wallCost ?? 0, def.category), transparent: true, depthWrite: false }));
+      const chalk = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.8), new THREE.MeshBasicMaterial({ map: chalkTex(def.name, def.wallCost ?? 0, def.category, def.wallRound ?? 0), transparent: true, depthWrite: false }));
       g.add(chalk);
       const model = this.weaponModel(w.weapon);
       model.rotation.y = Math.PI / 2;

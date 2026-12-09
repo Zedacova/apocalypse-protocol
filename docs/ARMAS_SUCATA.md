@@ -36,8 +36,8 @@ que as raras, épicas e lendárias.
 | Revólver de Sucata | `scraprevolver` | 800 | 1 | 96 | 5 / 40 | cinco tiros pesados, recarga bala a bala pela portinhola |
 | Dupla de Cano | `doublebarrel` | 900 | 2 | 40 × 8 | 2 / 30 | dois tiros, padrão largo e achatado (`spreadAspect 1.7`) |
 
-Cada mapa pendura 6 das 12. Pelo menos 2 delas são vendidas desde a rodada 1 e ficam na sala inicial ou
-perto dela. As demais se espalham pelo mapa. Nas armas liberadas mais tarde, o quadro de giz da parede
+Cada mapa pendura 6 das 12. Pelo menos 2 delas são vendidas desde a rodada 1 e ficam na sala inicial. As demais
+ficam nas salas atrás da primeira porta (a área inicial, só de comuns), uma por sala sempre que der. Nas armas liberadas mais tarde, o quadro de giz da parede
 mostra "RODADA N+".
 
 ### Efeitos especiais (todos decididos na simulação compartilhada)

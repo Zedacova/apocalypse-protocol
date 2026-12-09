@@ -12,7 +12,7 @@ arma.
 | Camada | Arquivo |
 |---|---|
 | Definições e balanceamento | `src/shared/weapons.ts` (`UNCOMMON_IDS`, família `lab`) |
-| Paredes por mapa | `src/shared/mapgen.ts` (`WALLBUY_LAB_SLOTS = 4`, longe da sala inicial) |
+| Paredes por mapa | `src/shared/mapgen.ts` (`WALLBUY_LAB_SLOTS = 4`, só em salas atrás de pelo menos duas portas, uma por zona) |
 | Estados, áreas, cone, onda e carga | `src/shared/sim/lab.ts` e `src/shared/sim/combat.ts` |
 | Modelos e animações em primeira pessoa | `src/client/render/labModels.ts` |
 | Marcas de tempo da recarga e do ciclo | `src/client/scrapMarks.ts` (compartilhadas entre animação e som) |

@@ -186,28 +186,36 @@ const ROOM_NAMES: Record<RoomType, string[]> = {
   morgue: ['Necrotério', 'Câmara Fria', 'Sala de Autópsia', 'Sala de Caldeiras'],
 };
 
-const WALLBUY_POOL = ['ranger', 'breacher', 'stinger', 'kestrel', 'deacon', 'wasp', 'marshal'];
-/** Wall weapons every map carries at least once (the Marshal pistol is the wall-only sidearm upgrade). */
-const WALLBUY_GUARANTEED = ['marshal'];
 /**
- * Arsenal expansion weapons sold on walls (the rares that carry a `wallCost`). Each map hangs up to
- * WALLBUY_EXPANSION_SLOTS of them in place of repeated / surplus classic entries, chosen by a
- * separate random stream so the layout drawn from the map seed stays exactly the same.
+ * Wall weapons follow the progression of the map (doors bought from the start room, see doorDepth):
+ *  - commons hang in the initial area: the start room (Deacon, Wasp and two early scrap guns, copied from the
+ *    original-size map) and the rooms behind the first door (the classic commons below and the rest of the scrap line);
+ *  - uncommons (the experimental line and the Marshal) hang only beyond it, behind at least two doors, one per
+ *    room, spread from the intermediate rooms to the deepest ones;
+ *  - rare, epic and legendary guns never hang on a wall: they come only from the mystery box (none carries a wallCost).
  */
-export const WALLBUY_EXPANSION = ['trench', 'ferryman', 'frontier', 'garrison', 'thompson', 'parafal', 'scar', 'viper'];
-export const WALLBUY_EXPANSION_SLOTS = 3;
+export const WALLBUY_INITIAL_DOORS = 1;
+/** Classic commons hung in the rooms behind the first door (the start room already sells the Deacon and the Wasp). */
+export const WALLBUY_COMMON = ['ranger', 'breacher'];
+/** Weapons the start room of the original-size map sells (copied into the expanded map with the rest of the room). */
+const WALLBUY_START = ['deacon', 'wasp'];
+/** Uncommons hung on every map besides the experimental line's share (the Marshal is the wall-only sidearm). */
+export const WALLBUY_UNCOMMON_EXTRA = ['marshal'];
+/**
+ * Wall cells the classic line drew, one per feature room, when it still hung rares: the cells are still drawn and set
+ * aside, so every random draw after them (zombie entries, props, lights) comes out exactly as before.
+ */
+const WALLBUY_CLASSIC_DRAW = 6;
 /**
  * Scrap line (12 improvised commons): each map hangs WALLBUY_SCRAP_SLOTS of them, at least
- * WALLBUY_SCRAP_EARLY of those sold from round 1 and put in / near the start room. They are placed
- * last, on wall cells nothing else took, with their own random stream, so the rest of the map
- * (machines, classic wall buys, spawners, props, lights) comes out exactly as before.
+ * WALLBUY_SCRAP_EARLY of those sold from round 1 and put in the start room; the rest go to the rooms behind
+ * the first door. They are chosen with their own random stream, so the rest of the map comes out exactly as before.
  */
 export const WALLBUY_SCRAP_SLOTS = 6;
 export const WALLBUY_SCRAP_EARLY = 2;
 /**
- * Experimental line (8 uncommons): WALLBUY_LAB_SLOTS of them per map, away from the start room
- * (the deeper rooms first), placed after the scrap line on wall cells nothing else took, with their
- * own random stream, so everything placed before comes out exactly as before.
+ * Experimental line (8 uncommons): WALLBUY_LAB_SLOTS of them per map, beyond the initial area (see above),
+ * chosen with their own random stream.
  */
 export const WALLBUY_LAB_SLOTS = 4;
 
@@ -1037,72 +1045,48 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   }
 
   // wall buys (do not block cells)
+  const setAside: number[] = [];
   {
     const used = new Set<number>();
     const start = rooms[0];
     const startWalls = tpl ? [] : rng.shuffle(wallCells(start));
-    const startWeapons = ['deacon', 'wasp'];
     if (tpl) {
       for (const b of tpl.wallbuys) {
         const cell = idx(start.x + b.dx, start.y + b.dy);
         used.add(cell);
-        addWallBuy(b.weapon, cell, b.d, start);
+        hangWallBuy(b.weapon, cell, b.d, start);
       }
-    } else for (const w of startWeapons) {
+    } else for (const w of WALLBUY_START) {
       const s = startWalls.find(([c]) => !used.has(c));
       if (!s) break;
       used.add(s[0]);
-      addWallBuy(w, s[0], s[1], start);
+      hangWallBuy(w, s[0], s[1], start);
     }
-    const rest = rng.shuffle([...WALLBUY_POOL.filter((w) => !startWeapons.includes(w) && !WALLBUY_GUARANTEED.includes(w)), 'ranger', 'breacher']);
-    // guaranteed wall weapons go first, so they get a room before the pool runs out of rooms; each one
-    // takes the place of a repeated entry, so the pool keeps its length and the layout its random draws
-    for (let g = 0; g < WALLBUY_GUARANTEED.length; g++) {
-      const dup = rest.findIndex((w, i) => rest.indexOf(w) !== i);
-      if (dup >= 0) rest.splice(dup, 1);
-    }
-    const pool = [...WALLBUY_GUARANTEED, ...rest];
-    {
-      // expansion wall weapons: a few per map, replacing repeated classics first, then the classics at
-      // the end of the shuffled order (which are the first to miss out when rooms run short)
-      const side = new Rng((seed ^ 0x5a17b0f3) >>> 0);
-      const extra = side.shuffle([...WALLBUY_EXPANSION]).slice(0, WALLBUY_EXPANSION_SLOTS);
-      const g0 = WALLBUY_GUARANTEED.length;
-      for (const w of extra) {
-        let i = pool.findIndex((x, j) => j >= g0 && pool.indexOf(x) !== j);
-        if (i < 0) for (let j = pool.length - 1; j >= g0 && i < 0; j--) if (!WALLBUY_EXPANSION.includes(pool[j])) i = j;
-        if (i < g0) break;
-        pool[i] = w;
-      }
-      const tail = side.shuffle(pool.slice(g0));
-      pool.splice(g0, tail.length, ...tail);
-    }
+    // the classic line's draw (see WALLBUY_CLASSIC_DRAW): the order of its weapons, then one wall cell per feature room
+    rng.shuffle(new Array(WALLBUY_CLASSIC_DRAW).fill(0));
     const rs = rng.shuffle(featureRooms.filter((r) => r.type !== 'start'));
-    let k = 0;
+    const drawn: [number, number, Room][] = [];
     for (const r of rs) {
-      if (k >= pool.length) break;
+      if (drawn.length >= WALLBUY_CLASSIC_DRAW) break;
       const s = rng.shuffle(wallCells(r)).find(([c]) => !used.has(c));
       if (!s) continue;
       used.add(s[0]);
-      addWallBuy(pool[k++], s[0], s[1], r);
+      reserved[s[0]] = 1;
+      drawn.push([s[0], s[1], r]);
     }
-    // a map without a free feature-room wall still sells them, in the start room
-    for (const w of WALLBUY_GUARANTEED) {
-      if (map.wallbuys.some((b) => b.weapon === w)) continue;
-      const s = startWalls.find(([c]) => !used.has(c));
-      if (!s) break;
-      used.add(s[0]);
-      addWallBuy(w, s[0], s[1], start);
-    }
-    function addWallBuy(weapon: string, cell: number, d: number, r: Room) {
-      const [cx, cz] = cellCenter(cell);
-      map.wallbuys.push({
-        id: map.wallbuys.length, weapon, room: r.id, cell,
-        x: cx + DIRS[d][0] * (CELL / 2 - 0.02), y: 1.55, z: cz + DIRS[d][1] * (CELL / 2 - 0.02),
-        nx: -DIRS[d][0], nz: -DIRS[d][1],
-      });
-      reserved[cell] = 1;
-    }
+    // the original-size map (only the source of the start room) hangs its classic commons on the first cells drawn; the
+    // expanded map frees them again once everything else is placed and hangs its weapons by progression (see the end)
+    if (!tpl) WALLBUY_COMMON.forEach((w, i) => { if (drawn[i]) hangWallBuy(w, drawn[i][0], drawn[i][1], drawn[i][2]); });
+    else setAside.push(...drawn.map(([c]) => c));
+  }
+  function hangWallBuy(weapon: string, cell: number, d: number, r: Room) {
+    const [cx, cz] = cellCenter(cell);
+    map.wallbuys.push({
+      id: map.wallbuys.length, weapon, room: r.id, cell,
+      x: cx + DIRS[d][0] * (CELL / 2 - 0.02), y: 1.55, z: cz + DIRS[d][1] * (CELL / 2 - 0.02),
+      nx: -DIRS[d][0], nz: -DIRS[d][1],
+    });
+    reserved[cell] = 1;
   }
 
   // zombie entries: barricaded passages cut into the walls, spread over every side of each room
@@ -1431,7 +1415,9 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     }
   }
 
-  // scrap-line wall buys (own random stream, free wall cells only)
+  // scrap-line wall buys (own random stream): the guns a map sells. The original-size map hangs them here on free wall
+  // cells (the early ones in its start room); the expanded map hangs its share by progression below.
+  const scrapPicks: string[] = [];
   {
     const side = new Rng((seed ^ 0x3c0ffee5) >>> 0);
     const early = side.shuffle(SCRAP_IDS.filter((w) => !WEAPONS[w].wallRound || WEAPONS[w].wallRound! <= 1));
@@ -1449,71 +1435,106 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       earlyLeft = Math.max(0, earlyLeft);
       picks = [...e2.slice(0, earlyLeft), ...side.shuffle([...e2.slice(earlyLeft), ...l2])].slice(0, Math.max(0, WALLBUY_SCRAP_SLOTS - have.length));
     } else earlyLeft = WALLBUY_SCRAP_EARLY;
-    const taken = new Set(map.wallbuys.map((b) => b.room));
-    // the early ones go to the start room (or the rooms next to it), the rest to rooms without a wall buy first
-    const byDepth = [...rooms].filter((r) => r.type !== 'secret' && !(tpl && r.type === 'start')).sort((a, b) => a.depth - b.depth);
-    const others = side.shuffle(featureRooms.filter((r) => r.type !== 'start'));
-    others.sort((a, b) => (taken.has(a.id) ? 1 : 0) - (taken.has(b.id) ? 1 : 0));
-    let oi = 0;
-    for (let k = 0; k < picks.length; k++) {
-      const order = k < earlyLeft ? byDepth : [...others.slice(oi), ...others.slice(0, oi), ...byDepth];
-      for (const r of order) {
-        const cand = side.shuffle(wallCells(r)).filter(([c]) => !props.some((pr) => pr.cell === c && pr.solid));
-        if (!cand.length) continue;
-        const [cell, d] = cand[0];
-        const [cx, cz] = cellCenter(cell);
-        map.wallbuys.push({
-          id: map.wallbuys.length, weapon: picks[k], room: r.id, cell,
-          x: cx + DIRS[d][0] * (CELL / 2 - 0.02), y: 1.55, z: cz + DIRS[d][1] * (CELL / 2 - 0.02),
-          nx: -DIRS[d][0], nz: -DIRS[d][1],
-        });
-        reserved[cell] = 1;
-        if (k >= earlyLeft) oi = (others.indexOf(r) + 1) % Math.max(1, others.length);
-        break;
+    if (tpl) scrapPicks.push(...picks);
+    else {
+      const taken = new Set(map.wallbuys.map((b) => b.room));
+      // the early ones go to the start room (or the rooms next to it), the rest to rooms without a wall buy first
+      const byDepth = [...rooms].filter((r) => r.type !== 'secret').sort((a, b) => a.depth - b.depth);
+      const others = side.shuffle(featureRooms.filter((r) => r.type !== 'start'));
+      others.sort((a, b) => (taken.has(a.id) ? 1 : 0) - (taken.has(b.id) ? 1 : 0));
+      let oi = 0;
+      for (let k = 0; k < picks.length; k++) {
+        const order = k < earlyLeft ? byDepth : [...others.slice(oi), ...others.slice(0, oi), ...byDepth];
+        for (const r of order) {
+          const cand = side.shuffle(wallCells(r)).filter(([c]) => !props.some((pr) => pr.cell === c && pr.solid));
+          if (!cand.length) continue;
+          hangWallBuy(picks[k], cand[0][0], cand[0][1], r);
+          if (k >= earlyLeft) oi = (others.indexOf(r) + 1) % Math.max(1, others.length);
+          break;
+        }
       }
     }
   }
 
-  // experimental-line wall buys (own random stream): one per room, rooms without a wall buy and deeper ones first.
-  // Only on the map that is played (the original-size one is just the source of the start room, which never
-  // carries one).
+  // experimental-line wall buys (own random stream): the guns a map sells, hung by progression below. Only on the map
+  // that is played (the original-size one is just the source of the start room, which never carries one).
+  const labPicks: string[] = [];
   if (tpl) {
     const side = new Rng((seed ^ 0x1abc0de5) >>> 0);
     // at least one of the cheaper ones (round 3) so the line opens early in a run
     const cheap = side.shuffle(UNCOMMON_IDS.filter((w) => (WEAPONS[w].wallRound ?? 1) <= 3));
     const rest = side.shuffle(UNCOMMON_IDS.filter((w) => !cheap.slice(0, 1).includes(w)));
-    const picks = [cheap[0], ...rest].slice(0, WALLBUY_LAB_SLOTS);
-    const taken = new Set(map.wallbuys.map((b) => b.room));
-    const order = side.shuffle(featureRooms.filter((r) => r.type !== 'start' && r.type !== 'secret' && r.depth >= 1));
-    order.sort((a, b) => ((taken.has(a.id) ? 1 : 0) - (taken.has(b.id) ? 1 : 0)) || b.depth - a.depth);
-    // the cheap one goes to the shallowest of the chosen rooms
-    const fall = [...rooms].filter((r) => r.type !== 'secret' && r.type !== 'start').sort((a, b) => a.depth - b.depth);
-    const used = new Set<number>();
-    const chosen: typeof rooms = [];
-    for (const r of [...order, ...fall]) {
-      if (chosen.length >= picks.length) break;
-      if (used.has(r.id)) continue;
-      chosen.push(r); used.add(r.id);
-    }
-    chosen.sort((a, b) => a.depth - b.depth);
-    for (let k = 0; k < picks.length; k++) {
-      for (const r of [chosen[k], ...fall].filter(Boolean)) {
-        const cand = side.shuffle(wallCells(r)).filter(([c]) => !reserved[c] && !props.some((pr) => pr.cell === c && pr.solid));
-        if (!cand.length) continue;
-        const [cell, d] = cand[0];
-        const [cx, cz] = cellCenter(cell);
-        map.wallbuys.push({
-          id: map.wallbuys.length, weapon: picks[k], room: r.id, cell,
-          x: cx + DIRS[d][0] * (CELL / 2 - 0.02), y: 1.55, z: cz + DIRS[d][1] * (CELL / 2 - 0.02),
-          nx: -DIRS[d][0], nz: -DIRS[d][1],
-        });
-        reserved[cell] = 1;
-        break;
+    labPicks.push(...[cheap[0], ...rest].slice(0, WALLBUY_LAB_SLOTS));
+  }
+
+  // Wall weapons by progression (see WALLBUY_INITIAL_DOORS), on wall cells nothing else took, with their own random stream:
+  // commons in the rooms behind the first door, uncommons one per room beyond them, spread over the zones from the nearest
+  // to the deepest, the cheaper / earlier ones nearer the start. The start room keeps what it brought from the original map.
+  if (tpl) {
+    for (const c of setAside) reserved[c] = 0;
+    const side = new Rng((seed ^ 0x2b0a5e11) >>> 0);
+    const depth = doorDepth(map);
+    const held = (r: Room) => map.wallbuys.filter((b) => b.room === r.id).length;
+    const hangable = (r: Room) => r.type !== 'secret' && r.type !== 'start' && Number.isFinite(depth[r.id]);
+    // rooms before galleries, emptier walls first
+    const order = (rs: Room[]) => side.shuffle([...rs]).sort((a, b) => (isGallery(a.type) ? 1 : 0) - (isGallery(b.type) ? 1 : 0) || held(a) - held(b));
+    const hangIn = (w: string, r: Room): boolean => {
+      const s = side.shuffle(wallCells(r)).find(([c]) => !props.some((pr) => pr.cell === c && pr.solid));
+      if (!s) return false;
+      hangWallBuy(w, s[0], s[1], r);
+      return true;
+    };
+    const deepest = Math.max(0, ...rooms.filter(hangable).map((r) => depth[r.id]));
+    const commons = [...WALLBUY_COMMON.filter((w) => !map.wallbuys.some((b) => b.weapon === w)), ...scrapPicks];
+    for (const w of commons) {
+      // the initial area; the next ring only if its walls are full
+      for (let ring = WALLBUY_INITIAL_DOORS; ring <= deepest; ring++) {
+        const rs = rooms.filter((r) => hangable(r) && depth[r.id] <= ring && (ring === WALLBUY_INITIAL_DOORS || depth[r.id] === ring));
+        if (order(rs).some((r) => hangIn(w, r))) break;
       }
     }
+    const uncommons = [...WALLBUY_UNCOMMON_EXTRA, ...labPicks]
+      .sort((a, b) => (WEAPONS[a].wallRound ?? 1) - (WEAPONS[b].wallRound ?? 1) || WEAPONS[a].wallCost! - WEAPONS[b].wallCost!);
+    const later = rooms.filter((r) => hangable(r) && depth[r.id] > WALLBUY_INITIAL_DOORS);
+    const zones = side.shuffle([...new Set(later.map((r) => zoneOfRoom[r.id]))]);
+    zones.sort((a, b) => depth[later.find((r) => zoneOfRoom[r.id] === a)!.id] - depth[later.find((r) => zoneOfRoom[r.id] === b)!.id]);
+    const usedZones = new Set<number>(), usedRooms = new Set<number>();
+    uncommons.forEach((w, i) => {
+      // evenly spaced over the zones in depth order; the nearest free zone when that one has no wall left
+      const target = Math.floor(((i + 0.5) * zones.length) / uncommons.length);
+      const tries = zones.map((z, j) => [z, j] as const)
+        .sort((a, b) => (usedZones.has(a[0]) ? 1 : 0) - (usedZones.has(b[0]) ? 1 : 0) || Math.abs(a[1] - target) - Math.abs(b[1] - target));
+      for (const [z] of tries) {
+        const r = order(later.filter((q) => zoneOfRoom[q.id] === z && !usedRooms.has(q.id))).find((q) => hangIn(w, q));
+        if (!r) continue;
+        usedZones.add(z); usedRooms.add(r.id);
+        break;
+      }
+    });
   }
 
   return map;
+}
+
+/**
+ * How many doors a party has to buy to reach each room from the start room (rooms joined by openings share a zone, so
+ * they share a count). Rooms no door leads to (the secret rooms) get Infinity.
+ */
+export function doorDepth(m: Pick<MapData, 'rooms' | 'doors' | 'zoneOfRoom' | 'startRoom'>): number[] {
+  const z0 = m.zoneOfRoom[m.startRoom];
+  const dist = new Map<number, number>([[z0, 0]]);
+  const queue = [z0];
+  while (queue.length) {
+    const z = queue.shift()!;
+    for (const d of m.doors) {
+      const za = m.zoneOfRoom[d.a], zb = m.zoneOfRoom[d.b];
+      const next = za === z ? zb : zb === z ? za : -1;
+      if (next < 0 || dist.has(next)) continue;
+      dist.set(next, dist.get(z)! + 1);
+      queue.push(next);
+    }
+  }
+  return m.rooms.map((r) => dist.get(m.zoneOfRoom[r.id]) ?? Infinity);
 }
 
 /** True when every non-solid cell is reachable from the start room (doors/secret walls treated as passable). */

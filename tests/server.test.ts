@@ -4,7 +4,7 @@ import type { ClientMsg, ServerMsg } from '../src/shared/protocol';
 import { startServer } from '../src/server/server';
 import { LEG_R, Part } from '../src/shared/body';
 import { EnemyType } from '../src/shared/enemies';
-import { EF_MARKED, ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
+import { EF_MARKED, EF_PAINT, EF_PAINT_SHIFT, ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
 import { partCapsule } from '../src/shared/sim/combat';
 
 let srv: ReturnType<typeof startServer>;
@@ -322,6 +322,59 @@ describe('multiplayer server', () => {
     await seen(a, (p) => p.emo === 0);
     b.send({ t: 'emote', d: -1 });
     await seen(a, (p) => p.emo === -1);
+    a.close(); b.close();
+  }, 15000);
+
+  it('scrap projectiles over the network: every client sees each paint capsule land once, the same cloud and the same paint on the creature', async () => {
+    const a = new TestClient();
+    const b = new TestClient();
+    await Promise.all([a.open(), b.open()]);
+    a.send({ t: 'create', name: 'Ana', character: 'vega' });
+    const lobby = await a.wait<Extract<ServerMsg, { t: 'lobby' }>>((m) => m.t === 'lobby');
+    b.send({ t: 'join', code: lobby.code, name: 'Beto', character: 'kade' });
+    await a.wait((m) => m.t === 'lobby' && m.players.length === 2);
+    b.send({ t: 'lobby', ready: true });
+    await a.wait((m) => m.t === 'lobby' && m.players.every((p) => p.ready));
+    a.send({ t: 'start' });
+    const start = await a.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    await b.wait((m) => m.t === 'start');
+    a.send({ t: 'loaded' }); b.send({ t: 'loaded' });
+    await a.wait((m) => m.t === 'snap' && m.s.time > 0.1);
+
+    const sim = srv.rooms.get(lobby.code)!.sim!;
+    sim.phase = PHASE_ACTIVE; sim.toSpawn = 0; sim.enemies.length = 0;
+    const p = sim.players.get(start.you)!;
+    for (const q of sim.players.values()) q.hp = q.maxHp = 1e9;
+    p.weapons.push({ id: 'paint', tier: 0, mag: 40, reserve: 160 });
+    p.slot = p.weapons.length - 1;
+    const e = sim.spawnEnemy(EnemyType.Common)!;
+    for (let ang = 0; ang < Math.PI * 2; ang += 0.2) {
+      const x = p.x + Math.sin(ang) * 5, z = p.z + Math.cos(ang) * 5;
+      if (sim.world.lineOfSight(p.x, p.y + 1.5, p.z, x, p.y + 1, z)) { e.x = x; e.z = z; e.y = sim.world.floorAt(x, z); break; }
+    }
+    e.state = ES_CHASE; e.speed = 0; e.runner = false; e.attackCd = 99; e.specialCd = 99; e.hp = e.maxHp = 1e5;
+
+    // three capsules at the chest, sent by A over the network
+    const ox = p.x, oy = p.y + sim.eyeHeight(p), oz = p.z;
+    const tx = e.x, ty = e.y + 1.2, tz = e.z, l = Math.hypot(tx - ox, ty - oy, tz - oz);
+    for (let i = 0; i < 3; i++) {
+      a.send({ t: 'fire', slot: p.slot, ox, oy, oz, dx: (tx - ox) / l, dy: (ty - oy) / l, dz: (tz - oz) / l });
+      await new Promise((r) => setTimeout(r, 180));
+    }
+    type Snap = Extract<ServerMsg, { t: 'snap' }>;
+    const painted = (m: ServerMsg) => m.t === 'snap' && (m.s.clouds?.length ?? 0) > 0 && m.s.enemies.some((en) => en[0] === e.id && (en[8] & EF_PAINT) !== 0);
+    const [sa, sb] = await Promise.all([a.wait<Snap>(painted, 5000), b.wait<Snap>(painted, 5000)]);
+    await new Promise((r) => setTimeout(r, 600));
+    // each capsule's landing reaches each client exactly once, and both clients got the same set
+    const impacts = (c: TestClient) => c.msgs.flatMap((m) => (m.t === 'snap' ? m.s.ev : [])).filter((v) => v.e === 'pimpact').map((v) => (v as { id: number }).id);
+    const ia = impacts(a), ib = impacts(b);
+    expect(ia.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(ia).size).toBe(ia.length);
+    expect([...ia].sort()).toEqual([...ib].sort());
+    // the same cloud (id, colour) and the same paint colour on the creature for both
+    expect(sa.s.clouds!.map((c) => [c[0], c[6]])).toEqual(sb.s.clouds!.map((c) => [c[0], c[6]]));
+    const fa = sa.s.enemies.find((en) => en[0] === e.id)![8], fb = sb.s.enemies.find((en) => en[0] === e.id)![8];
+    expect((fa >> EF_PAINT_SHIFT) & 3).toBe((fb >> EF_PAINT_SHIFT) & 3);
     a.close(); b.close();
   }, 15000);
 });

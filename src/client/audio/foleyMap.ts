@@ -148,6 +148,47 @@ export const SCRAP_CUES: Record<string, Record<string, FoleyCall[]>> = {
   }),
 };
 
+/**
+ * The experimental line: same idea, its own machines. Every mark of their choreographies (scrapMarks.ts) is a
+ * recipe of its own (audio/labSynth.ts): tanks slosh, coils rattle, drums index, blades ring.
+ */
+export const LAB_CUES: Record<string, Record<string, FoleyCall[]>> = {
+  acid: own('acidEquip', 'acidDry', {
+    latch: [c('acidLatch', 0, 1, -0.15)], tankOut: [c('acidTankOut', 0, 1, -0.2)], grab: [c('acidGrab', 0, 0.9, -0.4)], tankIn: [c('acidTankIn', 0, 1, -0.2)],
+    pumpBack: [c('acidPumpBack', 0, 1, 0)], pumpFwd: [c('acidPumpFwd', 0, 1, 0)], hiss: [c('acidPressure', 0, 0.9, 0)],
+  }),
+  nailgun: own('nailgunEquip', 'nailgunDry', {
+    lidOpen: [c('drumLidOpen', 0, 1, -0.15)], coilOut: [c('nailCoilOut', 0, 1, -0.2)], grab: [c('nailCoilGrab', 0, 0.9, -0.4)], coilIn: [c('nailCoilIn', 0, 1, -0.2)],
+    lidClose: [c('drumLidClose', 0, 1, -0.15)], motor: [c('rotorSpin', 0, 1, 0.05)],
+  }),
+  incinerator: own('incinEquip', 'incinDry', {
+    valve: [c('fuelValve', 0, 1, -0.1)], strap: [c('cylStrap', 0, 1, -0.15)], cylOut: [c('cylOut', 0, 1, -0.2)], grab: [c('cylGrab', 0, 0.9, -0.4)],
+    cylIn: [c('cylIn', 0, 1, -0.2)], gasFlow: [c('fuelFlow', 0, 1, 0)], toggle: [c('igniterToggle', 0, 1, 0.1)], ignite: [c('pilotIgnite', 0, 1, 0)],
+  }),
+  railgun: own('railEquip', 'railDry', {
+    magOut: [c('slugMagOut', 0, 1, -0.1)], grab: [c('slugGrab', 0, 0.9, -0.4)], magIn: [c('slugMagIn', 0, 1, -0.1)], magSlap: [c('slugMagSlap', 0, 1, -0.1)],
+    breaker: [c('railBreaker', 0, 1, 0.15)], charge: [c('railChargeUp', 0, 0.9, 0)],
+  }),
+  gaslauncher: own('gasEquip', 'gasDry', {
+    gateOpen: [c('gasGateOpen', 0, 1, 0.05)], grab: [c('canGrab', 0, 0.9, -0.4)], canIn: [c('canIn', 0, 1, 0)], gateClose: [c('gasGateClose', 0, 1, 0.05)],
+    pumpBack: [c('gasPumpBack', 0, 1, -0.05)], pumpFwd: [c('gasPumpFwd', 0, 1, -0.05)], hiss: [c('gasCharge', 0, 0.9, 0)],
+    index: [c('drumIndex', 0, 1, 0)], indexLock: [c('drumLock', 0, 1, 0)],
+  }),
+  ricochet: own('ricoEquip', 'ricoDry', {
+    capOpen: [c('ricoCapOpen', 0, 1, -0.05)], grab: [c('sphereGrab', 0, 0.9, -0.4)], pour: [c('spherePour', 0, 1, -0.05)], capClose: [c('ricoCapClose', 0, 1, -0.05)],
+    spinUp: [c('flywheelSpin', 0, 1, 0)],
+  }),
+  sonic: own('sonicEquip', 'sonicDry', {
+    magOut: [c('sonicCellOut', 0, 1, -0.1)], grab: [c('sonicGrab', 0, 0.9, -0.4)], magIn: [c('sonicCellIn', 0, 1, -0.1)], magSlap: [c('sonicCellSeat', 0, 1, -0.1)],
+    dial: [c('sonicDial', 0, 1, 0.15)], hum: [c('sonicHum', 0, 0.9, 0)],
+  }),
+  sawlauncher: own('sawEquip', 'sawDry', {
+    cartOut: [c('sawCartOut', 0, 1, -0.1)], grab: [c('sawGrab', 0, 0.9, -0.4)], cartIn: [c('sawCartIn', 0, 1, -0.1)], cartSeat: [c('sawCartSeat', 0, 1, -0.1)],
+    bladeDrop: [c('sawBladeDrop', 0, 1, 0)], motorRev: [c('sawMotorRev', 0, 1, 0.1)],
+  }),
+};
+Object.assign(SCRAP_CUES, LAB_CUES);
+
 export function cueEvents(weapon: string, cue: string): FoleyCall[] {
   const scrap = SCRAP_CUES[weapon];
   if (scrap) return scrap[cue] ?? [];

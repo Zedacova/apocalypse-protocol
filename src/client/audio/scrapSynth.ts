@@ -26,16 +26,16 @@ import { type Buf, type Rendered, DIST_SR, DIST_TARGET, FP_TARGET, LOUD_K, TP_TA
 
 const { plate, bar, sheet, tube } = D.RATIOS;
 /** a bell-like copper flare (partials of a short conical horn) */
-const BELL = [1, 2.02, 2.94, 4.15, 5.38];
+export const BELL = [1, 2.02, 2.94, 4.15, 5.38];
 /** soft plastic shell: few, damped modes */
-const PLASTIC = [1, 1.37, 1.9, 2.6];
+export const PLASTIC = [1, 1.37, 1.9, 2.6];
 /** a nut husk / coconut shell: hollow, woody */
-const NUT = [1, 1.52, 2.41, 3.1];
+export const NUT = [1, 1.52, 2.41, 3.1];
 
 // ----------------------------------------------------------------------------------------------- building blocks
-interface Nb { at?: number; a?: number; hold?: number; tau: number; type?: D.BqType; f?: number; q?: number; src?: 'white' | 'pink' | 'brown'; grain?: number }
+export interface Nb { at?: number; a?: number; hold?: number; tau: number; type?: D.BqType; f?: number; q?: number; src?: 'white' | 'pink' | 'brown'; grain?: number }
 /** an enveloped, filtered noise burst the length of `n` */
-function nb(n: number, sr: number, r: D.Rng, o: Nb): Buf {
+export function nb(n: number, sr: number, r: D.Rng, o: Nb): Buf {
   const src = o.src === 'pink' ? D.pink(n, r) : o.src === 'brown' ? D.brown(n, r) : D.white(n, r);
   let x = D.envAHD(src, sr, o.at ?? 0, o.a ?? 0.0005, o.hold ?? 0, o.tau);
   if (o.type) x = D.bq(x, o.type, o.f ?? 1000, o.q ?? 0.7, sr);
@@ -43,14 +43,14 @@ function nb(n: number, sr: number, r: D.Rng, o: Nb): Buf {
   return x;
 }
 /** mix normalised to `amp` (so every layer is set by its own level, whatever its filter left of it) */
-function put(dst: Buf, x: Buf, amp: number, at = 0, sr = 48000) {
+export function put(dst: Buf, x: Buf, amp: number, at = 0, sr = 48000) {
   D.mixInto(dst, x, amp / (D.peak(x) || 1), at * sr);
 }
 /**
  * A stretched band let go: its fundamental glides down as the tension drops, a couple of partials, and a slow
  * wobble (the two strands beating against each other).
  */
-function twang(n: number, sr: number, r: D.Rng, f0: number, f1: number, glide: number, tau: number, beat: number): Buf {
+export function twang(n: number, sr: number, r: D.Rng, f0: number, f1: number, glide: number, tau: number, beat: number): Buf {
   const x = D.sweptSine(n, sr, f0, f1, glide, tau, r.next() * 6);
   D.mixInto(x, D.sweptSine(n, sr, f0 * 2.03, f1 * 2.03, glide, tau * 0.6, r.next() * 6), 0.45);
   D.mixInto(x, D.sweptSine(n, sr, f0 * 3.1, f1 * 3.1, glide, tau * 0.35, r.next() * 6), 0.22);
@@ -58,7 +58,7 @@ function twang(n: number, sr: number, r: D.Rng, f0: number, f1: number, glide: n
   return x;
 }
 /** a ratchet / pawl clicking: `count` clicks from `t0`, the gap growing by `grow` each time */
-function ratchet(d: Buf, sr: number, r: D.Rng, t0: number, count: number, gap: number, grow: number, f: number, amp: number, fade = 0.9) {
+export function ratchet(d: Buf, sr: number, r: D.Rng, t0: number, count: number, gap: number, grow: number, f: number, amp: number, fade = 0.9) {
   let t = t0, a = amp;
   for (let i = 0; i < count; i++) {
     hit(d, sr, r, t, f * r.jit(0.06), bar, 0.004, a, 0.95);
@@ -66,7 +66,7 @@ function ratchet(d: Buf, sr: number, r: D.Rng, t0: number, count: number, gap: n
   }
 }
 /** sparse crackle: tiny bright grains, density falling with time (embers, sparks, burning fuse) */
-function crackle(d: Buf, sr: number, r: D.Rng, t0: number, span: number, count: number, f: number, amp: number) {
+export function crackle(d: Buf, sr: number, r: D.Rng, t0: number, span: number, count: number, f: number, amp: number) {
   for (let i = 0; i < count; i++) {
     const t = t0 + Math.pow(r.next(), 1.6) * span;
     const g = D.envAD(D.white(D.secs(0.006, sr), r), sr, 0, 0.0001, r.range(0.0005, 0.002));
@@ -74,7 +74,7 @@ function crackle(d: Buf, sr: number, r: D.Rng, t0: number, span: number, count: 
   }
 }
 /** a rising-then-wobbling whistle (bottle rocket motor, dart fins) */
-function whistle(n: number, sr: number, r: D.Rng, f0: number, f1: number, rise: number, vib: number, at: number, hold: number, tau: number): Buf {
+export function whistle(n: number, sr: number, r: D.Rng, f0: number, f1: number, rise: number, vib: number, at: number, hold: number, tau: number): Buf {
   const x = new Float32Array(n);
   let ph = r.next() * 6;
   const s0 = Math.round(at * sr);
@@ -88,7 +88,7 @@ function whistle(n: number, sr: number, r: D.Rng, f0: number, f1: number, rise: 
   return x;
 }
 /** a buzzing transformer / arc: odd-heavy harmonic stack of `f`, flickering */
-function buzz(n: number, sr: number, r: D.Rng, f: number, flick: number): Buf {
+export function buzz(n: number, sr: number, r: D.Rng, f: number, flick: number): Buf {
   const x = new Float32Array(n);
   for (let k = 1; k <= 9; k++) {
     const ph = r.next() * 6, a = (k % 2 ? 1 : 0.45) / k;
@@ -104,9 +104,9 @@ function buzz(n: number, sr: number, r: D.Rng, f: number, flick: number): Buf {
 }
 
 // ----------------------------------------------------------------------------------------------- reports
-interface Core { C: Buf; W: Buf }
-type ShotRecipe = (fp: boolean, r: D.Rng, sr: number, P: ShotProfile) => Core;
-const core = (sec: number, sr: number): Core => ({ C: new Float32Array(D.secs(sec, sr)), W: new Float32Array(D.secs(sec, sr)) });
+export interface Core { C: Buf; W: Buf }
+export type ShotRecipe = (fp: boolean, r: D.Rng, sr: number, P: ShotProfile) => Core;
+export const core = (sec: number, sr: number): Core => ({ C: new Float32Array(D.secs(sec, sr)), W: new Float32Array(D.secs(sec, sr)) });
 
 const SHOT: Record<string, ShotRecipe> = {
   junk(fp, r, sr) {
@@ -280,9 +280,17 @@ const TAIL: Record<string, (r: D.Rng, sr: number) => Buf> = {
 export function scrapShot(id: string, P: ShotProfile, layer: string, r: D.Rng, sr0: number): Rendered | null {
   const R = SHOT[id];
   if (!R) return null;
+  return finishShot(R, TAIL[id] ?? TAIL.dartgun, P, layer, r, sr0);
+}
+
+/**
+ * The common finish of a recipe report: the shooter's stereo layer (fp), the mono positioned one (tp), the dark
+ * distant pop with the terrain's echoes (dist), the auto guns' own tail, and no crack.
+ */
+export function finishShot(R: ShotRecipe, tail: (r: D.Rng, sr: number) => Buf, P: ShotProfile, layer: string, r: D.Rng, sr0: number): Rendered {
   if (layer === 'crack') return { sr: sr0, ch: [new Float32Array(32)] };
   if (layer === 'tail') {
-    const t = (TAIL[id] ?? TAIL.dartgun)(r, sr0);
+    const t = tail(r, sr0);
     const chs = [t, D.decorrelate(t.slice(), sr0, r.next() * 1e9)];
     for (const c of chs) D.dcBlock(c, 30, sr0);
     level(chs, sr0, FP_TARGET - 12 + LOUD_K * P.loud, 0.6);
@@ -356,21 +364,21 @@ export function scrapBoom(kind: string, layer: string, r: D.Rng, sr0: number): R
 }
 
 // ----------------------------------------------------------------------------------------------- handling foley
-type Recipe = (d: Buf, sr: number, r: D.Rng, S: number, M: number, surf: string) => void;
+export type Recipe = (d: Buf, sr: number, r: D.Rng, S: number, M: number, surf: string) => void;
 
 /** a hand rummaging for loose items: palm, then the items knocking together */
-function grabOf(d: Buf, sr: number, r: D.Rng, f: number, ratios: number[], tau: number, count: number, amp: number) {
+export function grabOf(d: Buf, sr: number, r: D.Rng, f: number, ratios: number[], tau: number, count: number, amp: number) {
   cloth(d, sr, r, 0, 0.14, 0.5);
   for (let i = 0; i < count; i++) hit(d, sr, r, 0.04 + r.next() * 0.12, f * r.jit(0.2), ratios, tau, amp * r.range(0.4, 1), 0.85);
 }
 /** pressurised gas leaving a small orifice */
-function hiss(d: Buf, sr: number, r: D.Rng, at: number, dur: number, f0: number, f1: number, amp: number) {
+export function hiss(d: Buf, sr: number, r: D.Rng, at: number, dur: number, f0: number, f1: number, amp: number) {
   const n = D.secs(dur + 0.05, sr);
   const x = D.bqSweep(D.envAHD(D.white(n, r), sr, 0, 0.005, dur * 0.5, dur * 0.3), 'bp', f0, f1, 1.2, sr, D.secs(dur, sr));
   put(d, x, amp, at, sr);
 }
 /** a projectile landing on a surface, by what that surface is */
-function landing(d: Buf, sr: number, r: D.Rng, surf: string, f: number, amp: number) {
+export function landing(d: Buf, sr: number, r: D.Rng, surf: string, f: number, amp: number) {
   if (surf === 'dirt') { thud(d, sr, r, 0, 160 * r.jit(0.1), 0.03, amp); return; }
   hit(d, sr, r, 0, f * r.jit(0.08), surf === 'metal' ? plate : sheet, surf === 'metal' ? 0.05 : 0.012, amp * 0.7, 0.85);
   thud(d, sr, r, 0, 230 * r.jit(0.1), 0.02, amp * 0.6);

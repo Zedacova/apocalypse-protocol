@@ -62,7 +62,15 @@ const SCRAP_FLASH: Record<string, [number, number]> = {
   pipecannon: [0xff9a40, 9], bottlerocket: [0xffa040, 4], shock: [0x80b0ff, 5], doublebarrel: [0xffa850, 9], scraprevolver: [0xffb060, 6],
 };
 /** what a scrap projectile sounds like when it lands (bottle rockets explode instead) */
-const PIMPACT_SOUND: Record<string, string> = { junk: 'impJunk', stone: 'impStone', coconut: 'impCoconut', harpoon: 'impHarpoon', paint: 'impPaint' };
+const PIMPACT_SOUND: Record<string, string> = { junk: 'impJunk', stone: 'impStone', coconut: 'impCoconut', harpoon: 'impHarpoon', paint: 'impPaint', acid: 'impAcid', ricochet: 'impRicochet' };
+/** a projectile impact's sound, by kind and by what it hit (0 wall, 1 body, 2 floor, 3 the gas canister blowing) */
+function pimpactSound(kind: string, hit: number): string | undefined {
+  if (kind === 'gas') return hit === 3 ? 'gasRelease' : 'impCanister';
+  if (kind === 'saw') return hit === 1 ? 'sawCut' : 'impSaw';
+  return PIMPACT_SOUND[kind];
+}
+/** hitscan machines that strike a sound of their own where their round lands in the world */
+const HITSCAN_IMPACT: Record<string, string> = { nailer: 'impNail', dartgun: 'impDart', nailgun: 'impNailgun', railgun: 'impRail' };
 const isRevolver = (id: string | undefined) => !!id && (REVOLVER_IDS as readonly string[]).includes(id);
 const tmpN = new THREE.Vector3();
 
@@ -483,10 +491,11 @@ export class Game {
             if (!fl) this.lights.flash(ox, oy, oz, 0xffb060, def?.suppressed ? 1.2 : 6, 7, 0.06);
             else if (fl[1] > 0) this.lights.flash(ox, oy, oz, fl[0], fl[1], 6, 0.06);
           }
+          // nails, darts and slugs strike their own sound where they land
+          const hs = HITSCAN_IMPACT[ev.w];
+          if (hs) for (let k = 0; k + 3 < ev.ends.length; k += 4) if (ev.ends[k + 3] === 0) audio.impact(hs, { x: ev.ends[k], y: ev.ends[k + 1], z: ev.ends[k + 2] }, true);
           if (def?.family === 'scrap') {
             this.scrapFx.hitscan(ev.w, ox, oy, oz, ev.ends);
-            // nails and darts strike their own sound where they land
-            if (ev.w === 'nailer' || ev.w === 'dartgun') for (let k = 0; k + 3 < ev.ends.length; k += 4) if (ev.ends[k + 3] === 0) audio.impact(ev.w === 'nailer' ? 'impNail' : 'impDart', { x: ev.ends[k], y: ev.ends[k + 1], z: ev.ends[k + 2] }, true);
             // the shocker draws its own arc instead of a tracer; the air guns leave no streak of fire
             if (ev.w === 'shock' || ev.w === 'dartgun' || ev.w === 'nailer') break;
           }
@@ -502,8 +511,8 @@ export class Game {
           break;
         case 'pimpact': {
           this.scrapFx.impact(ev.k, ev.x, ev.y, ev.z, ev.nx, ev.ny, ev.nz, ev.hit, ev.v, ev.dx, ev.dy, ev.dz);
-          const snd = PIMPACT_SOUND[PROJ_KINDS[ev.k]];
-          if (snd) audio.impact(snd, { x: ev.x, y: ev.y, z: ev.z }, ev.hit !== 1);
+          const snd = pimpactSound(PROJ_KINDS[ev.k], ev.hit);
+          if (snd) audio.impact(snd, { x: ev.x, y: ev.y, z: ev.z }, ev.hit === 0 || ev.hit === 2);
           break;
         }
         case 'zap':
@@ -606,6 +615,10 @@ export class Game {
           this.addShake((0.15 + ev.r * 0.06) * (ev.k === 'bottle' ? 0.4 : 1), ev.x, ev.z);
           break;
         }
+        case 'charge':
+          // another player's coils charging (the local player hears their own through labHold)
+          if (ev.p !== me) audio.labCharge('p' + ev.p, ev.on, WEAPONS.railgun.charge?.time ?? 0.7);
+          break;
         case 'arc':
           this.fx.arc(ev.pts);
           if (ev.pts.length >= 3) audio.zap({ x: ev.pts[0], y: ev.pts[1], z: ev.pts[2] }, 0.7);

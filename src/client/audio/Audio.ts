@@ -20,13 +20,16 @@ import { music } from './Music';
 import { SoundBank } from './bank';
 import { VARIANTS, isAutoWeapon } from './synth';
 import { SCRAP_FLOOR, SCRAP_IMPACTS } from './scrapSynth';
+import { LAB_FLOOR, LAB_IMPACTS, LAB_LOOPS } from './labSynth';
 import { SCRAP_MARKS } from '../scrapMarks';
 import { handling, shotProfile } from './weaponProfiles';
 import { cueEvents, cycleScript, dryEvent, foleySize, reloadScript, weaponFoley } from './foleyMap';
 
 type Vec = { x: number; y: number; z: number };
 /** foley events that land on the floor: baked per surface */
-const FLOOR_EVENTS = new Set(['magDropP', 'magDropS', 'casesFall', 'casePistol', 'caseHull', ...SCRAP_FLOOR]);
+const FLOOR_EVENTS = new Set(['magDropP', 'magDropS', 'casesFall', 'casePistol', 'caseHull', ...SCRAP_FLOOR, ...LAB_FLOOR]);
+/** impacts with per-surface variants */
+const IMPACT_FLOOR = new Set([...SCRAP_FLOOR, ...LAB_FLOOR]);
 
 export type EnvKind = 'small' | 'room' | 'corridor' | 'tunnel' | 'hall' | 'outdoor';
 /** What the audio needs to know about the world (provided by the game once the map is built). */
@@ -77,6 +80,16 @@ interface PlayOpts {
   when?: number;
 }
 interface Pending { t: number; owner: string; weapon: string; cue: string; pos: Vec | null }
+/**
+ * A held loop (flame, spray, motor, rotor, coil charge): kept alive by being asked for again before `until`, faded
+ * out once it lapses. World loops (other players) follow their owner and the propagation like any source.
+ */
+interface LoopVoice {
+  src: AudioBufferSourceNode; g: GainNode; nodes: AudioNode[]; lp: BiquadFilterNode | null; pan: PannerNode | null;
+  owner: string; until: number; level: number; rate: number; pos: Vec | null;
+  /** a rising pitch (the coils charging): rate goes `rise[0]` → `rise[1]` over `rise[3]` s from `rise[2]` */
+  rise: [number, number, number, number] | null;
+}
 
 const dist = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -225,6 +238,7 @@ export class Audio {
       if (e !== this.envNow || this.envStale) this.setEnv(e);
     }
     if (this.live.length > 64) this.reap(now);
+    if (this.loops.size) this.tickLoops(now);
   }
 
   /** Cross-fade the reverb to another space's impulse. */
@@ -381,11 +395,14 @@ export class Audio {
       }
     }
     // the scrap line's impacts (per surface where it matters) and the bottle rocket's burst
-    for (const ev of SCRAP_IMPACTS[id] ?? []) for (let v = 0; v < VARIANTS.foley; v++) {
-      if (SCRAP_FLOOR.has(ev)) for (const surf of ['concrete', 'metal', 'dirt']) keys.push(this.foleyKey(ev, 'medium', v, true, surf));
+    for (const ev of [...SCRAP_IMPACTS[id] ?? [], ...LAB_IMPACTS[id] ?? []]) for (let v = 0; v < VARIANTS.foley; v++) {
+      if (IMPACT_FLOOR.has(ev)) for (const surf of ['concrete', 'metal', 'dirt']) keys.push(this.foleyKey(ev, 'medium', v, true, surf));
       else keys.push(this.foleyKey(ev, 'medium', v, false));
     }
     if (id === 'bottlerocket') for (let v = 0; v < VARIANTS.boom; v++) keys.push(`boom/bottle/near/${v}`, `boom/bottle/dist/${v}`);
+    if (id === 'ricochet') for (let v = 0; v < VARIANTS.boom; v++) keys.push(`boom/ricochet/near/${v}`, `boom/ricochet/dist/${v}`);
+    // the experimental line's held loops (flame, spray, rotor, coil charge, saw motor)
+    for (const l of LAB_LOOPS[id] ?? []) keys.push(`loop/${l}`);
     for (let v = 0; v < VARIANTS.tp; v++) keys.push(`shot/${id}/tp/${v}`);
     if (shotProfile(id).crack > 0.3) for (let v = 0; v < VARIANTS.crack; v++) keys.push(`shot/${id}/crack/${v}`);
     for (let v = 0; v < VARIANTS.dist; v++) keys.push(`shot/${id}/dist/${v}`);
@@ -412,7 +429,9 @@ export class Audio {
       const m = ENV_MIX[this.envNow];
       const layers: Layer[] = [{ buf, gain: 1 }];
       if (tier > 0) layers.push({ buf: this.bank.need(`foley/tierZap/medium/${this.variant('tier', VARIANTS.foley)}`), gain: 0.25 + 0.12 * tier, delay: 0.004 });
-      this.play({ layers, gain: 0.95 * this.jit(0.07), rate, send: m.fp * (0.7 + 0.35 * P.power), owner: 'me', prio: 100, kind: 'shot', bus: this.fpBus });
+      // a stream's spurts ride on its held loop: each one is a pulse in it, not a report of its own
+      const pulse = def?.stream ? 0.5 : 1;
+      this.play({ layers, gain: 0.95 * pulse * this.jit(0.07), rate, send: m.fp * (0.7 + 0.35 * P.power), owner: 'me', prio: 100, kind: 'shot', bus: this.fpBus });
       // the burst tail rings out only once the trigger is released (next shot cancels it)
       if (isAutoWeapon(weapon) && def) {
         if (this.fpTail) { try { this.fpTail.stop(); } catch { /* ended */ } this.fpTail = null; }
@@ -429,7 +448,7 @@ export class Audio {
         }
       }
       // the shooter's own report masks the world for an instant (keeps their gun clear and punchy)
-      this.duck(0.18 + 0.12 * Math.min(1.5, P.power), 0.09);
+      this.duck((0.18 + 0.12 * Math.min(1.5, P.power)) * (def?.stream ? 0.35 : 1), 0.09);
       return;
     }
     // ----------------------------------------------- third person
@@ -468,6 +487,13 @@ export class Audio {
       if (cb) layers.push({ buf: cb, gain: crack, delay: 0 });
     }
     this.last3p = { d, blocked, near, far, crack, lp, env: srcEnv };
+    // the experimental machines that keep sounding between shots: their loop follows the shooter
+    if (def?.family === 'lab' && d < 45) {
+      if (weapon === 'incinerator') this.loop(owner, 'flame', 0.8, 1, pos, 0.22);
+      else if (weapon === 'acid') this.loop(owner, 'acid', 0.6, 1, pos, 0.22);
+      else if (weapon === 'nailgun') this.loop(owner, 'rotor', 0.5, 1.15, pos, 0.2);
+      else if (weapon === 'railgun') this.loop(owner, 'charge', 0, 1, pos); // the shot ends the charge
+    }
     if (!layers.length) return;
     // density: with many reports already ringing each new one comes in a little lower (sum stays controlled)
     const ringing = this.live.filter((v) => v.kind === 'shot' && v.owner !== 'me' && v.end > now).length;
@@ -545,7 +571,116 @@ export class Audio {
 
   /** Dry fire: hammer, striker or bolt on an empty chamber. */
   /** Experimental line, called every frame while one is held: trigger, coil charge, drum spin, stream (loops). */
-  labHold(_weapon: string, _held: boolean, _charge: number, _spin: number, _stream: boolean) { /* see labLoops */ }
+  labHold(weapon: string, held: boolean, charge: number, spin: number, stream: boolean) {
+    if (!this.ctx || !this.bank) return;
+    const now = this.ctx.currentTime;
+    const dt = Math.min(0.1, Math.max(0, now - this.labT));
+    this.labT = now;
+    switch (weapon) {
+      case 'acid':
+        this.loop('me', 'acid', stream ? 0.5 : 0, 1, null);
+        this.loop('me', 'bubbling', stream ? 0.06 : 0.11, 1, null, 0.3); // the tank, always bubbling a little
+        break;
+      case 'incinerator': {
+        // the regulator never holds the pressure quite still: a slow random walk of the flame's pitch and level
+        this.press = Math.max(-1, Math.min(1, this.press + (Math.random() - 0.5) * dt * 6));
+        this.loop('me', 'flame', stream ? 0.7 * (1 + 0.15 * this.press) : 0, 1 + 0.06 * this.press, null);
+        this.loop('me', 'pilot', stream ? 0.04 : 0.13, 1, null, 0.3);
+        break;
+      }
+      case 'nailgun': this.loop('me', 'rotor', spin > 0.02 ? 0.12 + 0.36 * spin : 0, 0.45 + 0.75 * spin, null); break;
+      case 'railgun': this.loop('me', 'charge', charge > 0 ? 0.14 + 0.36 * charge : 0, 0.5 + 1.1 * charge, null); break;
+      case 'sawlauncher': {
+        // the motor idles while the machine is up and screams up on the trigger
+        this.rev += ((held ? 1 : 0) - this.rev) * Math.min(1, dt * (held ? 5 : 2.5));
+        this.loop('me', 'saw', 0.09 + 0.3 * this.rev, 0.62 + 0.62 * this.rev, null);
+        break;
+      }
+    }
+  }
+  private labT = 0;
+  private press = 0;
+  private rev = 0;
+
+  /** Another player's coils charging (positional whine rising with the charge) or let go. */
+  labCharge(owner: string, on: boolean, time: number) {
+    if (!this.ctx || !this.bank) return;
+    const pos = this.sourcePos?.(owner) ?? null;
+    if (!pos) return;
+    if (!on) { this.loop(owner, 'charge', 0, 1, pos); return; }
+    this.loop(owner, 'charge', 0.45, 0.5, pos, time + 0.6);
+    const v = this.loops.get(owner + '|charge');
+    if (v) v.rise = [0.5, 1.6, this.ctx.currentTime, time];
+  }
+
+  private loops = new Map<string, LoopVoice>();
+  /**
+   * Hold a loop at `level` / `rate` for `hold` s more (call again to keep it); level 0 lets it go. `pos` null: the
+   * local player's own machine (first person); otherwise a positioned, occluded world source.
+   */
+  private loop(owner: string, name: string, level: number, rate: number, pos: Vec | null, hold = 0.15) {
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    const key = owner + '|' + name;
+    let v = this.loops.get(key);
+    if (level <= 0.001) { if (v) v.until = 0; return; }
+    if (!v) {
+      // the budget: a handful of loops at most; another player's never displaces the local one
+      if (this.loops.size >= (this.lowPower ? 4 : 7) && owner !== 'me') return;
+      const buf = this.bank!.get(`loop/${name}`);
+      if (!buf) return; // prewarmed with the weapon; skip the instant it is still baking
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      const g = ctx.createGain(); g.gain.value = 0;
+      src.connect(g);
+      const nodes: AudioNode[] = [g];
+      let tail: AudioNode = g, lp: BiquadFilterNode | null = null, pan: PannerNode | null = null;
+      if (pos) {
+        lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.5; lp.frequency.value = 16000;
+        pan = ctx.createPanner();
+        pan.panningModel = this.lowPower ? 'equalpower' : 'HRTF';
+        pan.distanceModel = 'linear'; pan.rolloffFactor = 0; pan.refDistance = 1; pan.maxDistance = 10000;
+        tail.connect(lp).connect(pan); tail = pan; nodes.push(lp, pan);
+      }
+      tail.connect(pos ? this.worldBus : this.fpBus);
+      const send = ctx.createGain(); send.gain.value = (pos ? 0.3 : 0.2) * ENV_MIX[this.envNow][pos ? 'world' : 'fp'];
+      tail.connect(send).connect(this.revIn); nodes.push(send);
+      src.start(now, Math.random() * buf.duration);
+      v = { src, g, nodes, lp, pan, owner, until: 0, level, rate, pos, rise: null };
+      this.loops.set(key, v);
+    }
+    v.until = now + hold; v.level = level; v.rate = rate; v.pos = pos;
+    this.steerLoop(v, now);
+  }
+  private steerLoop(v: LoopVoice, now: number) {
+    let gain = v.level, rate = v.rate;
+    if (v.rise) rate = v.rise[0] + (v.rise[1] - v.rise[0]) * clamp01((now - v.rise[2]) / v.rise[3]);
+    if (v.pos && v.pan && v.lp) {
+      const p = this.path(v.pos, 0, 2);
+      gain *= Math.pow(2 / Math.max(2, p.d), 1.05) * (p.blocked ? 0.35 : 1);
+      v.lp.frequency.setTargetAtTime(p.lp, now, 0.05);
+      v.pan.positionX.setTargetAtTime(v.pos.x, now, 0.03); v.pan.positionY.setTargetAtTime(v.pos.y, now, 0.03); v.pan.positionZ.setTargetAtTime(v.pos.z, now, 0.03);
+    }
+    v.g.gain.setTargetAtTime(gain, now, 0.035);
+    v.src.playbackRate.setTargetAtTime(rate, now, 0.06);
+  }
+  /** Per tick: lapsed loops fade out and are freed; world loops follow their owner. */
+  private tickLoops(now: number) {
+    for (const [key, v] of this.loops) {
+      if (now > v.until) {
+        v.g.gain.cancelScheduledValues(now);
+        v.g.gain.setTargetAtTime(0, now, 0.05);
+        try { v.src.stop(now + 0.35); } catch { /* stopped */ }
+        const nodes = v.nodes, src = v.src;
+        src.onended = () => { src.disconnect(); for (const n of nodes) n.disconnect(); };
+        this.loops.delete(key);
+      } else if (v.owner !== 'me') {
+        v.pos = this.sourcePos?.(v.owner) ?? v.pos;
+        this.steerLoop(v, now);
+      } else if (v.rise) this.steerLoop(v, now);
+    }
+  }
+  /** Loops playing right now (diagnostics / tests). */
+  get activeLoops() { return [...this.loops.keys()]; }
 
   empty(weapon = '') {
     if (!this.ctx || !this.bank) return;
@@ -576,7 +711,7 @@ export class Audio {
    */
   impact(ev: string, pos: Vec, floor: boolean) {
     if (!this.ctx || !this.bank) return;
-    floor = floor && SCRAP_FLOOR.has(ev);
+    floor = floor && IMPACT_FLOOR.has(ev);
     const now = this.ctx.currentTime;
     const { d, blocked, lp, srcEnv } = this.path(pos, 0.3, 2);
     if (d > 32) return;
@@ -598,7 +733,7 @@ export class Audio {
   /** Explosion: near blast / distant rumble crossfade, occluded and reverberated like a shot. */
   explosion(pos: Vec | null, size: number, kind = '') {
     if (!this.ctx || !this.bank) return;
-    const s = kind === 'rocket' ? 'rocket' : kind === 'bottle' ? 'bottle' : size >= 7 ? 'big' : 'gren';
+    const s = kind === 'rocket' ? 'rocket' : kind === 'bottle' ? 'bottle' : kind === 'ricochet' ? 'ricochet' : size >= 7 ? 'big' : 'gren';
     const plasma = kind === 'plasma';
     const rate = (plasma ? 1.45 : 1) * this.jit(0.03);
     const v = this.variant('boom' + s, VARIANTS.boom);

@@ -8,7 +8,9 @@ export type ShotClass =
   | 'pistol' | 'revolver' | 'smg' | 'rifle' | 'battle' | 'repeater' | 'sniper' | 'antimat'
   | 'shotgun' | 'lmg' | 'gl' | 'rocket' | 'plasma' | 'arc'
   /** scrap line: each weapon has its own physical recipe (audio/scrapSynth.ts) */
-  | 'scrap';
+  | 'scrap'
+  /** experimental line: each machine has its own physical recipe (audio/labSynth.ts) */
+  | 'lab';
 
 /**
  * Action noise heard by the shooter right after the report:
@@ -127,6 +129,16 @@ export const SHOT_PROFILE: Record<string, ShotProfile> = {
   harpoon: P('scrap', { power: 0.55, body: 74, crack: 0, loud: -2.5, size: 'heavy' }),
   paint: P('scrap', { power: 0.35, body: 190, crack: 0, loud: -3.5, size: 'medium' }),
   doublebarrel: P('shotgun', { power: 1.1, body: 80, bark: 1050, bright: 0.92, crack: 0, bullet: 0.3, mech: 'manual', tail: 0.75, roll: 0.25, loud: 2.0, size: 'medium' }),
+  // ------------------------------------------------------------------ experimental line (uncommon wall buys): no powder,
+  // power is the weight of the machine's own report; the continuous parts (flame, spray, motors, charge) are loops
+  acid: P('lab', { power: 0.35, body: 140, crack: 0, loud: -3, size: 'heavy' }),
+  nailgun: P('lab', { power: 0.5, body: 190, crack: 0, loud: -1.5, size: 'heavy' }),
+  incinerator: P('lab', { power: 0.6, body: 80, crack: 0, loud: -1.5, size: 'heavy' }),
+  railgun: P('lab', { power: 1.4, body: 60, crack: 0, roll: 0.3, loud: 2.2, size: 'heavy' }),
+  gaslauncher: P('lab', { power: 0.8, body: 105, crack: 0, loud: -0.5, size: 'heavy' }),
+  ricochet: P('lab', { power: 0.5, body: 210, crack: 0, loud: -2, size: 'medium' }),
+  sonic: P('lab', { power: 1.0, body: 50, crack: 0, loud: 1, size: 'heavy' }),
+  sawlauncher: P('lab', { power: 0.7, body: 175, crack: 0, loud: 0, size: 'heavy' }),
   scraprevolver: P('revolver', { power: 0.88, body: 132, bark: 1900, bright: 0.9, crack: 0.05, bullet: 0.26, gap: 1, mech: 'cylinder', mechT: 65, mechGain: 0.35, steel: 0.82, tail: 0.85, roll: 0.12, loud: 0.5, size: 'light' }),
 };
 
@@ -147,6 +159,8 @@ export const HANDLING: Record<string, HandlingKind> = {
   viper: 'smg', hush: 'smg', tempest: 'smg', thompson: 'smg',
   junk: 'scrap', sling: 'scrap', nailer: 'scrap', coconut: 'scrap', pipecannon: 'scrap', bottlerocket: 'scrap',
   dartgun: 'scrap', shock: 'scrap', harpoon: 'scrap', paint: 'scrap', doublebarrel: 'scrap', scraprevolver: 'revolver',
+  // the experimental line plays its own cue tables too (foleyMap LAB_CUES, scrapMarks)
+  acid: 'scrap', nailgun: 'scrap', incinerator: 'scrap', railgun: 'scrap', gaslauncher: 'scrap', ricochet: 'scrap', sonic: 'scrap', sawlauncher: 'scrap',
 };
 export const handling = (id: string): HandlingKind => HANDLING[id] ?? 'rifle';
 

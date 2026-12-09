@@ -5,7 +5,8 @@
  *
  *   shot/<weapon>/<fp|tail|tp|crack|dist>/<variant>
  *   foley/<event>/<light|medium|heavy|huge>/<variant>[/<surface>]
- *   boom/<gren|rocket|big>/<near|dist>/<variant>
+ *   boom/<gren|rocket|big|bottle|ricochet>/<near|dist>/<variant>
+ *   loop/<flame|pilot|acid|bubbling|rotor|charge|saw>   (seamless loops of the experimental line)
  *   ir/<small|room|corridor|tunnel|hall|outdoor>
  */
 import * as D from './dsp';
@@ -14,6 +15,7 @@ import { WEAPONS } from '../../shared/weapons';
 
 import { type Buf, type Rendered, DIST_SR, DIST_TARGET, FP_TARGET, LOUD_K, TP_TARGET, brass, cloth, hit, level, master, rattle, rub, spring, stereoize, thud } from './prims';
 import { SCRAP_FOLEY, scrapBoom, scrapExtra, scrapShot } from './scrapSynth';
+import { LAB_FOLEY, labBoom, labLoop, labShot } from './labSynth';
 
 export { DIST_SR, VARIANTS, level, type Rendered } from './prims';
 
@@ -25,6 +27,7 @@ export function render(key: string, sr: number): Rendered {
     case 'foley': return renderFoley(k[1], (k[2] as FoleySize) || 'medium', k[4] ?? 'concrete', rng, sr);
     case 'boom': return renderBoom(k[1], k[2], rng, sr);
     case 'ir': return renderIR(k[1], rng, sr);
+    case 'loop': return labLoop(k[1], sr);
   }
   return { sr, ch: [new Float32Array(16)] };
 }
@@ -35,6 +38,7 @@ export const isAutoWeapon = (id: string) => !!WEAPONS[id]?.auto && (WEAPONS[id]?
 function renderShot(id: string, layer: string, rng: D.Rng, sr: number): Rendered {
   const P = shotProfile(id);
   if (P.cls === 'scrap') return scrapShot(id, P, layer, rng, sr) ?? gun(id, P, layer === 'fp', rng, sr);
+  if (P.cls === 'lab') return labShot(id, P, layer, rng, sr) ?? gun(id, P, layer === 'fp', rng, sr);
   if (P.cls === 'rocket') return rocket(P, layer, rng, sr);
   if (P.cls === 'plasma') return plasma(P, layer, rng, sr);
   if (P.cls === 'arc') return arc(P, layer, rng, sr);
@@ -469,7 +473,7 @@ function arc(P: ShotProfile, layer: string, rng: D.Rng, sr0: number): Rendered {
 
 // =============================================================================================== explosions
 function renderBoom(size: string, layer: string, rng: D.Rng, sr0: number): Rendered {
-  const own = scrapBoom(size, layer, rng, sr0);
+  const own = scrapBoom(size, layer, rng, sr0) ?? labBoom(size, layer, rng, sr0);
   if (own) return own;
   const far = layer === 'dist';
   const sr = far ? DIST_SR : sr0;
@@ -596,6 +600,8 @@ export const FOLEY: Record<string, [number, number, Recipe]> = {
   link: [0.2, 0.2, (d, sr, r, _S, _M, s) => { hit(d, sr, r, 0, 3200 * r.jit(0.1), bar, s === 'dirt' ? 0.003 : 0.012, 1); if (s !== 'dirt') hit(d, sr, r, 0.05, 3500, bar, 0.01, 0.4); }],
   // the scrap line's own handling, dry fire, equip and impact events
   ...SCRAP_FOLEY,
+  // and the experimental line's
+  ...LAB_FOLEY,
 };
 
 /** A brass case hitting the floor: bright ring, a couple of smaller bounces, a roll. */

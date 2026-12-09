@@ -190,8 +190,6 @@ export type GameEvent =
   | { e: 'vent'; id: number; x: number; z: number; out: boolean }
   | { e: 'melee'; p: number; hit: boolean }
   | { e: 'throw'; p: number }
-  /** a reload was accepted and starts (once per reload; weapons that never reload never send it) */
-  | { e: 'reload'; p: number }
   | { e: 'pick'; p: number; up: string }
   | { e: 'msg'; text: string; p?: number }
   | { e: 'over' }

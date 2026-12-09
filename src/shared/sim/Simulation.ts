@@ -248,7 +248,6 @@ export class Simulation {
     const t = this.reloadTime(p, def, w.mag);
     p.reloadStart = this.time;
     p.reloadUntil = this.time + t;
-    this.events.push({ e: 'reload', p: p.id });
   }
 
   reloadTime(p: SimPlayer, def: WeaponDef, mag: number): number {

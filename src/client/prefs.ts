@@ -9,7 +9,6 @@ export interface UserPrefs {
   music: number; // 0..1 (ambience and music stingers)
   soundtrack: number; // 0..1 music tracks (menu and rounds)
   soundtrackMuted: boolean;
-  voices: number; // 0..1 survivors' shouted lines (0 = off)
   quality: number; // 0 low, 1 medium, 2 high
   invertY: boolean;
   toggleAds: boolean;
@@ -22,7 +21,7 @@ const KEY = 'apocalypse-protocol.prefs.v1';
 const REC = 'apocalypse-protocol.records.v1';
 
 export const DEFAULT_PREFS: UserPrefs = {
-  name: 'Sobrevivente', character: 'vega', sensitivity: 1, fov: 80, volume: 0.8, music: 0.6, soundtrack: 0.7, soundtrackMuted: false, voices: 1, quality: 1, invertY: false, toggleAds: false, showFps: false,
+  name: 'Sobrevivente', character: 'vega', sensitivity: 1, fov: 80, volume: 0.8, music: 0.6, soundtrack: 0.7, soundtrackMuted: false, quality: 1, invertY: false, toggleAds: false, showFps: false,
 };
 
 function clamp(v: unknown, lo: number, hi: number, def: number) {
@@ -40,7 +39,6 @@ export function sanitizePrefs(raw: Partial<UserPrefs> | null | undefined): UserP
     music: clamp(r.music, 0, 1, 0.6),
     soundtrack: clamp(r.soundtrack, 0, 1, DEFAULT_PREFS.soundtrack),
     soundtrackMuted: !!r.soundtrackMuted,
-    voices: clamp(r.voices, 0, 1, DEFAULT_PREFS.voices),
     quality: Math.round(clamp(r.quality, 0, 2, 1)),
     invertY: !!r.invertY,
     toggleAds: !!r.toggleAds,

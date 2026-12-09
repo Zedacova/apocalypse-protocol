@@ -5,7 +5,7 @@ import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
 import { zombieDance } from '../../shared/dances';
 import type { MapData } from '../../shared/mapgen';
 import {
-  EF_CRAWLING, EF_LIMP, EF_MARKED, EF_PHASE2, EF_PHASE3, EF_RUNNER, ES_ATTACK, ES_CHARGE, ES_FALL, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER,
+  EF_CRAWLING, EF_LIMP, EF_MARKED, EF_PAINT, EF_PAINT_SHIFT, EF_SHOCK, PAINT_COLORS, EF_PHASE2, EF_PHASE3, EF_RUNNER, ES_ATTACK, ES_CHARGE, ES_FALL, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER,
   ES_THROW, ES_VENT, FALL_CRAWL,
 } from '../../shared/protocol';
 import { Rng } from '../../shared/rng';
@@ -14,6 +14,7 @@ import type { Effects } from './effects';
 import { BoneDecals, GoreMeshes, LimbPieces, W_GASH, W_HOLE, W_SOAK, W_WOUND, projectWound } from './gore';
 import type { Materials } from './materials';
 import { Ragdoll, joint, partLayout, resetPose, rigFromClone, type JointName, type PartLayout, type Rig, type RigDims } from './rig';
+import { CreatureCoats } from './coats';
 import { MarkOutlines } from './outline';
 import { danceClip, poseDance } from './dance';
 import { buildZombie, type ZombieSpec } from './zombieModel';
@@ -85,6 +86,9 @@ export class EnemyViews {
   private gore: GoreMeshes;
   /** outlines of the last zombies of the round */
   readonly marks = new MarkOutlines();
+  /** paint and stun-gun shells of the scrap line */
+  readonly coats = new CreatureCoats();
+  private coatTime = 0;
   private splatBudget = 0;
   onGrowl: ((v: { id: number; type: number; x: number; y: number; z: number }) => void) | null = null;
 
@@ -105,7 +109,7 @@ export class EnemyViews {
     this.decals = new BoneDecals(M.wounds);
     this.pieces = new LimbPieces(world, fx, this.decals);
     this.gore = new GoreMeshes(M);
-    this.group.add(this.decals.mesh, this.pieces.group, this.marks.group);
+    this.group.add(this.decals.mesh, this.pieces.group, this.marks.group, this.coats.group);
   }
 
   // ------------------------------------------------------------------ models
@@ -316,6 +320,22 @@ export class EnemyViews {
     this.group.updateMatrixWorld(true);
     this.decals.update();
     for (const v of this.views.values()) this.marks.update(v.id, v.meshes, v.root, (v.flags & EF_MARKED) !== 0);
+    this.coatTime += dt;
+    this.coats.tick(this.coatTime);
+    for (const v of this.views.values()) {
+      this.coats.update(v.id, v.meshes, v.root, v.flags);
+      // the stun gun's charge spits sparks off the creature now and then
+      if ((v.flags & EF_SHOCK) !== 0 && v.root.visible && Math.random() < dt * 9) {
+        const p = v.root.position;
+        this.fx.sparks(p.x + (Math.random() - 0.5) * 0.5, p.y + 0.4 + Math.random() * 1.2, p.z + (Math.random() - 0.5) * 0.5, 2 + Math.floor(Math.random() * 3), [0.45, 0.7, 1.4], 3.5);
+      }
+      // fresh paint drips off
+      if ((v.flags & EF_PAINT) !== 0 && v.root.visible && Math.random() < dt * 4) {
+        const c = new THREE.Color(PAINT_COLORS[(v.flags >> EF_PAINT_SHIFT) & 3]);
+        const p = v.root.position;
+        this.fx.alpha.spawn({ x: p.x + (Math.random() - 0.5) * 0.4, y: p.y + 0.6 + Math.random() * 0.9, z: p.z + (Math.random() - 0.5) * 0.4, vy: -0.5, max: 0.7, size: 0.035, r: c.r, g: c.g, b: c.b, a: 0.9, grav: 9, collide: true });
+      }
+    }
   }
 
   private create(id: number, type: EnemyType, x: number, z: number, state: number, variant: number): View {
@@ -349,6 +369,7 @@ export class EnemyViews {
 
   private disposeView(v: View) {
     this.marks.remove(v.id);
+    this.coats.remove(v.id);
     v.root.removeFromParent();
     v.shadow.removeFromParent();
   }
@@ -928,6 +949,7 @@ export class EnemyViews {
     if (!v) return;
     this.views.delete(id);
     this.marks.remove(id);
+    this.coats.remove(id);
     v.shadow.removeFromParent();
     v.root.updateMatrixWorld(true);
     const l = Math.hypot(ix, iy, iz) || 1;

@@ -1,0 +1,149 @@
+import * as THREE from 'three';
+import { EF_PAINT, EF_PAINT_SHIFT, EF_SHOCK, PAINT_COLORS } from '../../shared/protocol';
+
+/**
+ * What the scrap line leaves on a creature, drawn as a thin shell over its body parts (the same twin-mesh
+ * technique as the round's last-zombie outline: the twins copy the part's world matrix, so severed limbs and
+ * ragdolls never carry it away):
+ *
+ *   paint  — splotches of the capsule's colour, blotchy and wet, fixed to the body (object-space noise), with
+ *            runs dripping down;
+ *   shock  — a flickering blue sheen crawling over the skin while the stun gun's charge slows it down.
+ *
+ * One material per paint colour plus one for the shock: a handful of draw calls at most, and only for the
+ * creatures carrying it.
+ */
+
+const NOISE = /* glsl */ `
+  float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float n3(vec3 x) {
+    vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }`;
+
+function paintMaterial(color: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(color) } },
+    vertexShader: /* glsl */ `
+      varying vec3 vObj; varying vec3 vN; varying vec3 vW;
+      void main() {
+        vObj = position;
+        vN = normalize(normalMatrix * normal);
+        vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz;
+        float gate = smoothstep(0.02, 0.2, length(modelMatrix[0].xyz));
+        gl_Position = projectionMatrix * viewMatrix * vec4(w.xyz + normalize(mat3(modelMatrix) * normal) * 0.006 * gate, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor; varying vec3 vObj; varying vec3 vN; varying vec3 vW;
+      ${NOISE}
+      void main() {
+        // big splats, their ragged edges, and runs dripping down the body (stretched along world Y)
+        float s = n3(vObj * 7.0) * 0.65 + n3(vObj * 19.0) * 0.35;
+        float run = n3(vec3(vW.x * 26.0, vW.y * 3.0, vW.z * 26.0));
+        float a = smoothstep(0.5, 0.56, s) + smoothstep(0.72, 0.78, run) * 0.8;
+        if (a < 0.5) discard;
+        // wet: a soft highlight towards the viewer, the paint darker where it pools
+        float lit = 0.55 + 0.45 * clamp(vN.z, 0.0, 1.0);
+        vec3 c = uColor * lit * (0.85 + 0.3 * s) + vec3(pow(clamp(vN.z, 0.0, 1.0), 14.0) * 0.35);
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+}
+
+function shockMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: /* glsl */ `
+      varying vec3 vObj; varying vec3 vN;
+      void main() {
+        vObj = position; vN = normalize(normalMatrix * normal);
+        float gate = smoothstep(0.02, 0.2, length(modelMatrix[0].xyz));
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * viewMatrix * vec4(w.xyz + normalize(mat3(modelMatrix) * normal) * 0.012 * gate, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uTime; varying vec3 vObj; varying vec3 vN;
+      ${NOISE}
+      void main() {
+        // thin bright filaments crawling over the skin (a moving ridge of noise), brighter at the silhouette
+        float t = floor(uTime * 24.0);
+        float n = n3(vObj * 11.0 + vec3(t * 0.37, t * 0.61, t * 0.23));
+        float vein = 1.0 - abs(n - 0.5) * 2.0;
+        float f = pow(1.0 - clamp(abs(vN.z), 0.0, 1.0), 2.0);
+        float a = pow(vein, 9.0) * 1.6 + f * 0.35;
+        a *= 0.6 + 0.4 * fract(sin(t * 12.9898) * 43758.5453);
+        gl_FragColor = vec4(vec3(0.45, 0.75, 1.6) * a, 1.0);
+      }`,
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false,
+  });
+}
+
+interface Coat { kind: number; pairs: { src: THREE.Mesh; twin: THREE.Mesh }[] }
+
+export class CreatureCoats {
+  readonly group = new THREE.Group();
+  private paint = PAINT_COLORS.map((c) => paintMaterial(c));
+  private shock = shockMaterial();
+  /** id → paint coat (kind = colour index) / shock coat */
+  private painted = new Map<number, Coat>();
+  private shocked = new Map<number, Coat>();
+
+  constructor() { this.group.name = 'creature-coats'; }
+
+  tick(time: number) { this.shock.uniforms.uTime.value = time; }
+
+  /** Call once per frame per creature, after its world matrices are current. */
+  update(id: number, meshes: THREE.Mesh[], root: THREE.Object3D, flags: number) {
+    const paint = (flags & EF_PAINT) !== 0 ? (flags >> EF_PAINT_SHIFT) & 3 : -1;
+    this.sync(this.painted, id, meshes, root, paint, paint >= 0 ? this.paint[paint] : null);
+    const shock = (flags & EF_SHOCK) !== 0 ? 0 : -1;
+    this.sync(this.shocked, id, meshes, root, shock, shock >= 0 ? this.shock : null);
+  }
+
+  private sync(map: Map<number, Coat>, id: number, meshes: THREE.Mesh[], root: THREE.Object3D, kind: number, mat: THREE.Material | null) {
+    let c = map.get(id);
+    if (c && c.kind !== kind) { this.drop(map, id); c = undefined; }
+    if (!mat) return;
+    if (!c) {
+      c = { kind, pairs: [] };
+      for (const src of meshes) {
+        const twin = new THREE.Mesh(src.geometry, mat);
+        twin.matrixAutoUpdate = false;
+        twin.matrixWorldAutoUpdate = false;
+        twin.castShadow = false;
+        twin.receiveShadow = false;
+        twin.frustumCulled = false;
+        this.group.add(twin);
+        c.pairs.push({ src, twin });
+      }
+      map.set(id, c);
+    }
+    for (const { src, twin } of c.pairs) {
+      twin.geometry = src.geometry;
+      twin.matrixWorld.copy(src.matrixWorld);
+      twin.visible = shown(src, root);
+    }
+  }
+
+  private drop(map: Map<number, Coat>, id: number) {
+    const c = map.get(id);
+    if (!c) return;
+    for (const { twin } of c.pairs) twin.removeFromParent();
+    map.delete(id);
+  }
+
+  /** a creature view went away */
+  remove(id: number) { this.drop(this.painted, id); this.drop(this.shocked, id); }
+  clear() { for (const id of [...this.painted.keys(), ...this.shocked.keys()]) this.remove(id); }
+  get count() { return this.painted.size + this.shocked.size; }
+}
+
+function shown(o: THREE.Object3D, root: THREE.Object3D): boolean {
+  for (let p: THREE.Object3D | null = o; p; p = p.parent) {
+    if (!p.visible) return false;
+    if (p === root) return true;
+  }
+  return false;
+}

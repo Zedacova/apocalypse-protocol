@@ -362,7 +362,7 @@ export function junk(k: K): GunOut {
     sight: { kind: 'iron', y: ys, zRear: 0.1, zFront: -0.28, relief: 0.3 },
     grip: V(0, -0.092, 0.08), fore: V(0, -0.075, -0.22), hip: V(0.17, -0.17, -0.44), length: 0.98,
     muzzle: V(0, 0, -0.645), eject: V(cx, cy + 0.1 * cs, cz - 0.1 * cs),
-    handling: { kick: 0.55, rise: 1.6, roll: 0.5, side: 0.32, spring: 150, damp: 15, flash: 0.18 },
+    handling: { kick: 0.55, rise: 1.6, roll: 0.5, side: 0.32, spring: 150, damp: 15, flash: 0 },
   };
 }
 
@@ -742,9 +742,10 @@ export function coconut(k: K): GunOut {
         if (c.fire < 0.25) snap = bell(c.fire, 0, 0.2) * Math.cos(c.fire * 60) * 0.1; // the spring rings after the shot
         if (c.reload >= 0) {
           const t = c.reload;
-          // muzzle up and the bell pulled in for the coconut, then level and canted to crank the lever
+          // muzzle raised and swung across (the bell stays in view, away from the face) for the coconut, then
+          // level and canted to crank the lever
           const up = hold(t, 0.06, 0.2, 0.56, 0.66);
-          o.r[0] += 0.8 * up; o.p[1] += 0.02 * up; o.p[2] += 0.1 * up; o.p[0] -= 0.04 * up; o.r[1] += 0.25 * up;
+          o.r[0] += 0.48 * up; o.p[1] -= 0.04 * up; o.p[2] -= 0.03 * up; o.p[0] -= 0.05 * up; o.r[1] += 0.3 * up; o.r[2] -= 0.12 * up;
           const ck = hold(t, 0.6, 0.68, 0.92, 1);
           o.r[2] -= 0.35 * ck; o.r[1] += 0.25 * ck; o.p[0] -= 0.03 * ck; o.p[1] += 0.03 * ck;
           if (t < 0.36) {
@@ -786,7 +787,7 @@ export function coconut(k: K): GunOut {
   return {
     kind: 'scrap', trigger, script,
     sight: { kind: 'iron', y: ys, zRear: 0.122, zFront: -0.4, relief: 0.32 },
-    grip: V(0, -0.082, 0.11), fore: V(0, -0.11, -0.2), hip: V(0.17, -0.2, -0.46), length: 1.06,
+    grip: V(0, -0.082, 0.11), fore: V(0, -0.11, -0.2), hip: V(0.19, -0.22, -0.5), length: 1.06,
     muzzle: V(0, 0, -0.622), eject: V(0, 0, -0.6),
     handling: { kick: 1.0, rise: 2.6, roll: 0.7, side: 0.4, spring: 110, damp: 12, flash: 0.0 },
   };
@@ -1468,9 +1469,10 @@ export function harpoon(k: K): GunOut {
         }
         if (c.reload >= 0) {
           const t = c.reload;
-          // butt braced against the chest, muzzle low and swung across for the hands
+          // butt braced against the hip, the long gun raised across the body so the head and the bands are in
+          // view of the loading hand
           const k2 = hold(t, 0, 0.12, 0.86, 1);
-          o.p[0] -= 0.06 * k2; o.p[1] += 0.03 * k2; o.p[2] += 0.12 * k2; o.r[0] -= 0.25 * k2; o.r[1] += 0.45 * k2; o.r[2] -= 0.2 * k2;
+          o.p[0] -= 0.03 * k2; o.p[1] += 0.02 * k2; o.p[2] += 0.05 * k2; o.r[0] += 0.3 * k2; o.r[1] += 0.32 * k2; o.r[2] -= 0.28 * k2;
           pull = 0; spearVis = false;
           if (t < 0.3) {
             setL(o, 'pocket', ease(seg(t, 0.04, 0.16))); o.lPose = t > 0.14 ? 'grab' : 'open';

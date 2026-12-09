@@ -174,7 +174,7 @@ export interface Snapshot {
   eco: 'shared' | 'individual';
   players: PlayerSnap[];
   enemies: EnemySnap[];
-  proj: number[][]; // [id, kind, x, y, z]
+  proj: number[][]; // [id, kind, x, y, z, variant]
   /** paint clouds: [id, x, y, z, radius, ttl, colour] */
   clouds?: number[][];
   doors: number[];

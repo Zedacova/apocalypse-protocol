@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { POWERUP_KINDS, PROJ_KINDS } from '../../shared/protocol';
+import { buildScrapProj, scrapTrail } from './scrapFx';
+
+/** tumble rate (rad/s) of the scrap line's loose projectiles */
+const SCRAP_SPIN: Record<string, number> = { junk: 14, stone: 10, coconut: 6, paint: 0 };
 import type { Effects } from './effects';
 import type { DynLight } from './LightPool';
 import type { Materials } from './materials';
@@ -12,7 +16,7 @@ export class Pickups {
   readonly group = new THREE.Group();
   readonly lights: DynLight[] = [];
   private power = new Map<number, { g: THREE.Group; light: DynLight; kind: string; born: number }>();
-  private proj = new Map<number, { g: THREE.Object3D; kind: string; light: DynLight | null; px: number; py: number; pz: number; tx: number; ty: number; tz: number }>();
+  private proj = new Map<number, { g: THREE.Object3D; kind: string; light: DynLight | null; px: number; py: number; pz: number; tx: number; ty: number; tz: number; aligned: boolean; variant: number }>();
   private time = 0;
   private glowMat: (c: number) => THREE.MeshBasicMaterial;
   private aim = new THREE.Vector3();
@@ -109,7 +113,9 @@ export class Pickups {
     return g;
   }
 
-  private buildProj(kind: string): { g: THREE.Object3D; light: DynLight | null } {
+  private buildProj(kind: string, variant = 0, id = 0): { g: THREE.Object3D; light: DynLight | null; aligned?: boolean } {
+    const scrap = buildScrapProj(kind, variant, id);
+    if (scrap) return { g: scrap.g, aligned: scrap.aligned, light: scrap.light ? { x: 0, y: 0, z: 0, color: new THREE.Color(scrap.light.color), intensity: scrap.light.intensity, range: scrap.light.range } : null };
     if (kind === 'plasma') {
       const g = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), this.glowMat(0x46ff9a));
       return { g, light: { x: 0, y: 0, z: 0, color: new THREE.Color(0x46ff9a), intensity: 6, range: 6 } };
@@ -192,15 +198,15 @@ export class Pickups {
     for (const [id, v] of this.power) if (!seenP.has(id)) { v.g.removeFromParent(); this.power.delete(id); }
 
     const seenQ = new Set<number>();
-    for (const [id, k, x, y, z] of proj) {
+    for (const [id, k, x, y, z, variant] of proj) {
       seenQ.add(id);
       let v = this.proj.get(id);
       if (!v) {
         const kind = PROJ_KINDS[k] ?? 'grenade';
-        const b = this.buildProj(kind);
+        const b = this.buildProj(kind, variant ?? 0, id);
         b.g.position.set(x, y, z);
         this.group.add(b.g);
-        v = { g: b.g, kind, light: b.light, px: x, py: y, pz: z, tx: x, ty: y, tz: z };
+        v = { g: b.g, kind, light: b.light, px: x, py: y, pz: z, tx: x, ty: y, tz: z, aligned: !!b.aligned, variant: variant ?? 0 };
         this.proj.set(id, v);
       }
       v.px = v.g.position.x; v.py = v.g.position.y; v.pz = v.g.position.z;
@@ -237,6 +243,17 @@ export class Pickups {
         const back = new THREE.Vector3(0, 0, 0.42).applyQuaternion(v.g.quaternion);
         this.fx.alpha.spawn({ x: p.x + back.x, y: p.y + back.y, z: p.z + back.z, vx: (Math.random() - 0.5) * 0.4, vy: 0.3, vz: (Math.random() - 0.5) * 0.4, max: 1.4 + Math.random() * 0.8, size: 0.18, grow: 1.4, r: 0.42, g: 0.4, b: 0.38, a: 0.45, drag: 1.5 });
         if (Math.random() < 0.6) this.fx.add.spawn({ x: p.x + back.x, y: p.y + back.y, z: p.z + back.z, max: 0.12, size: 0.14, grow: -0.5, r: 1.6, g: 0.8, b: 0.3, a: 1 });
+        continue;
+      }
+      if (v.aligned || SCRAP_SPIN[v.kind] !== undefined) {
+        // the scrap line: spears and rockets point along their flight, the rest tumble at their own rate
+        const dx = v.tx - v.px, dy = v.ty - v.py, dz = v.tz - v.pz, L = Math.hypot(dx, dy, dz);
+        if (v.aligned) { if (L > 1e-3) { this.aim.set(p.x - dx, p.y - dy, p.z - dz); v.g.lookAt(this.aim); } }
+        else { const s = SCRAP_SPIN[v.kind]; v.g.rotation.x += dt * s; v.g.rotation.z += dt * s * 0.6; }
+        if (v.light) { v.light.x = p.x; v.light.y = p.y; v.light.z = p.z; v.light.intensity = 2 + Math.random() * 1.5; this.lights.push(v.light); }
+        const fire = v.g.userData.fire as THREE.Object3D | undefined;
+        if (fire) fire.scale.setScalar(0.7 + Math.random() * 0.8);
+        if (L > 1e-4) scrapTrail(this.fx, v.kind, p.x, p.y, p.z, -dx / L, -dy / L, -dz / L, dt, v.variant);
         continue;
       }
       v.g.rotation.x += dt * 8; v.g.rotation.z += dt * 5;

@@ -506,5 +506,11 @@ export const SCRAP_FOLEY: Record<string, [number, number, Recipe]> = {
   paintCloud: [0.7, 0.5, (d, sr, r) => { put(d, D.bq(D.envAHD(D.pink(D.secs(0.6, sr), r), sr, 0, 0.02, 0.08, 0.2), 'bp', 1200, 0.6, sr), 0.8, 0, sr); thud(d, sr, r, 0, 140, 0.04, 0.5); }],
 };
 
+/** what each scrap weapon's rounds sound like where they land (baked when the gun is equipped) */
+export const SCRAP_IMPACTS: Record<string, string[]> = {
+  junk: ['impJunk'], sling: ['impStone'], nailer: ['impNail'], coconut: ['impCoconut'], harpoon: ['impHarpoon'],
+  paint: ['impPaint', 'paintCloud'], dartgun: ['impDart'], shock: ['impZap'], bottlerocket: [],
+};
+
 /** first person: which surface-dependent events need baking per surface */
 export const SCRAP_FLOOR = new Set(['pipeCase', 'impJunk', 'impStone', 'impNail', 'impCoconut', 'impHarpoon', 'impDart']);

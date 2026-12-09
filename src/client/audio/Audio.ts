@@ -19,7 +19,7 @@ import { WEAPONS, actionCycle, fireInterval } from '../../shared/weapons';
 import { music } from './Music';
 import { SoundBank } from './bank';
 import { VARIANTS, isAutoWeapon } from './synth';
-import { SCRAP_FLOOR } from './scrapSynth';
+import { SCRAP_FLOOR, SCRAP_IMPACTS } from './scrapSynth';
 import { SCRAP_MARKS } from '../scrapMarks';
 import { handling, shotProfile } from './weaponProfiles';
 import { cueEvents, cycleScript, dryEvent, foleySize, reloadScript, weaponFoley } from './foleyMap';
@@ -380,6 +380,12 @@ export class Audio {
         else keys.push(this.foleyKey(ev, size, v, false));
       }
     }
+    // the scrap line's impacts (per surface where it matters) and the bottle rocket's burst
+    for (const ev of SCRAP_IMPACTS[id] ?? []) for (let v = 0; v < VARIANTS.foley; v++) {
+      if (SCRAP_FLOOR.has(ev)) for (const surf of ['concrete', 'metal', 'dirt']) keys.push(this.foleyKey(ev, 'medium', v, true, surf));
+      else keys.push(this.foleyKey(ev, 'medium', v, false));
+    }
+    if (id === 'bottlerocket') for (let v = 0; v < VARIANTS.boom; v++) keys.push(`boom/bottle/near/${v}`, `boom/bottle/dist/${v}`);
     for (let v = 0; v < VARIANTS.tp; v++) keys.push(`shot/${id}/tp/${v}`);
     if (shotProfile(id).crack > 0.3) for (let v = 0; v < VARIANTS.crack; v++) keys.push(`shot/${id}/crack/${v}`);
     for (let v = 0; v < VARIANTS.dist; v++) keys.push(`shot/${id}/dist/${v}`);
@@ -561,13 +567,35 @@ export class Audio {
     this.play({ layers: [{ buf, gain: 1 }], pos, gain: 0.75 * g, rate: this.jit(0.05), lp, send: 0.08, owner: 'case', prio: 2, kind: 'case', bus: this.foleyBus });
   }
 
+  /**
+   * A scrap projectile / nail / dart landing, the stun gun taking hold, a paint cloud bursting: a baked foley event
+   * at a world position (`floor`: the event has per-surface variants and takes the surface under it).
+   */
+  impact(ev: string, pos: Vec, floor: boolean) {
+    if (!this.ctx || !this.bank) return;
+    floor = floor && SCRAP_FLOOR.has(ev);
+    const now = this.ctx.currentTime;
+    const { d, blocked, lp, srcEnv } = this.path(pos, 0.3, 2);
+    if (d > 32) return;
+    // a burst of nails / pellets: one voice per short window is enough
+    const last = this.lastImpact.get(ev) ?? 0;
+    if (now - last < 0.03) return;
+    this.lastImpact.set(ev, now);
+    const surf = floor && this.probe ? this.probe.surface(pos.x, pos.z) : 'concrete';
+    const buf = this.bank.need(this.foleyKey(ev, 'medium', this.variant(ev, VARIANTS.foley), floor, surf));
+    const g = Math.pow(2 / Math.max(2, d), 1.05) * (blocked ? 0.35 : 1);
+    if (g < 0.02) return;
+    this.play({ layers: [{ buf, gain: 1 }], pos, gain: 1.1 * g, rate: this.jit(0.04), lp, send: ENV_MIX[srcEnv].world * 0.4, owner: 'impact', prio: 6 * g, kind: 'foley', bus: this.worldBus });
+  }
+  private lastImpact = new Map<string, number>();
+
   /** Weapon switch (local): the old gun goes away, the new one comes up (the viewmodel cues 'holster' / 'draw'). */
   switchWeapon() { /* cued by the viewmodel (holster / draw), kept for API compatibility */ }
 
   /** Explosion: near blast / distant rumble crossfade, occluded and reverberated like a shot. */
   explosion(pos: Vec | null, size: number, kind = '') {
     if (!this.ctx || !this.bank) return;
-    const s = kind === 'rocket' ? 'rocket' : size >= 7 ? 'big' : 'gren';
+    const s = kind === 'rocket' ? 'rocket' : kind === 'bottle' ? 'bottle' : size >= 7 ? 'big' : 'gren';
     const plasma = kind === 'plasma';
     const rate = (plasma ? 1.45 : 1) * this.jit(0.03);
     const v = this.variant('boom' + s, VARIANTS.boom);

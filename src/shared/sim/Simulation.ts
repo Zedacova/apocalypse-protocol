@@ -825,7 +825,7 @@ export class Simulation {
       tick: this.tick, time: r3(this.time), round: this.round, phase: this.phase, phaseT: r3(Math.max(0, this.phaseT)),
       left: this.toSpawn + this.enemies.length, team: this.teamPoints, eco: this.settings.economy,
       players, enemies,
-      proj: this.projectiles.map((q) => [q.id, q.kind, r3(q.x), r3(q.y), r3(q.z)]),
+      proj: this.projectiles.map((q) => [q.id, q.kind, r3(q.x), r3(q.y), r3(q.z), q.variant ?? 0]),
       clouds: this.clouds.map((c) => [c.id, r3(c.x), r3(c.y), r3(c.z), r3(c.r), r3(c.ttl), c.color]),
       doors: [...this.world.doorOpen].flatMap((v, i) => (v ? [i] : [])),
       secrets: [...this.world.secretOpen].flatMap((v, i) => (v ? [i] : [])),

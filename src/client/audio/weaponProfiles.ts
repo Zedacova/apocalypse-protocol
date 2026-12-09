@@ -6,7 +6,9 @@
 
 export type ShotClass =
   | 'pistol' | 'revolver' | 'smg' | 'rifle' | 'battle' | 'repeater' | 'sniper' | 'antimat'
-  | 'shotgun' | 'lmg' | 'gl' | 'rocket' | 'plasma' | 'arc';
+  | 'shotgun' | 'lmg' | 'gl' | 'rocket' | 'plasma' | 'arc'
+  /** scrap line: each weapon has its own physical recipe (audio/scrapSynth.ts) */
+  | 'scrap';
 
 /**
  * Action noise heard by the shooter right after the report:
@@ -112,12 +114,28 @@ export const SHOT_PROFILE: Record<string, ShotProfile> = {
   bazooka: P('rocket', { power: 1.8, body: 50, bark: 700, bright: 0.6, crack: 0, bullet: 0, mech: 'none', tail: 1.6, roll: 0.8, loud: 2.5, size: 'huge' }),
   plasma: P('plasma', { power: 0.8, body: 90, bark: 1600, bright: 0.6, crack: 0, bullet: 0, mech: 'energy', mechT: 40, mechGain: 0.3, tail: 0.5, loud: -1, size: 'medium' }),
   arc: P('arc', { power: 0.8, body: 60, bark: 3000, bright: 0.9, crack: 0, bullet: 0, mech: 'energy', mechT: 40, mechGain: 0.3, tail: 0.6, loud: -1, size: 'medium' }),
+  // ------------------------------------------------------------------ scrap line (improvised, early rounds): power is how hard the report
+  // ducks the world, loud its level against the arsenal; the sound itself is each weapon's own recipe
+  junk: P('scrap', { power: 0.7, body: 150, crack: 0, loud: 0.5, size: 'heavy' }),
+  sling: P('scrap', { power: 0.25, body: 128, crack: 0, loud: -4.5, size: 'light' }),
+  nailer: P('scrap', { power: 0.35, body: 220, crack: 0, loud: -2.5, size: 'medium' }),
+  coconut: P('scrap', { power: 0.6, body: 95, crack: 0, loud: -1, size: 'heavy' }),
+  pipecannon: P('scrap', { power: 1.3, body: 70, crack: 0, roll: 0.4, loud: 2.8, size: 'heavy' }),
+  bottlerocket: P('scrap', { power: 0.45, body: 170, crack: 0, loud: 0, size: 'medium' }),
+  dartgun: P('scrap', { power: 0.25, body: 200, crack: 0, loud: -4.5, size: 'light' }),
+  shock: P('scrap', { power: 0.4, body: 75, crack: 0, loud: -2, size: 'light' }),
+  harpoon: P('scrap', { power: 0.55, body: 74, crack: 0, loud: -2.5, size: 'heavy' }),
+  paint: P('scrap', { power: 0.35, body: 190, crack: 0, loud: -3.5, size: 'medium' }),
+  doublebarrel: P('shotgun', { power: 1.1, body: 80, bark: 1050, bright: 0.92, crack: 0, bullet: 0.3, mech: 'manual', tail: 0.75, roll: 0.25, loud: 2.0, size: 'medium' }),
+  scraprevolver: P('revolver', { power: 0.88, body: 132, bark: 1900, bright: 0.9, crack: 0.05, bullet: 0.26, gap: 1, mech: 'cylinder', mechT: 65, mechGain: 0.35, steel: 0.82, tail: 0.85, roll: 0.12, loud: 0.5, size: 'light' }),
 };
 
 export function shotProfile(id: string): ShotProfile { return SHOT_PROFILE[id] ?? SHOT_PROFILE.ranger; }
 
 /** Handling family (reload / cycling foley) of each weapon. */
-export type HandlingKind = 'pistol' | 'revolver' | 'smg' | 'rifle' | 'pump' | 'bolt' | 'lmg' | 'launcher' | 'energy' | 'lever' | 'break' | 'tubeAuto' | 'rocket';
+export type HandlingKind = 'pistol' | 'revolver' | 'smg' | 'rifle' | 'pump' | 'bolt' | 'lmg' | 'launcher' | 'energy' | 'lever' | 'break' | 'tubeAuto' | 'rocket'
+  /** scrap line: the gun's own cue table (foleyMap SCRAP_CUES) and choreography marks (scrapMarks.ts) */
+  | 'scrap';
 export const HANDLING: Record<string, HandlingKind> = {
   drifter: 'revolver', undertaker: 'revolver', sovereign: 'revolver', lodestar: 'revolver',
   warden: 'pistol', revenant: 'pistol', marshal: 'pistol', wraith: 'pistol', lancet: 'pistol', wasp: 'smg', stinger: 'smg', deacon: 'rifle', ranger: 'rifle', kestrel: 'rifle',
@@ -127,6 +145,8 @@ export const HANDLING: Record<string, HandlingKind> = {
   garrison: 'rifle', talon: 'rifle', ak47: 'rifle', parafal: 'rifle', scar: 'rifle',
   frontier: 'lever', pilgrim: 'pump', goldcrest: 'lever',
   viper: 'smg', hush: 'smg', tempest: 'smg', thompson: 'smg',
+  junk: 'scrap', sling: 'scrap', nailer: 'scrap', coconut: 'scrap', pipecannon: 'scrap', bottlerocket: 'scrap',
+  dartgun: 'scrap', shock: 'scrap', harpoon: 'scrap', paint: 'scrap', doublebarrel: 'scrap', scraprevolver: 'revolver',
 };
 export const handling = (id: string): HandlingKind => HANDLING[id] ?? 'rifle';
 

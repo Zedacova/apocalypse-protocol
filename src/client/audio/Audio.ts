@@ -19,10 +19,14 @@ import { WEAPONS, actionCycle, fireInterval } from '../../shared/weapons';
 import { music } from './Music';
 import { SoundBank } from './bank';
 import { VARIANTS, isAutoWeapon } from './synth';
+import { SCRAP_FLOOR } from './scrapSynth';
+import { SCRAP_MARKS } from '../scrapMarks';
 import { handling, shotProfile } from './weaponProfiles';
 import { cueEvents, cycleScript, dryEvent, foleySize, reloadScript, weaponFoley } from './foleyMap';
 
 type Vec = { x: number; y: number; z: number };
+/** foley events that land on the floor: baked per surface */
+const FLOOR_EVENTS = new Set(['magDropP', 'magDropS', 'casesFall', 'casePistol', 'caseHull', ...SCRAP_FLOOR]);
 
 export type EnvKind = 'small' | 'room' | 'corridor' | 'tunnel' | 'hall' | 'outdoor';
 /** What the audio needs to know about the world (provided by the game once the map is built). */
@@ -372,7 +376,7 @@ export class Audio {
       const size = foleySize(id);
       for (const ev of weaponFoley(id)) for (let v = 0; v < VARIANTS.foley; v++) {
         // events landing on the floor are baked per surface
-        if (ev === 'magDropP' || ev === 'magDropS' || ev === 'casesFall' || ev === 'casePistol') for (const surf of ['concrete', 'metal', 'dirt']) keys.push(this.foleyKey(ev, size, v, true, surf));
+        if (FLOOR_EVENTS.has(ev)) for (const surf of ['concrete', 'metal', 'dirt']) keys.push(this.foleyKey(ev, size, v, true, surf));
         else keys.push(this.foleyKey(ev, size, v, false));
       }
     }
@@ -466,7 +470,7 @@ export class Audio {
     // hand-cycled actions are heard close by
     const steps = cycleScript(weapon);
     if (steps.length && def && d < 18) {
-      const base = handling(weapon) === 'pump' ? 0.5 : handling(weapon) === 'bolt' ? 0.82 : 0.56;
+      const base = SCRAP_MARKS[weapon] ? SCRAP_MARKS[weapon].cycle ?? 0.5 : handling(weapon) === 'pump' ? 0.5 : handling(weapon) === 'bolt' ? 0.82 : 0.56;
       const c = actionCycle(def, tier, base);
       for (const [f, cue] of steps) this.sched.push({ t: now + f * c, owner, weapon, cue, pos });
     }

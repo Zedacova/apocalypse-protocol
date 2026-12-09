@@ -5,6 +5,7 @@
  */
 import { POLYMER_MAG, STRAIGHT_PULL, handling, shotProfile } from './weaponProfiles';
 import { WEAPONS } from '../../shared/weapons';
+import { SCRAP_MARKS } from '../scrapMarks';
 
 export interface FoleyCall {
   ev: string;
@@ -83,7 +84,73 @@ const REVOLVER: Record<string, FoleyCall[]> = {
   holster: COMMON.holster, draw: COMMON.draw, handle: COMMON.handle,
 };
 
+/**
+ * The scrap line: every gun its own table. Shared cue names ('grab', 'pour', 'pumpBack'...) sound like what that
+ * gun's hands are doing: scrap in a tin, pebbles in a tube, paintballs in a hopper. The draw carries the gun's own
+ * signature rattle on top of the common draw.
+ */
+const own = (sig: string, dry: string, t: Record<string, FoleyCall[]>): Record<string, FoleyCall[]> => ({
+  draw: [c('draw', 0, 0.8, 0.1), c(sig, 0.12, 0.9, 0.1)],
+  holster: [c('holster', 0, 0.9, -0.1), c(sig, 0.05, 0.5, -0.1)],
+  handle: [c('handle', 0, 0.6, 0), c(sig, 0.04, 0.6, 0)],
+  dry: [c(dry, 0, 1, 0.1)],
+  ...t,
+});
+export const SCRAP_CUES: Record<string, Record<string, FoleyCall[]>> = {
+  junk: own('junkEquip', 'junkDry', {
+    lidOpen: [c('junkLidOpen', 0, 1, -0.1)], lidClose: [c('junkLidClose', 0, 1, -0.1)], grab: [c('junkGrab', 0, 0.9, -0.4)], pour: [c('junkPour', 0, 1, -0.1)],
+    pumpBack: [c('airPumpBack', 0, 1, -0.05)], pumpFwd: [c('airPumpFwd', 0, 1, -0.05)], hiss: [c('tankHiss', 0, 0.9, 0.1)],
+  }),
+  sling: own('slingEquip', 'slingDry', {
+    capOpen: [c('tubeCapOpen', 0, 1, -0.1)], capClose: [c('tubeCapClose', 0, 1, -0.1)], grab: [c('pebbleGrab', 0, 0.9, -0.4)], pour: [c('pebblePour', 0, 1, -0.1)],
+    stoneLoad: [c('pouchLoad', 0, 1, 0)], stretch: [c('rubberStretch', 0, 1, 0)],
+  }),
+  nailer: own('nailerEquip', 'nailerDry', {
+    followerBack: [c('nailFollowerBack', 0, 1, 0)], stripOut: [c('nailStripOut', 0, 1, -0.05)], grab: [c('nailGrab', 0, 0.9, -0.4)], stripIn: [c('nailStripIn', 0, 1, -0.05)],
+    followerSnap: [c('nailFollowerSnap', 0, 1, 0)], pumpBack: [c('airCoupler', 0, 1, 0.1)], hiss: [c('nailBleed', 0, 0.9, 0.1)],
+  }),
+  coconut: own('coconutEquip', 'coconutDry', {
+    lift: [c('bellLift', 0, 1, 0)], grab: [c('coconutGrab', 0, 0.9, -0.4)], nutIn: [c('coconutIn', 0, 1, 0)], thump: [c('coconutThump', 0, 1, 0)],
+    crank: [c('springCrank', 0, 1, 0.15)], springLock: [c('springLatch', 0, 1, 0.1)], crankHome: [c('crankHome', 0, 1, 0.15)],
+  }),
+  pipecannon: own('pipeEquip', 'pipeDry', {
+    grab: [c('pipeGrab', 0, 0.9, -0.3)], capTurn: [c('capThread', 0, 1, -0.05)], capOff: [c('capOff', 0, 1, -0.1)], case: [c('pipeCase', 0.3, 0.9, -0.1, true)],
+    chargeIn: [c('chargeIn', 0, 1, -0.05)], capOn: [c('capOn', 0, 1, -0.05)], valve: [c('gasValve', 0, 1, 0.1)], hammerCock: [c('pipeHammer', 0, 1, 0.15)],
+  }),
+  bottlerocket: own('rocketEquip', 'zippoDry', {
+    grab: [c('rocketGrab', 0, 0.9, -0.4)], rocketIn: [c('fwRocketIn', -0.05, 1, -0.05)], zippoOpen: [c('zippoOpen', 0, 1, -0.2)], flick: [c('zippoFlick', 0, 1, -0.2)],
+    ignite: [c('wickIgnite', 0, 1, 0)], zippoClose: [c('zippoClose', 0, 1, -0.2)],
+  }),
+  dartgun: own('dartEquip', 'dartDry', {
+    magOut: [c('dartMagOut', 0, 1, -0.15)], grab: [c('dartGrab', 0, 0.9, -0.4)], magIn: [c('dartMagIn', 0, 1, -0.15)], magSlap: [c('dartMagSlap', 0, 1, -0.15)],
+    pumpBack: [c('dartPumpBack', 0, 1, -0.05)], pumpFwd: [c('dartPumpFwd', 0, 1, -0.05)], hiss: [c('dartAccum', 0, 0.9, 0.05)],
+  }),
+  shock: own('shockEquip', 'shockDry', {
+    cellOut: [c('shockCellOut', 0, 1, 0)], grab: [c('shockGrab', 0, 0.9, -0.4)], cellIn: [c('shockCellIn', 0, 1, 0)], click: [c('shockClick', 0, 1, 0)],
+    crank: [c('dynamoCrank', 0, 1, 0.1)], charge: [c('capCharge', 0, 0.9, 0)],
+  }),
+  harpoon: own('harpoonEquip', 'harpoonDry', {
+    grab: [c('spearGrab', 0, 0.9, -0.3)], spearSlide: [c('spearSlide', 0, 1, 0)], spearSeat: [c('spearSeat', 0, 1, 0)], bandStretch: [c('bandStretch', 0, 1, -0.05)],
+    bandLock: [c('bandLock', 0, 1, 0)], reel: [c('reelWind', 0, 1, 0.15)],
+  }),
+  paint: own('paintEquip', 'paintDry', {
+    lidOpen: [c('hopperOpen', 0, 1, 0)], grab: [c('podGrab', 0, 0.9, -0.4)], pour: [c('paintPour', 0, 1, 0)], lidClose: [c('hopperClose', 0, 1, 0)], shake: [c('hopperShake', 0, 1, 0)],
+  }),
+  doublebarrel: own('sawnEquip', 'sawnDry', {
+    leverOpen: [c('sawnLever', 0, 1, 0.1)], breechOpen: [c('sawnOpen', 0, 1, 0.05)], case: [c('caseHull', 0.25, 0.9, -0.1, true)], grab: [c('sawnGrab', 0, 0.9, -0.4)],
+    shellIn: [c('sawnShellIn', -0.03, 1, 0.05)], breechClose: [c('sawnClose', 0, 1, 0.05)], hammerCock: [c('sawnHammer', 0, 1, 0.1)],
+  }),
+  scraprevolver: own('scrapRevEquip', 'scrapRevDry', {
+    cock: [c('scrapCock', 0, 1, 0.1)], open: [c('scrapGateOpen', 0, 1, 0)], close: [c('scrapGateClose', 0, 1, 0)],
+    case: [c('scrapEject', 0, 0.8, 0), c('casePistol', 0.28, 0.8, -0.1, true)], eject: [c('scrapEject', 0, 1, 0), c('casesFall', 0.3, 0.9, -0.1, true)],
+    extract: [c('scrapEject', 0, 1, 0), c('casesFall', 0.25, 0.9, -0.1, true)],
+    round: [c('scrapRound', 0, 1, 0)], seat: [c('scrapRound', 0, 1, 0)], index: [c('scrapIndex', 0, 1, 0)], spin: [c('scrapSpin', 0, 1, 0)],
+  }),
+};
+
 export function cueEvents(weapon: string, cue: string): FoleyCall[] {
+  const scrap = SCRAP_CUES[weapon];
+  if (scrap) return scrap[cue] ?? [];
   const kind = handling(weapon);
   if (kind === 'revolver') { const rc = revolverCue(weapon, cue); return REVOLVER[rc] ?? COMMON[rc] ?? []; }
   // the pan-fed gun has no belt to lay on the tray
@@ -105,6 +172,8 @@ export function revolverCue(weapon: string, cue: string): string {
 
 /** Hammer, striker or bolt falling on an empty chamber. */
 export function dryEvent(weapon: string): string {
+  const own = SCRAP_CUES[weapon]?.dry;
+  if (own) return own[0].ev;
   const k = handling(weapon);
   if (k === 'energy') return 'dryEnergy';
   if (weapon === 'warden' || weapon === 'lancet' || weapon === 'wraith') return 'dryStriker';
@@ -124,6 +193,9 @@ export function reloadScript(weapon: string, empty: boolean, rounds: number): [n
   const def = WEAPONS[weapon];
   const spread = (a: number, b: number, cue: string) => Array.from({ length: n }, (_, i) => [a + ((i + 0.88) / n) * (b - a), cue] as [number, string]);
   const mag = (a: number, b: number): [number, string][] => [[a + (b - a) * 0.04, 'magRelease'], [a + (b - a) * 0.2, 'magOut'], [a + (b - a) * 0.4, 'magPouch'], [a + (b - a) * 0.62, 'magIn'], [a + (b - a) * 0.82, 'magSeat']];
+  if (weapon === 'scraprevolver') return [[0.08, 'open'], ...spread(0.14, 0.86, 'case').slice(0, Math.min(n, 5)).flatMap(([t]) => [[t, 'case'], [t + 0.04, 'round'], [t + 0.07, 'index']] as [number, string][]), [0.92, 'close']];
+  const own = SCRAP_MARKS[weapon];
+  if (own) return own.reload(empty, n);
   switch (k) {
     case 'revolver': return [[0.08, 'open'], [0.2, weapon === 'lodestar' ? 'extract' : 'eject'], ...spread(0.35, 0.78, weapon === 'drifter' || weapon === 'sovereign' ? 'round' : 'seat').slice(0, weapon === 'drifter' || weapon === 'sovereign' ? n : 1), [0.88, 'close']];
     case 'pistol': return [[0.11, 'magRelease'], [0.13, 'magOut'], [0.16, 'magDrop'], [0.3, 'magPouch'], [0.52, 'magIn'], [0.66, 'magSeat'], ...(empty ? [[0.8, 'slideFwd'] as [number, string]] : [])];
@@ -156,6 +228,8 @@ export function reloadScript(weapon: string, empty: boolean, rounds: number): [n
  * bolt up 0.2, back 0.36, forward 0.62, down 0.84).
  */
 export function cycleScript(weapon: string): [number, string][] {
+  const own = SCRAP_MARKS[weapon];
+  if (own) return own.cycleMarks ?? [];
   switch (handling(weapon)) {
     case 'pump': return [[0.3, 'pumpBack'], [0.6, 'pumpFwd']];
     case 'lever': return [[0.1, 'leverOpen'], [0.5, 'leverClose']];
@@ -168,7 +242,8 @@ export function cycleScript(weapon: string): [number, string][] {
 export function weaponFoley(weapon: string): string[] {
   const k = handling(weapon);
   const cues = new Set<string>(['holster', 'draw', 'handle']);
-  const base = k === 'revolver'
+  const base = SCRAP_CUES[weapon] ? Object.keys(SCRAP_CUES[weapon])
+    : k === 'revolver'
     ? ['cock', 'open', 'close', 'extract', 'eject', 'case', 'round', 'seat', 'index', 'spin']
     : [...reloadScript(weapon, true, 2).map((x) => x[1]), ...reloadScript(weapon, false, 2).map((x) => x[1]), ...cycleScript(weapon).map((x) => x[1]),
       'magRelease', 'magOut', 'magPouch', 'magIn', 'magSeat', 'magTap', 'magDrop', 'slideBack', 'slideFwd', 'slideLock', 'chargeBack', 'chargeFwd', 'shellGrab'];

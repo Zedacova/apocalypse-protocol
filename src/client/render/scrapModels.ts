@@ -3,6 +3,7 @@ import type { GunOut, ScrapCtx, ScrapPose, ScrapScript } from './weaponModels';
 import { frontPost, glowMat, paintMat, rearNotch } from './weaponModels';
 import { boreDisc, cartridges, chamberAt, cradle, cylinderBody, gripLoft, lt, screw, type CylSpec, type RevolverOut } from './revolverModels';
 import { hollow, loop, ring } from './gunKit';
+import { SCRAP_MARKS } from '../scrapMarks'
 import { PAINT_COLORS } from '../../shared/protocol';
 import {
   V, barrel, body, box, darkMat, lathe, ngon, pin, pistolGrip, profile, rod, section, shell, stock, type K, type P,
@@ -33,11 +34,6 @@ function loopPhase(t: number, t0: number, t1: number, n: number) {
   const u = seg(t, t0, t1) * n;
   const i = Math.min(n - 1, Math.floor(u));
   return { i, ph: u >= n ? 1 : u - i, on: t > t0 && t < t1 };
-}
-function marksLoop(t0: number, t1: number, n: number, grab: string, put: string, at = 0.8): [number, string][] {
-  const out: [number, string][] = [];
-  for (let k = 0; k < n; k++) out.push([t0 + ((k + 0.25) / n) * (t1 - t0), grab], [t0 + ((k + at) / n) * (t1 - t0), put]);
-  return out;
 }
 const Q = new THREE.Quaternion();
 const ZA = new THREE.Vector3(0, 0, 1);
@@ -93,7 +89,7 @@ function nutGeo(k: K, r: number, x: number, y: number, z: number, into?: THREE.O
 /** Inspection sway (turned to one flank, then the other) for guns that do not choreograph their own. */
 function inspectSway(o: ScrapPose, t: number, heavy = 1) {
   const a = hold(t, 0.02, 0.18, 0.4, 0.55), b = hold(t, 0.45, 0.6, 0.85, 1);
-  o.r[1] += (-0.85 * a + 0.6 * b) * heavy; o.r[2] += (0.35 * a - 0.55 * b) * heavy; o.r[0] += 0.12 * (a + b);
+  o.r[1] += (-0.62 * a + 0.45 * b) * heavy; o.r[2] += (0.28 * a - 0.42 * b) * heavy; o.r[0] += 0.1 * (a + b);
   o.p[0] -= 0.045 * (a + b) * heavy; o.p[1] += 0.04 * (a + b); o.p[2] += 0.04 * (a + b);
 }
 
@@ -223,22 +219,22 @@ export function junk(k: K): GunOut {
   for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + 0.3; hexNut(k, 'galv', Math.cos(a) * 0.024, Math.sin(a) * 0.024, 0.128, 0.0034, 0.004, 'z'); }
   weldRing(k, R + 0.001, 0, -0.03);
   // ---- jerrycan hopper (left), X-pressed panels, carry handles, hinged lid on its spout
-  const cx = -0.07, cy = 0.035, cz = 0.0;
+  const cx = -0.058, cy = 0.024, cz = 0.0, cs = 0.72; // the can (cs: its size against a full 20 l jerrycan)
   k.add('jerry', body([
-    { z: cz + 0.085, top: cy + 0.065, bot: cy - 0.07, w: 0.05, n: 5, x: cx }, { z: cz + 0.07, top: cy + 0.072, bot: cy - 0.075, w: 0.056, n: 6, x: cx },
-    { z: cz - 0.07, top: cy + 0.072, bot: cy - 0.075, w: 0.056, n: 6, x: cx }, { z: cz - 0.085, top: cy + 0.065, bot: cy - 0.07, w: 0.05, n: 5, x: cx },
+    { z: cz + 0.085 * cs, top: cy + 0.065 * cs, bot: cy - 0.07 * cs, w: 0.05 * cs, n: 5, x: cx }, { z: cz + 0.07 * cs, top: cy + 0.072 * cs, bot: cy - 0.075 * cs, w: 0.056 * cs, n: 6, x: cx },
+    { z: cz - 0.07 * cs, top: cy + 0.072 * cs, bot: cy - 0.075 * cs, w: 0.056 * cs, n: 6, x: cx }, { z: cz - 0.085 * cs, top: cy + 0.065 * cs, bot: cy - 0.07 * cs, w: 0.05 * cs, n: 5, x: cx },
   ], { per: 2, cap: 0.05 }));
   // the X of a jerrycan's side panels, pressed out in two ribs (rotated about the panel centre)
   k.add('jerry', [
-    box(0.004, 0.006, 0.17, 0, 0, 0, 0.0015).rotateX(0.7).translate(cx + 0.0292, cy, cz),
-    box(0.004, 0.006, 0.17, 0, 0, 0, 0.0015).rotateX(-0.7).translate(cx + 0.0292, cy, cz),
-    box(0.004, 0.006, 0.17, 0, 0, 0, 0.0015).rotateX(0.7).translate(cx - 0.0292, cy, cz),
-    box(0.004, 0.006, 0.17, 0, 0, 0, 0.0015).rotateX(-0.7).translate(cx - 0.0292, cy, cz),
+    box(0.004, 0.006, 0.17 * cs, 0, 0, 0, 0.0015).rotateX(0.7).translate(cx + 0.0292 * cs, cy, cz),
+    box(0.004, 0.006, 0.17 * cs, 0, 0, 0, 0.0015).rotateX(-0.7).translate(cx + 0.0292 * cs, cy, cz),
+    box(0.004, 0.006, 0.17 * cs, 0, 0, 0, 0.0015).rotateX(0.7).translate(cx - 0.0292 * cs, cy, cz),
+    box(0.004, 0.006, 0.17 * cs, 0, 0, 0, 0.0015).rotateX(-0.7).translate(cx - 0.0292 * cs, cy, cz),
   ]);
-  for (const hz of [-0.04, 0.0, 0.04]) k.add('jerry', box(0.012, 0.016, 0.01, cx, cy + 0.08, cz + hz, 0.002));
-  k.add('jerry', box(0.012, 0.008, 0.1, cx, cy + 0.092, cz, 0.003));
+  for (const hz of [-0.03, 0.0, 0.03]) k.add('jerry', box(0.012, 0.016, 0.01, cx, cy + 0.08 * cs, cz + hz, 0.002));
+  k.add('jerry', box(0.012, 0.008, 0.1 * cs, cx, cy + 0.092 * cs, cz, 0.003));
   // spout (front top corner) and its hinged cap; the hinge is at the back edge of the cap
-  const sp = V(cx, cy + 0.083, cz - 0.095);
+  const sp = V(cx, cy + 0.083 * cs, cz - 0.095 * cs);
   k.add('jerry', new THREE.CylinderGeometry(0.0125, 0.014, 0.026, 16).translate(sp.x, sp.y, sp.z));
   k.add('galv', hollow(0.0145, 0.012, -0.003, 0.003, 0, 0, 16).rotateX(Math.PI / 2).translate(sp.x, sp.y + 0.011, sp.z));
   k.mesh(new THREE.CircleGeometry(0.0115, 14).rotateX(-Math.PI / 2).translate(sp.x, sp.y + 0.0135, sp.z), darkMat());
@@ -249,8 +245,8 @@ export function junk(k: K): GunOut {
   k.in(k.root);
   k.add('galv', pin(0.0025, 0.014, sp.x, sp.y + 0.016, sp.z + 0.018, 8));
   // feed funnel from the can into the top of the breech, with clamps
-  k.add('galv', lathe([[0.006, 0], [0.016, 0.0], [0.009, 0.03], [0.008, 0.06], [0.006, 0.06]], 0, 0, 14).rotateY(Math.PI / 2).rotateZ(0.5).translate(cx + 0.025, cy - 0.025, cz + 0.03));
-  hoseClamp(k, 0.009, cy - 0.016, cz + 0.03, cx + 0.05, 1);
+  k.add('galv', lathe([[0.006, 0], [0.016, 0.0], [0.009, 0.03], [0.008, 0.06], [0.006, 0.06]], 0, 0, 14).rotateY(Math.PI / 2).rotateZ(0.5).translate(cx + 0.025 * cs, cy - 0.025 * cs, cz + 0.03 * cs));
+  hoseClamp(k, 0.009, cy - 0.016 * cs, cz + 0.03 * cs, cx + 0.05 * cs, 1);
   // ---- pressure: bike pump cylinder under the barrel (its handle is the forend), gauge and valve
   k.add('galv', rod(0.012, -0.08, -0.4, -0.045, 0, 18));
   k.add('galv', lathe([[0, -0.4], [0.013, -0.4], [0.013, -0.41], [0.006, -0.42], [0, -0.42]], -0.045, 0, 16));
@@ -276,7 +272,7 @@ export function junk(k: K): GunOut {
   ], { per: 3, cap: 0.3 }));
   k.add('nozzle', rod(0.008, 0.04, -0.02, -0.048, 0, 14)); // spout into the breech
   // hose from the nozzle butt round under the grip to the bottom of the can (the junk feed line)
-  const hose = new THREE.CatmullRomCurve3([V(0, -0.14, 0.122), V(0, -0.17, 0.1), V(-0.03, -0.15, 0.06), V(-0.06, -0.09, 0.05), V(cx, cy - 0.075, cz + 0.05)]);
+  const hose = new THREE.CatmullRomCurve3([V(0, -0.14, 0.122), V(0, -0.17, 0.1), V(-0.03, -0.15, 0.06), V(-0.06, -0.09, 0.05), V(cx, cy - 0.075 * cs, cz + 0.05 * cs)]);
   k.add('hose', new THREE.TubeGeometry(hose, 24, 0.0085, 10, false));
   for (const u of [0.0, 1.0]) { const q = hose.getPoint(u); k.add('galv', ball(0.011, q.x, q.y, q.z, 10, 8)); }
   const trigger = k.part('trigger', { x: 0, y: -0.06, z: 0.04 });
@@ -311,11 +307,11 @@ export function junk(k: K): GunOut {
   fist.visible = false;
   // ---- moving lid / needle / pump behaviour
   const script: ScrapScript = {
-    style: 'heavy', cycle: 0.5, cycleMarks: [[0.12, 'pumpBack'], [0.5, 'pumpFwd'], [0.8, 'hiss']],
-    reloadMarks: () => [[0.1, 'lidOpen'], ...marksLoop(0.18, 0.72, 3, 'grab', 'pour', 0.72), [0.76, 'lidClose'], [0.84, 'pumpBack'], [0.9, 'pumpFwd'], [0.97, 'hiss']],
+    style: 'heavy', cycle: SCRAP_MARKS.junk.cycle, cycleMarks: SCRAP_MARKS.junk.cycleMarks,
+    reloadMarks: SCRAP_MARKS.junk.reload,
     bind(find) {
       const lidP = find('lid')!, needleP = find('needle')!, pumpP = find('pump')!, fistP = find('fist')!;
-      const pumpRest = rest(pumpP).clone(), spout = V(cx, cy + 0.1, cz - 0.1), foreGrip = V(0, -0.075, -0.22);
+      const pumpRest = rest(pumpP).clone(), spout = V(cx, cy + 0.1 * cs, cz - 0.1 * cs), foreGrip = V(0, -0.075, -0.22);
       let pressure = 1;
       return (c: ScrapCtx, o: ScrapPose) => {
         let lidA = 0, pumpZ = 0;
@@ -329,13 +325,13 @@ export function junk(k: K): GunOut {
         }
         if (c.reload >= 0) {
           const t = c.reload;
-          present(o, t, -0.03, 0.04, 0.05, 0.06, 0.38, -0.28);
+          present(o, t, 0.02, 0.0, -0.05, 0.1, 0.34, -0.2);
           lidA = hold(t, 0.08, 0.14, 0.74, 0.8);
           if (t < 0.17) setL(o, spout, hold(t, 0.02, 0.08, 0.12, 0.18), lidP);
           const L = loopPhase(t, 0.18, 0.72, 3);
           if (L.on) {
             const toPocket = L.ph < 0.45;
-            setL(o, toPocket ? 'pocket' : V(cx, cy + 0.125, cz - 0.095), toPocket ? ease(seg(L.ph, 0, 0.35)) : ease(seg(L.ph, 0.45, 0.7)) * (1 - ease(seg(L.ph, 0.86, 1))) , null, toPocket ? null : 'pocket');
+            setL(o, toPocket ? 'pocket' : V(cx, cy + 0.125 * cs, cz - 0.095 * cs), toPocket ? ease(seg(L.ph, 0, 0.35)) : ease(seg(L.ph, 0.45, 0.7)) * (1 - ease(seg(L.ph, 0.86, 1))) , null, toPocket ? null : 'pocket');
             if (!toPocket && L.ph < 0.86) { o.held = fistP; vis(fistP, true); }
             if (toPocket && L.ph > 0.3) { o.held = fistP; vis(fistP, true); }
             o.lPose = L.ph > 0.3 && L.ph < 0.8 ? 'grab' : 'open';
@@ -364,8 +360,8 @@ export function junk(k: K): GunOut {
   return {
     kind: 'scrap', trigger, script,
     sight: { kind: 'iron', y: ys, zRear: 0.1, zFront: -0.28, relief: 0.3 },
-    grip: V(0, -0.092, 0.08), fore: V(0, -0.075, -0.22), hip: V(0.15, -0.15, -0.4), length: 0.98,
-    muzzle: V(0, 0, -0.645), eject: V(cx, cy + 0.1, cz - 0.1),
+    grip: V(0, -0.092, 0.08), fore: V(0, -0.075, -0.22), hip: V(0.17, -0.17, -0.44), length: 0.98,
+    muzzle: V(0, 0, -0.645), eject: V(cx, cy + 0.1 * cs, cz - 0.1 * cs),
     handling: { kick: 0.55, rise: 1.6, roll: 0.5, side: 0.32, spring: 150, damp: 15, flash: 0.18 },
   };
 }
@@ -440,8 +436,8 @@ export function sling(k: K): GunOut {
   // bands in their rest pose (the pouch at the cheek): aimed from the tips to the pouch ties
   bands.forEach((b, i) => stretch(b, pouchRest.clone().add(V(i ? 0.02 : -0.02, 0.002, 0))));
   const script: ScrapScript = {
-    style: 'long', cycle: 0.7, cycleMarks: [[0.3, 'stoneLoad'], [0.62, 'stretch']],
-    reloadMarks: (empty) => [[0.08, 'capOpen'], ...marksLoop(0.14, 0.62, 2, 'grab', 'pour', 0.7), [0.68, 'capClose'], ...(empty ? [[0.8, 'stoneLoad'], [0.92, 'stretch']] as [number, string][] : [])],
+    style: 'long', cycle: SCRAP_MARKS.sling.cycle, cycleMarks: SCRAP_MARKS.sling.cycleMarks,
+    reloadMarks: SCRAP_MARKS.sling.reload,
     bind(find) {
       const pouchP = find('pouch')!, stoneP = find('stone')!, bandsP = [find('bandL')!, find('bandR')!], capP = find('magCap')!, ballsP = find('balls')!, spareP = find('spare')!;
       const tips = bandsP.map((b) => rest(b).clone());
@@ -613,7 +609,7 @@ export function nailer(k: K): GunOut {
   strip.visible = false;
   const script: ScrapScript = {
     style: 'pistol',
-    reloadMarks: (empty) => [[0.12, 'followerBack'], [0.22, 'stripOut'], [0.4, 'grab'], [0.62, 'stripIn'], [0.72, 'followerSnap'], ...(empty ? [[0.86, 'pumpBack'], [0.92, 'hiss']] as [number, string][] : [])],
+    reloadMarks: SCRAP_MARKS.nailer.reload,
     bind(find) {
       const noseP = find('nose')!, capP = find('cap')!, magP = find('mag')!, folP = find('follower')!, stripP = find('strip')!;
       const nr = rest(noseP).clone(), mr = rest(magP).clone(), fr = rest(folP).clone();
@@ -734,7 +730,7 @@ export function coconut(k: K): GunOut {
   frontPost(k, -0.4, ys, ys - 0.013, 'rustDark', 0.0034);
   const script: ScrapScript = {
     style: 'heavy',
-    reloadMarks: () => [[0.1, 'lift'], [0.22, 'grab'], [0.5, 'nutIn'], [0.57, 'thump'], [0.68, 'grab'], [0.74, 'crank'], [0.8, 'springLock'], [0.9, 'crankHome']],
+    reloadMarks: SCRAP_MARKS.coconut.reload,
     bind(find) {
       const nutP = find('nut')!, spareP = find('spareNut')!, springP = find('spring')!, plP = find('plunger')!, leverP = find('lever')!;
       const plRest = rest(plP).clone(), nutRest = rest(nutP).clone();
@@ -895,7 +891,7 @@ export function pipecannon(k: K): GunOut {
   charge.visible = false;
   const script: ScrapScript = {
     style: 'shotgun',
-    reloadMarks: () => [[0.07, 'grab'], [0.13, 'capTurn'], [0.21, 'capTurn'], [0.29, 'capOff'], [0.35, 'case'], [0.44, 'grab'], [0.58, 'chargeIn'], [0.64, 'capOn'], [0.7, 'capTurn'], [0.78, 'capTurn'], [0.88, 'valve'], [0.95, 'hammerCock']],
+    reloadMarks: SCRAP_MARKS.pipecannon.reload,
     bind(find) {
       const capP = find('cap')!, chainP = find('chain')!, hamP = find('hammer')!, valveP = find('valve')!, needleP = find('needle')!, chargeP = find('charge')!;
       const capRest = rest(capP).clone(), anchor = rest(chainP).clone();
@@ -1045,10 +1041,7 @@ export function bottlerocket(k: K): GunOut {
   spare.visible = false;
   const script: ScrapScript = {
     style: 'heavy',
-    reloadMarks: (empty, rounds) => {
-      const n = Math.max(1, Math.min(4, empty ? 4 : rounds));
-      return [...marksLoop(0.1, 0.74, n, 'grab', 'rocketIn', 0.82), [0.8, 'zippoOpen'], [0.86, 'flick'], [0.89, 'ignite'], [0.96, 'zippoClose']];
-    },
+    reloadMarks: SCRAP_MARKS.bottlerocket.reload,
     bind(find) {
       const rks = [0, 1, 2, 3].map((i) => find('rk' + i)!), rRest = rks.map((r) => rest(r).clone());
       const lidP = find('zlid')!, flintP = find('flint')!, pilotP = find('pilot')!, spareP = find('spare')!;
@@ -1194,7 +1187,7 @@ export function dartgun(k: K): GunOut {
   spare.visible = false;
   const script: ScrapScript = {
     style: 'long',
-    reloadMarks: (empty) => [[0.1, 'magOut'], [0.28, 'grab'], [0.46, 'magIn'], [0.52, 'magSlap'], ...(empty ? [[0.64, 'pumpBack'], [0.71, 'pumpFwd'], [0.78, 'pumpBack'], [0.85, 'pumpFwd'], [0.92, 'hiss']] as [number, string][] : [])],
+    reloadMarks: SCRAP_MARKS.dartgun.reload,
     bind(find) {
       const magP = find('mag')!, spareP = find('spareMag')!, pistonP = find('piston')!, pumpP = find('pump')!, needleP = find('needle')!;
       const mr = rest(magP).clone(), pr = rest(pistonP).clone(), pumpR = rest(pumpP).clone();
@@ -1318,7 +1311,7 @@ export function shock(k: K): GunOut {
   frontPost(k, -0.085, ys, ys - 0.009, 'steel', 0.0026);
   const script: ScrapScript = {
     style: 'pistol',
-    reloadMarks: (empty) => [[0.1, 'cellOut'], [0.3, 'grab'], [0.5, 'cellIn'], [0.56, 'click'], ...(empty ? [[0.68, 'crank'], [0.76, 'crank']] as [number, string][] : []), [0.86, 'charge']],
+    reloadMarks: SCRAP_MARKS.shock.reload,
     bind(find) {
       const arcP = find('arc')!, dialP = find('dial')!, ledP = find('led')!, magP = find('mag')!, spareP = find('spareCell')!;
       const mr = rest(magP).clone(), drop = V(0, -Math.cos(gripAng), Math.sin(gripAng));
@@ -1458,7 +1451,7 @@ export function harpoon(k: K): GunOut {
   bands.forEach((b, i) => stretch(b, rearN.clone().add(V(i ? 0.02 : -0.02, -0.002, 0))));
   const script: ScrapScript = {
     style: 'long',
-    reloadMarks: () => [[0.08, 'grab'], [0.3, 'spearSlide'], [0.44, 'spearSeat'], [0.54, 'grab'], [0.66, 'bandStretch'], [0.78, 'bandLock'], [0.9, 'reel']],
+    reloadMarks: SCRAP_MARKS.harpoon.reload,
     bind(find) {
       const spearP = find('spear')!, wishP = find('wish')!, bandsP = [find('bandL')!, find('bandR')!], reelP = find('reel')!, spareP = find('spareSpear')!;
       const sr = rest(spearP).clone(), tips = bandsP.map((b) => rest(b).clone());
@@ -1606,7 +1599,7 @@ export function paint(k: K): GunOut {
   pod.visible = false;
   const script: ScrapScript = {
     style: 'long',
-    reloadMarks: () => [[0.08, 'lidOpen'], [0.22, 'grab'], [0.4, 'pour'], [0.5, 'pour'], [0.6, 'pour'], [0.7, 'lidClose'], [0.8, 'shake'], [0.88, 'shake']],
+    reloadMarks: SCRAP_MARKS.paint.reload,
     bind(find) {
       const boltP = find('bolt')!, lidP = find('lid')!, ballsP = find('balls')!, podP = find('pod')!, needleP = find('needle')!;
       const br = rest(boltP).clone(), ballR = rest(ballsP).clone();
@@ -1735,7 +1728,7 @@ export function doublebarrel(k: K): GunOut {
   pair.visible = false;
   const script: ScrapScript = {
     style: 'shotgun',
-    reloadMarks: (empty) => [[0.07, 'leverOpen'], [0.16, 'breechOpen'], [0.24, 'case'], ...(empty ? [[0.27, 'case']] as [number, string][] : []), [0.42, 'grab'], [0.58, 'shellIn'], ...(empty ? [[0.64, 'shellIn']] as [number, string][] : []), [0.76, 'breechClose'], [0.86, 'hammerCock'], ...(empty ? [[0.93, 'hammerCock']] as [number, string][] : [])],
+    reloadMarks: SCRAP_MARKS.doublebarrel.reload,
     bind(find) {
       const brkP = find('breech')!, hamL = find('hammerL')!, hamR = find('hammerR')!, tlP = find('tlever')!, pairP = find('pair')!;
       const shL = find('shellL')!, shR = find('shellR')!;

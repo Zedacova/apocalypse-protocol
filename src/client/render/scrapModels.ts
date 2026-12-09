@@ -1605,7 +1605,7 @@ export function paint(k: K): GunOut {
     bind(find) {
       const boltP = find('bolt')!, lidP = find('lid')!, ballsP = find('balls')!, podP = find('pod')!, needleP = find('needle')!;
       const br = rest(boltP).clone(), ballR = rest(ballsP).clone();
-      const lidGrab = V(HX, HY + 0.046, HZ1 + 0.01), pour = V(HX + 0.01, HY + 0.075, 0.0), foreG = V(0, -0.06, -0.05);
+      const lidGrab = V(HX, HY + 0.046, HZ1 + 0.01), pour = V(HX + 0.012, HY + 0.05, -0.03), foreG = V(0, -0.06, -0.05);
       let jig = 0;
       return (c: ScrapCtx, o: ScrapPose) => {
         let lid = 0, level = Math.max(0.15, Math.min(1, c.ammo / 40));
@@ -1618,7 +1618,8 @@ export function paint(k: K): GunOut {
         ballsP.position.copy(ballR).add(TV.set(0, Math.sin(c.time * 90) * 0.0012 * jig, 0));
         if (c.reload >= 0) {
           const t = c.reload;
-          present(o, t, 0.0, 0.04, 0.04, 0.15, 0.32, -0.35);
+          // the hopper turned up and away so the pouring hand works below the eye line, not over it
+          present(o, t, 0.02, -0.01, -0.04, 0.1, 0.36, -0.38);
           lid = hold(t, 0.06, 0.12, 0.66, 0.72);
           if (t < 0.16) { setL(o, lidGrab, hold(t, 0.02, 0.07, 0.12, 0.17), lidP); o.lPose = 'pinch'; }
           else if (t < 0.66) {

@@ -4,7 +4,7 @@ import type { ClientMsg, ServerMsg } from '../src/shared/protocol';
 import { startServer } from '../src/server/server';
 import { LEG_R, Part } from '../src/shared/body';
 import { EnemyType } from '../src/shared/enemies';
-import { EF_MARKED, EF_PAINT, EF_PAINT_SHIFT, ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
+import { EF_BURN, EF_MARKED, EF_PAINT, EF_PAINT_SHIFT, ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
 import { partCapsule } from '../src/shared/sim/combat';
 
 let srv: ReturnType<typeof startServer>;
@@ -377,4 +377,67 @@ describe('multiplayer server', () => {
     expect((fa >> EF_PAINT_SHIFT) & 3).toBe((fb >> EF_PAINT_SHIFT) & 3);
     a.close(); b.close();
   }, 15000);
+
+  it('experimental guns over the network: one flame cone per pull and one charge per press reach every client, with the same burning creatures', async () => {
+    const a = new TestClient();
+    const b = new TestClient();
+    await Promise.all([a.open(), b.open()]);
+    a.send({ t: 'create', name: 'Ana', character: 'vega' });
+    const lobby = await a.wait<Extract<ServerMsg, { t: 'lobby' }>>((m) => m.t === 'lobby');
+    b.send({ t: 'join', code: lobby.code, name: 'Beto', character: 'kade' });
+    await a.wait((m) => m.t === 'lobby' && m.players.length === 2);
+    b.send({ t: 'lobby', ready: true });
+    await a.wait((m) => m.t === 'lobby' && m.players.every((p) => p.ready));
+    a.send({ t: 'start' });
+    const start = await a.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    await b.wait((m) => m.t === 'start');
+    a.send({ t: 'loaded' }); b.send({ t: 'loaded' });
+    await a.wait((m) => m.t === 'snap' && m.s.time > 0.1);
+
+    const sim = srv.rooms.get(lobby.code)!.sim!;
+    sim.phase = PHASE_ACTIVE; sim.toSpawn = 0; sim.enemies.length = 0;
+    const p = sim.players.get(start.you)!;
+    for (const q of sim.players.values()) q.hp = q.maxHp = 1e9;
+    p.weapons.push({ id: 'incinerator', tier: 0, mag: 100, reserve: 300 }, { id: 'railgun', tier: 0, mag: 5, reserve: 30 });
+    p.slot = p.weapons.length - 2;
+    const e = sim.spawnEnemy(EnemyType.Common)!;
+    for (let ang = 0; ang < Math.PI * 2; ang += 0.2) {
+      const x = p.x + Math.sin(ang) * 3, z = p.z + Math.cos(ang) * 3;
+      if (sim.world.lineOfSight(p.x, p.y + 1.5, p.z, x, p.y + 1, z)) { e.x = x; e.z = z; e.y = sim.world.floorAt(x, z); break; }
+    }
+    e.state = ES_CHASE; e.speed = 0; e.runner = false; e.attackCd = 99; e.specialCd = 99; e.hp = e.maxHp = 1e5;
+
+    // four pulls of the incinerator at the creature, sent by A
+    const ox = p.x, oy = p.y + sim.eyeHeight(p), oz = p.z;
+    const tx = e.x, ty = e.y + 1.1, tz = e.z, l = Math.hypot(tx - ox, ty - oy, tz - oz);
+    const fire = () => a.send({ t: 'fire', slot: p.slot, ox, oy, oz, dx: (tx - ox) / l, dy: (ty - oy) / l, dz: (tz - oz) / l });
+    for (let i = 0; i < 4; i++) { fire(); await new Promise((r) => setTimeout(r, 130)); }
+    type Snap = Extract<ServerMsg, { t: 'snap' }>;
+    const burning = (m: ServerMsg) => m.t === 'snap' && m.s.enemies.some((en) => en[0] === e.id && (en[8] & EF_BURN) !== 0);
+    await Promise.all([a.wait<Snap>(burning, 5000), b.wait<Snap>(burning, 5000)]);
+
+    // then the magnetic cannon: press (charge on) once, hold, fire
+    a.send({ t: 'switch', slot: p.weapons.length - 1 });
+    await new Promise((r) => setTimeout(r, 700));
+    a.send({ t: 'charge', on: true });
+    await new Promise((r) => setTimeout(r, 1000));
+    fire();
+    await new Promise((r) => setTimeout(r, 500));
+
+    const evs = (c: TestClient) => c.msgs.flatMap((m) => (m.t === 'snap' ? m.s.ev : []));
+    const shots = (c: TestClient, w: string) => evs(c).filter((v) => v.e === 'shot' && v.w === w).length;
+    for (const c of [a, b]) {
+      // exactly one cone event per incinerator shot, each listing the creature, and one charge on
+      const cones = evs(c).filter((v) => v.e === 'cone') as Extract<ServerMsg, { t: 'snap' }>['s']['ev'];
+      expect(cones.length).toBe(shots(c, 'incinerator'));
+      expect(cones.length).toBeGreaterThanOrEqual(1);
+      for (const v of cones) expect((v as { ids: number[] }).ids).toContain(e.id);
+      expect(evs(c).filter((v) => v.e === 'charge' && v.on).length).toBe(1);
+      expect(shots(c, 'railgun')).toBe(1);
+    }
+    // the same shots, in the same order, for both players
+    const seq = (c: TestClient) => evs(c).filter((v) => v.e === 'shot' || v.e === 'cone' || v.e === 'charge').map((v) => v.e);
+    expect(seq(a)).toEqual(seq(b));
+    a.close(); b.close();
+  }, 20000);
 });

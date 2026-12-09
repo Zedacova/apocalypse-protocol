@@ -140,6 +140,13 @@ O cliente local desenha os próprios disparos na hora e ignora o eco do servidor
 efeito. A carga de outro jogador termina no próprio evento de disparo. Estados e áreas chegam pelo
 snapshot, então não duplicam ao reconectar.
 
+O teste de rede em `tests/server.test.ts` usa um servidor real e dois clientes WebSocket. Ele confere que:
+
+- cada puxada do incinerador gera exatamente um evento `cone` em cada cliente, com a criatura atingida;
+- a carga do canhão chega uma vez;
+- o disparo do canhão chega uma vez;
+- os dois clientes recebem a mesma sequência de eventos e veem a mesma criatura queimando.
+
 ## Desempenho (navegadores e Chromebooks)
 
 - Tudo usa os pools existentes de partículas (`Effects`), luzes (`LightPool`) e decalques.
@@ -150,3 +157,15 @@ snapshot, então não duplicam ao reconectar.
 - As camadas de corrosão e fogo têm limite de 14 e 12 criaturas ao mesmo tempo. As demais ainda recebem
   partículas.
 - O áudio limita os laços simultâneos a 4 em aparelhos fracos e 7 nos demais.
+
+Pior caso medido no navegador: 12 criaturas ao mesmo tempo queimando, corroídas (estágio 2) e sufocando,
+com o incinerador disparando. O custo de JS por quadro foi:
+
+| Parte | ms por quadro |
+|---|---|
+| `labFx.update` | 0,04 |
+| `labFx.status` | 0,13 |
+| `coats.update` | 0,53 |
+| `Effects.update` (todas as partículas do jogo) | 0,15 |
+
+No pico havia 271 partículas aditivas e 266 normais, contra limites de 2400 e 1200.

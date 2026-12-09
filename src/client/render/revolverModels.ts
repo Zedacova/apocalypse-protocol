@@ -47,7 +47,7 @@ export function localIn(k: K, part: THREE.Object3D, p: THREE.Vector3) {
   k.root.updateWorldMatrix(true, true);
   return part.worldToLocal(k.root.localToWorld(p.clone()));
 }
-const chamberAt = (cy: number, rp: number, a: number) => [Math.cos(a) * rp, cy + Math.sin(a) * rp] as const;
+export const chamberAt = (cy: number, rp: number, a: number) => [Math.cos(a) * rp, cy + Math.sin(a) * rp] as const;
 const darkMat = new THREE.MeshBasicMaterial({ color: 0x030303, side: THREE.DoubleSide });
 /** Lathed solid (closed profile) with outward winding whatever the order the profile was drawn in. */
 export function lt(pts: [number, number][], y = 0, x = 0, seg = 18) {
@@ -149,7 +149,7 @@ export function inlay(k: K, fin: string, rings: LoftRing[], outline: P[], holes:
 }
 
 // ------------------------------------------------------------------------------ cylinders
-interface CylSpec {
+export interface CylSpec {
   cy: number; R: number; z0: number; z1: number; chambers: number; rp: number; rc: number;
   flute?: { rf: number; depth: number; z0: number; z1: number };
   notch?: { z0: number; z1: number; depth: number; lead?: boolean };
@@ -160,7 +160,7 @@ const chamberHoles = (c: CylSpec, rc: number, seg = 14): P[][] =>
   Array.from({ length: c.chambers }, (_, i) => { const [x, y] = chamberAt(c.cy, c.rp, (c.a0 ?? Math.PI / 2) + (i / c.chambers) * Math.PI * 2); return ngon(x, y, rc, seg); });
 
 /** Cylinder body: front band, fluted (or plain) middle, notched bolt band, rear band; chambers cut through. */
-function cylinderBody(k: K, c: CylSpec, into: THREE.Object3D) {
+export function cylinderBody(k: K, c: CylSpec, into: THREE.Object3D) {
   const a0 = c.a0 ?? Math.PI / 2;
   const circle = (r: number, n = 60) => ngon(0, c.cy, r, n);
   const L = c.z1 - c.z0, bev = 0.0009;
@@ -199,7 +199,7 @@ function cylinderBody(k: K, c: CylSpec, into: THREE.Object3D) {
 }
 
 /** Cartridges: one part per chamber (brass case, rim and primer; bullet nose visible in the chamber mouth). */
-function cartridges(k: K, c: CylSpec, into: THREE.Object3D, o: { rim: number; rimT: number; caseZ0: number; noseZ: number; nose: 'flat' | 'round' | 'hollow'; bullet: 'lead' | 'copper' }) {
+export function cartridges(k: K, c: CylSpec, into: THREE.Object3D, o: { rim: number; rimT: number; caseZ0: number; noseZ: number; nose: 'flat' | 'round' | 'hollow'; bullet: 'lead' | 'copper' }) {
   const a0 = c.a0 ?? Math.PI / 2;
   const out: THREE.Object3D[] = [];
   for (let i = 0; i < c.chambers; i++) {
@@ -252,7 +252,7 @@ function extractorStar(k: K, c: CylSpec, into: THREE.Object3D, z: number, fin = 
 /** Curved cradle under the cylinder: the window floor rises in a concave arc that follows the cylinder,
  *  so the frame reads as forged around it instead of a flat-floored box. `left`: also on the left side
  *  (swing-out guns keep the crane side flat so the cylinder can swing out). */
-function cradle(k: K, fin: string, W: number, floor: number, cy: number, R: number, z0: number, z1: number, left: boolean) {
+export function cradle(k: K, fin: string, W: number, floor: number, cy: number, R: number, z0: number, z1: number, left: boolean) {
   const rr = R + 0.0009, pts: P[] = [];
   const xs = left ? -W / 2 : 0;
   pts.push([W / 2, floor]);
@@ -364,7 +364,7 @@ export function drifter(k: K): RevolverOut {
 }
 
 /** Rear sight blade with a square notch whose ear tops sit on the sight line. */
-function rearBlade(k: K, fin: string, z: number, ys: number, base: number, notch: number, earW: number, depth: number, into?: THREE.Object3D) {
+export function rearBlade(k: K, fin: string, z: number, ys: number, base: number, notch: number, earW: number, depth: number, into?: THREE.Object3D) {
   const w = notch + earW * 2, nb = ys - 0.0032;
   k.add(fin, box(w, nb - base, depth, 0, (nb + base) / 2, z, 0.0004), into);
   for (const s of [-1, 1]) k.add(fin, box(earW, ys - nb, depth, s * (notch / 2 + earW / 2), (ys + nb) / 2, z, 0.0003), into);

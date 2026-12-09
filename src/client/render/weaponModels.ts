@@ -11,7 +11,7 @@ import { deadwood, ferryman, trench, vanguard } from './shotgunModels';
 import { ak47, garrison, parafal, scar, talon } from './rifleModels';
 import { frontier, goldcrest, pilgrim } from './repeaterModels';
 import { hush, tempest, thompson, viper } from './smgModels';
-import { junk, nailer, sling } from './scrapModels';
+import { bottlerocket, coconut, dartgun, doublebarrel, harpoon, junk, nailer, paint, pipecannon, scraprevolver, shock, sling } from './scrapModels';
 export { camoTime } from './gunMaterials';
 
 /**
@@ -1139,6 +1139,15 @@ function construct(id: string, tier: number, low = false): WeaponModel {
     case 'junk': o = junk(k); break;
     case 'sling': o = sling(k); break;
     case 'nailer': o = nailer(k); break;
+    case 'coconut': o = coconut(k); break;
+    case 'pipecannon': o = pipecannon(k); break;
+    case 'bottlerocket': o = bottlerocket(k); break;
+    case 'dartgun': o = dartgun(k); break;
+    case 'shock': o = shock(k); break;
+    case 'harpoon': o = harpoon(k); break;
+    case 'paint': o = paint(k); break;
+    case 'scraprevolver': o = scraprevolver(k); break;
+    case 'doublebarrel': o = doublebarrel(k); break;
     default: o = ranger(k);
   }
   const glow = o.glow ?? [];

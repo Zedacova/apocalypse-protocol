@@ -10,8 +10,8 @@ import { LocalTransport, WsTransport, type Transport } from './net/transport';
 import { survivorPortraits } from './render/portraits';
 import { DEFAULT_PREFS, loadPrefs, loadRecords, savePrefs, saveRecord, type UserPrefs } from './prefs';
 import { ARSENAL_IDS, loadArsenal } from './arsenal';
-import { EXPANSION_IDS, FAMILY_LABEL, PISTOL_IDS, RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, WEAPONS, startingWeapon, type WeaponFamily } from '../shared/weapons';
-import { WALLBUY_EXPANSION, WALLBUY_EXPANSION_SLOTS } from '../shared/mapgen';
+import { EXPANSION_IDS, FAMILY_LABEL, PISTOL_IDS, RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, SCRAP_IDS, WEAPONS, startingWeapon, type WeaponFamily } from '../shared/weapons';
+import { WALLBUY_EXPANSION, WALLBUY_EXPANSION_SLOTS, WALLBUY_SCRAP_EARLY, WALLBUY_SCRAP_SLOTS } from '../shared/mapgen';
 import type { WeaponPreview } from './render/weaponPreview';
 
 type Screen = 'main' | 'arsenal' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
@@ -173,10 +173,17 @@ class App {
     const ownerOf = (id: string) => { const w = WEAPONS[id]; return w.exclusive ? CHARACTERS.find((c) => c.id === w.exclusive) ?? null : null; };
     const starterOf = (id: string) => CHARACTERS.find((c) => startingWeapon(c.id) === id) ?? null;
     const owner = ownerOf(pick), starter = starterOf(pick);
-    const expansion = (EXPANSION_IDS as readonly string[]).includes(pick);
+    const scrap = (SCRAP_IDS as readonly string[]).includes(pick);
+    const expansion = scrap || (EXPANSION_IDS as readonly string[]).includes(pick);
     const onWall = !!d.wallCost && !d.boxOnly;
     const expWall = expansion && WALLBUY_EXPANSION.includes(pick);
-    const rule = expansion
+    const rule = scrap
+      ? `Arma comum de <b>parede</b> por ${d.wallCost} pontos${d.wallRound ? `, à venda a partir da <b>rodada ${d.wallRound}</b>` : ', à venda desde a primeira rodada'}. Cada mapa pendura ${WALLBUY_SCRAP_SLOTS} das ${SCRAP_IDS.length} armas de sucata (${WALLBUY_SCRAP_EARLY} delas baratas, perto do início). Não sai da Caixa Misteriosa.`
+        + (d.shock ? ` Descarga elétrica que salta para mais um alvo e deixa os zumbis lentos por ${d.shock.dur} s.` : '')
+        + (d.projectile?.cloud ? ` Cada cápsula estoura numa nuvem de tinta que cega os zumbis por alguns segundos.` : '')
+        + (d.projectile?.knock ? ` O impacto derruba zumbis comuns.` : '')
+        + (d.projectile?.kind === 'bottle' ? ` Foguetes instáveis: explodem em área (raio ${d.projectile.radius} m).` : '')
+      : expansion
       ? (expWall
         ? `<b>Caixa Misteriosa</b> e <b>parede de armas</b> por ${d.wallCost} pontos. Cada mapa pendura ${WALLBUY_EXPANSION_SLOTS} das ${WALLBUY_EXPANSION.length} armas de parede da expansão, então ela nem sempre está à venda.`
         : `Somente na <b>Caixa Misteriosa</b>. Não é vendida nas paredes nem em lojas.`)
@@ -188,12 +195,12 @@ class App {
       : `Somente na <b>Caixa Misteriosa</b>. Não é vendida nas paredes nem em lojas.`;
     const date = (t: number) => new Date(t).toLocaleDateString('pt-BR');
     const from = { box: 'Caixa Misteriosa', character: 'arma do personagem', wall: 'parede de armas' } as const;
-    const lockHint = expansion ? (expWall ? 'compre na parede ou tire da caixa' : 'ainda não saiu da caixa') : owner ? `jogue uma partida com ${owner.name}` : onWall ? 'compre na parede de armas' : starter ? `jogue com ${starter.name} ou tire da caixa` : 'ainda não saiu da caixa';
+    const lockHint = scrap ? 'compre na parede de armas' : expansion ? (expWall ? 'compre na parede ou tire da caixa' : 'ainda não saiu da caixa') : owner ? `jogue uma partida com ${owner.name}` : onWall ? 'compre na parede de armas' : starter ? `jogue com ${starter.name} ou tire da caixa` : 'ainda não saiu da caixa';
     const status = e
       ? `<span class="ars-ok">Desbloqueado</span> em ${date(e.first)} · obtido ${e.count}× (${from[e.source]})`
       : `<span class="ars-lock">Bloqueado</span> · ${lockHint}`;
     // bars are scaled against the line the weapon belongs to (sidearms or the expansion)
-    const line = (expansion ? EXPANSION_IDS : [...REVOLVER_IDS, ...PISTOL_IDS]).map((id) => WEAPONS[id]);
+    const line = (scrap ? SCRAP_IDS : expansion ? EXPANSION_IDS : [...REVOLVER_IDS, ...PISTOL_IDS]).map((id) => WEAPONS[id]);
     const top = (f: (w: typeof d) => number) => Math.max(...line.map(f));
     const acc = Math.round(100 * (1 - Math.min(1, d.spread / (expansion ? top((w) => w.spread) * 1.15 : 0.03))));
     const fullReload = (w: typeof d) => (w.shellReload ? w.shellReload * w.mag : w.reload);
@@ -210,7 +217,9 @@ class App {
           <div class="ars-tabs">${tabs(REVOLVER_IDS)}</div>
           <h3 class="ars-group">Pistolas</h3>
           <div class="ars-tabs">${tabs(PISTOL_IDS)}</div>
-          ${(Object.keys(FAMILY_LABEL) as WeaponFamily[]).map((f) => `<h3 class="ars-group">${FAMILY_LABEL[f]}</h3><div class="ars-tabs">${tabs(EXPANSION_IDS.filter((id) => WEAPONS[id].family === f))}</div>`).join('')}
+          ${(Object.keys(FAMILY_LABEL) as WeaponFamily[]).filter((f) => f !== 'scrap').map((f) => `<h3 class="ars-group">${FAMILY_LABEL[f]}</h3><div class="ars-tabs">${tabs(EXPANSION_IDS.filter((id) => WEAPONS[id].family === f))}</div>`).join('')}
+          <h3 class="ars-group">${FAMILY_LABEL.scrap}</h3>
+          <div class="ars-tabs">${tabs(SCRAP_IDS)}</div>
         </div>
         <div class="ars-body">
           <canvas class="ars-view" id="ars-view"></canvas>

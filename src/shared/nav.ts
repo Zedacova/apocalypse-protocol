@@ -79,6 +79,11 @@ export class FlowField {
     this.goal = goal;
     this.version = w.version;
     if (goal < 0) return;
+    // hot loop: typed arrays read directly, and the stair geometry looked up only on stair cells
+    // (same rules as canStep / heightOk; the expanded maps make this run over far more cells)
+    const m = w.map, blocked = w.blocked, navBlock = m.navBlock, stairDir = m.stairDir, floorH = m.floorH;
+    const eh = (c: number, dx: number, dz: number) => (stairDir[c] < 0 ? floorH[c] : edgeHeight(m, c, dx, dz));
+    const free = (c: number) => !blocked[c] && !navBlock[c];
     const heap = this.heap;
     heap.size = 0;
     dist[goal] = 0;
@@ -92,13 +97,14 @@ export class FlowField {
         const nx = cx + dx, nz = cz + dz;
         if (nx < 0 || nz < 0 || nx >= W || nz >= H) continue;
         const n = nz * W + nx;
-        if (w.blocked[n] || w.map.navBlock[n]) continue;
+        if (!free(n)) continue;
         if (dx !== 0 && dz !== 0) {
           // diagonal: both orthogonal cells must be walkable (no corner cutting)
           const a = cz * W + nx, b = nz * W + cx;
-          if (!canStep(w, n, a, 0, -dz) || !canStep(w, n, b, -dx, 0)) continue;
-          if (!heightOk(w, a, c, -dx, 0) || !heightOk(w, b, c, 0, -dz)) continue;
-        } else if (!heightOk(w, n, c, -dx, -dz)) {
+          if (!free(a) || Math.abs(eh(n, 0, -dz) - eh(a, 0, dz)) > 0.6) continue;
+          if (!free(b) || Math.abs(eh(n, -dx, 0) - eh(b, dx, 0)) > 0.6) continue;
+          if (Math.abs(eh(a, -dx, 0) - eh(c, dx, 0)) > 0.6 || Math.abs(eh(b, 0, -dz) - eh(c, 0, dz)) > 0.6) continue;
+        } else if (Math.abs(eh(n, -dx, -dz) - eh(c, dx, dz)) > 0.6) {
           continue;
         }
         const nd = d0 + cost;
@@ -110,11 +116,19 @@ export class FlowField {
     }
   }
 
-  /** World-space waypoint (next cell center) to move toward from (x,z), or null if unreachable. */
+  /**
+   * World-space waypoint (next cell center) to move toward from (x,z), or null if unreachable. Only
+   * a neighbour the walker can actually step to counts (the rules compute() spreads the field by):
+   * at the foot of a gallery's wall the cell above has the smaller distance, but the way to it is
+   * round by the stairs.
+   */
   next(x: number, z: number): [number, number] | null {
     const w = this.world, W = w.W;
     const c = w.cellAt(x, z);
     if (c < 0) return null;
+    const m = w.map, blocked = w.blocked, navBlock = m.navBlock, stairDir = m.stairDir, floorH = m.floorH;
+    const eh = (q: number, dx: number, dz: number) => (stairDir[q] < 0 ? floorH[q] : edgeHeight(m, q, dx, dz));
+    const free = (q: number) => !blocked[q] && !navBlock[q];
     const cx = c % W, cz = (c / W) | 0;
     let best = this.dist[c], bn = -1;
     for (const [dx, dz, cost] of N8) {
@@ -122,7 +136,14 @@ export class FlowField {
       if (nx < 0 || nz < 0 || nx >= W || nz >= w.H) continue;
       const n = nz * W + nx;
       const v = this.dist[n] + (cost - 1) * 0.01;
-      if (v < best) { best = v; bn = n; }
+      if (!(v < best)) continue;
+      if (dx !== 0 && dz !== 0) {
+        const a = cz * W + nx, b = nz * W + cx;
+        if (!free(a) || Math.abs(eh(n, 0, -dz) - eh(a, 0, dz)) > 0.6) continue;
+        if (!free(b) || Math.abs(eh(n, -dx, 0) - eh(b, dx, 0)) > 0.6) continue;
+        if (Math.abs(eh(a, -dx, 0) - eh(c, dx, 0)) > 0.6 || Math.abs(eh(b, 0, -dz) - eh(c, 0, dz)) > 0.6) continue;
+      } else if (Math.abs(eh(n, -dx, -dz) - eh(c, dx, dz)) > 0.6) continue;
+      best = v; bn = n;
     }
     if (bn < 0) {
       if (!isFinite(this.dist[c])) return null;

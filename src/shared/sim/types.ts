@@ -46,6 +46,15 @@ export interface SimPlayer {
   emote: number;
   emoteStart: number;
   emoteX: number; emoteY: number; emoteZ: number;
+  /** barricade held for rebuilding (-1 none), progress of the plank in hand (0..1), planks paid this round */
+  rebuild: number;
+  rebuildT: number;
+  rebuildPaid: number;
+  /** hearing stunned by a scream (0..1, decays) */
+  deaf: number;
+  /** held by a creature (HOLD_*), and its id (-1 none): the server owns the position while held */
+  hold: number;
+  holdBy: number;
   stats: { kills: number; headshots: number; damage: number; earned: number; downs: number; revives: number; shots: number; hits: number };
 }
 
@@ -78,6 +87,26 @@ export interface SimEnemy {
   stagger: number;
   dead: boolean;
   anim: number;
+  /** entry passage the zombie is breaking in through (-1 once inside), its place at the barricade, arrival order */
+  entry: number;
+  slot: number;
+  queue: number;
+  /** player it swings at through the gaps during this ES_TEAR (-1: the swing goes into the planks) */
+  tearPlayer: number;
+  // ---- special infected
+  /** Aracnídeo: 0 floor, 1 climbing a wall, 2 on the ceiling */
+  surf: number;
+  /** rushing to a scream until this simulation time */
+  lure: number;
+  /** ability target point (arm lash, wall to climb, dash heading) */
+  tx: number; tz: number;
+  /** survivor held (-1 none) and how long it has been held */
+  holdP: number;
+  holdT: number;
+  /** health when the current ability began (damage taken since can interrupt it) */
+  abilityHp: number;
+  /** length of the current ES_RECOVER */
+  recover: number;
   // ---- localized damage
   /** remaining health of each body part (see shared/body.ts) */
   partHp: number[];

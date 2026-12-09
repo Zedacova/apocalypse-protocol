@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CELL } from '../../shared/constants';
-import { CELL_SOLID, type MapData, type Room, type Theme } from '../../shared/mapgen';
+import { RAIL_DROP } from '../../shared/world';
+import { buildStructure } from './structure';
+import { CELL_ENTRY, CELL_SOLID, ENTRY_DEPTH, ENTRY_H, ENTRY_HALF_W, type MapData, type Room, type Theme } from '../../shared/mapgen';
 import type { MatKey, Materials } from './materials';
 
 const DIRS: [number, number][] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -30,8 +32,13 @@ class Acc {
   }
 }
 
-function themeMats(theme: Theme, type: Room['type']): { wall: MatKey; floor: MatKey; ceil: MatKey; scale: number } {
+function themeMats(theme: Theme, type: Room['type']): { wall: MatKey; floor: MatKey; ceil: MatKey; scale: number; pit?: MatKey; pitScale?: number } {
   switch (theme) {
+    case 'grand': return { wall: 'wall_ornate', floor: 'floor_marble', ceil: 'ceil_coffer', scale: 6, pit: 'wall_ornate', pitScale: 6 };
+    case 'hospital': return { wall: 'wall_hospital', floor: 'floor_vinyl', ceil: 'ceil', scale: 6, pit: 'wall_tile', pitScale: 3 };
+    case 'industrial': return { wall: 'wall_corrugated', floor: 'floor_concrete', ceil: 'ceil_metal', scale: 4 };
+    case 'ruin': return { wall: 'wall_scorched', floor: 'floor_scorched', ceil: 'ceil', scale: 3.6 };
+    case 'underground': return { wall: 'wall_tile', floor: 'floor_quarry', ceil: 'ceil', scale: 3 };
     case 'lab': return { wall: 'wall_lab', floor: 'floor_lab', ceil: 'ceil', scale: 2 };
     case 'garage': return { wall: 'wall_brick', floor: 'floor_concrete', ceil: 'ceil_metal', scale: 3 };
     case 'yard': return { wall: 'wall_concrete', floor: 'floor_dirt', ceil: 'ceil', scale: 3.6 };
@@ -50,6 +57,8 @@ export interface LightFixture {
   flicker: number;
   room: number;
   kind: string;
+  /** height of the lamp over the floor under it: lamps high over a sunken floor light further */
+  reach: number;
 }
 
 export interface BuiltMap {
@@ -70,7 +79,12 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
   };
   const roomOf = (c: number) => (map.room[c] >= 0 ? map.rooms[map.room[c]] : map.rooms[0]);
   const solid = (x: number, z: number) => x < 0 || z < 0 || x >= W || z >= map.h || map.cells[z * W + x] === CELL_SOLID;
-  const wallTop = (c: number) => (map.ceilH[c] > 0 ? map.ceilH[c] : YARD_WALL);
+  // a hole in a roof (the ruins) shows the broken slab edge round it, not a yard wall
+  const wallTop = (c: number) => {
+    if (map.ceilH[c] > 0) return map.ceilH[c];
+    const r = map.room[c] >= 0 ? map.rooms[map.room[c]] : null;
+    return r && r.ceil > 0 ? r.ceil + 0.7 : YARD_WALL;
+  };
   const isStair = (c: number) => map.stairDir[c] >= 0;
 
   /** vertical wall quad on cell edge: (ex,ez) edge center, normal (nx,nz), height y0..y1 */
@@ -107,6 +121,19 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
       const n = (occl(cx + dx, cz, aoH) ? 1 : 0) + (occl(cx, cz + dz, aoH) ? 1 : 0) + (occl(cx + dx, cz + dz, aoH) ? 1 : 0);
       return [1, 0.74, 0.55, 0.45][n];
     };
+    // nothing around to darken (the middle of a large room): one plain quad, same shading, 2 triangles
+    // instead of 8 (keeps the expanded maps' far larger floors and ceilings cheap)
+    let open = true;
+    for (let dz = -1; dz <= 1 && open; dz++) for (let dx = -1; dx <= 1 && open; dx++) if ((dx || dz) && occl(cx + dx, cz + dz, aoH)) open = false;
+    if (open) {
+      const sh = up ? 1 : 0.9, ny = up ? 1 : -1;
+      const c4 = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([gx, gz]) => {
+        const x = (cx + gx) * CELL, z = (cz + gz) * CELL;
+        return a.vert(x, y, z, 0, ny, 0, x / scale, z / scale, sh);
+      });
+      if (up) { a.tri(c4[0], c4[2], c4[1]); a.tri(c4[0], c4[3], c4[2]); } else { a.tri(c4[0], c4[1], c4[2]); a.tri(c4[0], c4[2], c4[3]); }
+      return;
+    }
     const ids: number[] = [];
     for (let gz = 0; gz <= 2; gz++) for (let gx = 0; gx <= 2; gx++) {
       const x = (cx + gx / 2) * CELL, z = (cz + gz / 2) * CELL;
@@ -121,7 +148,7 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
   const boxGeoms: THREE.BufferGeometry[] = [];
   for (let cz = 0; cz < map.h; cz++) for (let cx = 0; cx < W; cx++) {
     const c = cz * W + cx;
-    if (map.cells[c] === CELL_SOLID) continue;
+    if (map.cells[c] === CELL_SOLID || map.cells[c] === CELL_ENTRY) continue;
     const room = roomOf(c);
     const tm = themeMats(room.theme, room.type);
     const fh = map.floorH[c];
@@ -131,6 +158,12 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
       // steps
       const d = map.stairDir[c];
       const [ax, az] = DIRS[d];
+      // steps stand on the lowest floor next to them (a stair down into a sunken floor starts below 0)
+      let base = Math.min(0, map.stairH0[c], map.stairH1[c]);
+      for (const [qx, qz] of DIRS) {
+        const n = (cz + qz) * W + cx + qx;
+        if (map.cells[n] !== CELL_SOLID && !isStair(n)) base = Math.min(base, map.floorH[n]);
+      }
       for (let k = 0; k < 4; k++) {
         const h = map.stairH0[c] + ((map.stairH1[c] - map.stairH0[c]) * (k + 1)) / 4;
         const along0 = k * 0.5, along1 = (k + 1) * 0.5;
@@ -138,8 +171,8 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
         const mid = (along0 + along1) / 2;
         const ccx = (cx + 0.5) * CELL + ax * (mid - CELL / 2), ccz = (cz + 0.5) * CELL + az * (mid - CELL / 2);
         const sx = ax !== 0 ? 0.5 : CELL, sz = az !== 0 ? 0.5 : CELL;
-        const g = new THREE.BoxGeometry(sx, h, sz);
-        g.translate(ccx, h / 2, ccz);
+        const g = new THREE.BoxGeometry(sx, h - base, sz);
+        g.translate(ccx, (h + base) / 2, ccz);
         boxGeoms.push(g);
       }
     }
@@ -160,13 +193,63 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
       if (!isStair(c) && !isStair(n) && map.floorH[n] > fh + 0.01) {
         // face of the higher neighbour, seen from this cell
         const nr = roomOf(n);
-        wallQuad(acc(themeMats(nr.theme, nr.type).wall), ex, ez, -dx, -dz, fh, map.floorH[n], 3.6, false);
+        const nm = themeMats(nr.theme, nr.type);
+        wallQuad(acc(nm.pit ?? nm.wall), ex, ez, -dx, -dz, fh, map.floorH[n], nm.pitScale ?? 3.6, false);
       }
+    }
+  }
+
+  // zombie entry passages: jambs narrowing the opening, then a short corridor fading into black
+  const backs: THREE.BufferGeometry[] = [];
+  {
+    const quad = (a: Acc, p: number[][], n: number[], uv: number[][], col: number[]) => {
+      const ids = p.map((q, i) => a.vert(q[0], q[1], q[2], n[0], n[1], n[2], uv[i][0], uv[i][1], col[i]));
+      // wind the triangles to face the normal
+      const ux = p[1][0] - p[0][0], uy = p[1][1] - p[0][1], uz = p[1][2] - p[0][2];
+      const vx = p[2][0] - p[0][0], vy = p[2][1] - p[0][1], vz = p[2][2] - p[0][2];
+      const face = (uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2];
+      if (face >= 0) { a.tri(ids[0], ids[1], ids[2]); a.tri(ids[0], ids[2], ids[3]); }
+      else { a.tri(ids[0], ids[2], ids[1]); a.tri(ids[0], ids[3], ids[2]); }
+    };
+    const HW = ENTRY_HALF_W, D = ENTRY_DEPTH, H = ENTRY_H;
+    const fade = (d: number) => 0.62 * Math.pow(1 - d / D, 1.6) + 0.035;
+    for (const en of map.entries) {
+      const room = map.rooms[en.room];
+      const tm = themeMats(room.theme, room.type);
+      const fh = map.floorH[en.cell];
+      const rx = en.nz, rz = -en.nx; // lateral axis
+      const P = (lat: number, y: number, d: number) => [en.x + rx * lat - en.nx * d, fh + y, en.z + rz * lat - en.nz * d];
+      const wuv = (q: number[]) => [(q[0] * rx + q[2] * rz) / tm.scale, q[1] / tm.scale];
+      // jambs on the wall face
+      for (const [l0, l1] of [[-CELL / 2, -HW], [HW, CELL / 2]]) {
+        const pts = [P(l0, 0, 0), P(l1, 0, 0), P(l1, H, 0), P(l0, H, 0)];
+        quad(acc(tm.wall), pts, [en.nx, 0, en.nz], pts.map(wuv), [0.5, 0.5, 0.95, 0.95]);
+      }
+      // side walls of the passage
+      for (const side of [-1, 1]) {
+        const pts = [P(side * HW, 0, 0), P(side * HW, 0, D), P(side * HW, H, D), P(side * HW, H, 0)];
+        const uv = pts.map((q, i) => [(i === 1 || i === 2 ? D : 0) / tm.scale, q[1] / tm.scale]);
+        quad(acc(tm.wall), pts, [-side * rx, 0, -side * rz], uv, [fade(0) * 0.7, fade(D), fade(D), fade(0)]);
+      }
+      // floor and ceiling
+      {
+        const fl = [P(-HW, 0, 0), P(HW, 0, 0), P(HW, 0, D), P(-HW, 0, D)];
+        quad(acc(tm.floor), fl, [0, 1, 0], fl.map((q) => [q[0] / 2, q[2] / 2]), [fade(0) * 0.8, fade(0) * 0.8, fade(D), fade(D)]);
+        const ce = [P(-HW, H, 0), P(HW, H, 0), P(HW, H, D), P(-HW, H, D)];
+        quad(acc(tm.wall), ce, [0, -1, 0], ce.map((q) => [q[0] / tm.scale, q[2] / tm.scale]), [fade(0) * 0.6, fade(0) * 0.6, fade(D), fade(D)]);
+      }
+      // the dark end
+      const back = new THREE.PlaneGeometry(HW * 2, H);
+      back.rotateY(Math.atan2(en.nx, en.nz));
+      const bp = P(0, H / 2, D);
+      back.translate(bp[0], bp[1], bp[2]);
+      backs.push(back);
     }
   }
 
   const group = new THREE.Group();
   group.name = 'map';
+  if (backs.length) group.add(new THREE.Mesh(mergeGeometries(backs), mats.black));
   for (const [k, a] of accs) {
     const mesh = new THREE.Mesh(a.geometry(), mats.world.get(k)!);
     mesh.receiveShadow = true;
@@ -180,51 +263,72 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
     group.add(stairs);
   }
 
-  // platform railings + hazard edge strips
+  // railings on every edge with a drop behind it (World.collide stops bodies at the same edges)
   {
-    const rails: THREE.BufferGeometry[] = [];
+    const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const put = (m: THREE.Material, g: THREE.BufferGeometry) => { if (!byMat.has(m)) byMat.set(m, []); byMat.get(m)!.push(g.index ? g.toNonIndexed() : g); };
     for (let cz = 0; cz < map.h; cz++) for (let cx = 0; cx < W; cx++) {
       const c = cz * W + cx;
-      if (map.cells[c] === CELL_SOLID || map.floorH[c] < 1 || isStair(c)) continue;
+      if (map.cells[c] === CELL_SOLID || isStair(c)) continue;
+      const fh = map.floorH[c];
+      const theme = roomOf(c).theme;
       for (let d = 0; d < 4; d++) {
         const [dx, dz] = DIRS[d];
         const n = (cz + dz) * W + cx + dx;
-        if (map.cells[n] === CELL_SOLID || isStair(n) || map.floorH[n] >= map.floorH[c] - 0.5) continue;
-        const ex = (cx + 0.5) * CELL + dx * (CELL / 2 - 0.08), ez = (cz + 0.5) * CELL + dz * (CELL / 2 - 0.08);
-        const len = CELL;
-        const top = new THREE.BoxGeometry(dx ? 0.06 : len, 0.06, dz ? 0.06 : len);
-        top.translate(ex, map.floorH[c] + 1.05, ez);
-        const mid = new THREE.BoxGeometry(dx ? 0.04 : len, 0.04, dz ? 0.04 : len);
-        mid.translate(ex, map.floorH[c] + 0.55, ez);
-        rails.push(top, mid);
-        for (const o of [-0.95, 0]) {
-          const post = new THREE.BoxGeometry(0.07, 1.05, 0.07);
-          post.translate(ex + (dz ? o : 0) * 1, map.floorH[c] + 0.525, ez + (dx ? o : 0));
-          rails.push(post);
+        if (map.cells[n] === CELL_SOLID || isStair(n) || map.floorH[n] >= fh - RAIL_DROP) continue;
+        const ex = (cx + 0.5) * CELL + dx * (CELL / 2 - 0.1), ez = (cz + 0.5) * CELL + dz * (CELL / 2 - 0.1);
+        const bx = (w: number, h: number, t: number, y: number, o = 0) => {
+          const g = new THREE.BoxGeometry(dx ? t : w, h, dz ? t : w);
+          g.translate(ex + (dz ? o : 0), fh + y, ez + (dx ? o : 0));
+          return g;
+        };
+        if (theme === 'grand') {
+          // stone balustrade: plinth, balusters, a brass-capped coping
+          put(mats.concreteProp, bx(CELL, 0.16, 0.34, 0.08));
+          put(mats.concreteProp, bx(CELL, 0.14, 0.38, 0.93));
+          put(mats.brass, bx(CELL, 0.05, 0.12, 1.03));
+          for (let k = 0; k < 6; k++) {
+            const g = new THREE.CylinderGeometry(0.055, 0.075, 0.7, 6);
+            g.translate(ex + (dz ? -0.83 + k * 0.33 : 0), fh + 0.51, ez + (dx ? -0.83 + k * 0.33 : 0));
+            put(mats.concreteProp, g);
+          }
+          continue;
         }
+        const m = fh >= 1 ? mats.hazard : theme === 'hospital' ? mats.enamel : mats.darkMetal;
+        put(m, bx(CELL, 0.06, 0.06, 1.05));
+        put(m, bx(CELL, 0.04, 0.04, 0.55));
+        if (fh < 1) put(m, bx(CELL, 0.12, 0.03, 0.06)); // kick plate
+        for (const o of [-0.95, 0]) put(m, bx(0.07, 1.05, 0.07, 0.525, o));
       }
     }
-    if (rails.length) group.add(new THREE.Mesh(mergeGeometries(rails.map((r) => r.toNonIndexed())), mats.hazard));
+    for (const [m, gs] of byMat) group.add(new THREE.Mesh(mergeGeometries(gs), m));
   }
 
   // pipes along long walls
   {
     const pipes: THREE.BufferGeometry[] = [];
+    const count: Partial<Record<Room['type'], number>> = {
+      corridor: 2, tunnel: 3, depot: 2, hall: 2, garage: 2, atrium: 2,
+      undercroft: 4, morgue: 3, warehouse: 2, ruins: 1, pavilion: 2,
+    };
     for (const r of map.rooms) {
-      if (r.type === 'yard' || r.type === 'secret' || r.type === 'start') continue;
-      if (!(r.type === 'corridor' || r.type === 'tunnel' || r.type === 'depot' || r.type === 'hall' || r.type === 'garage')) continue;
+      const nPipes = count[r.type] ?? 0;
+      if (!nPipes) continue;
       const alongX = r.w >= r.h;
       const len = (alongX ? r.w : r.h) * CELL;
       const side = (r.id % 2) ? 0 : 1;
-      for (let k = 0; k < (r.type === 'tunnel' ? 3 : 2); k++) {
+      for (let k = 0; k < nPipes; k++) {
         const rad = 0.09 + 0.05 * ((k + r.id) % 2);
         const g = new THREE.CylinderGeometry(rad, rad, len, 10, 1, true);
         g.rotateZ(Math.PI / 2);
         if (!alongX) g.rotateY(Math.PI / 2);
-        const y = r.ceil - 0.35 - k * 0.32;
-        const off = 0.25 + k * 0.05;
-        if (alongX) g.translate((r.x + r.w / 2) * CELL, y, side ? r.y * CELL + off : (r.y + r.h) * CELL - off);
-        else g.translate(side ? r.x * CELL + off : (r.x + r.w) * CELL - off, y, (r.y + r.h / 2) * CELL);
+        // the underground runs its pipes along both walls
+        const sd = r.type === 'undercroft' && k >= 2 ? 1 - side : side;
+        const kk = r.type === 'undercroft' ? k % 2 : k;
+        const y = r.ceil - 0.35 - kk * 0.32;
+        const off = 0.25 + kk * 0.05;
+        if (alongX) g.translate((r.x + r.w / 2) * CELL, y, sd ? r.y * CELL + off : (r.y + r.h) * CELL - off);
+        else g.translate(sd ? r.x * CELL + off : (r.x + r.w) * CELL - off, y, (r.y + r.h / 2) * CELL);
         pipes.push(g);
       }
     }
@@ -233,6 +337,8 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
       group.add(m);
     }
   }
+
+  group.add(buildStructure(map, mats));
 
   // light fixtures (instanced emissive panels)
   const fixtures: LightFixture[] = [];
@@ -254,13 +360,39 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
     pp.y += 0.06;
     m4.compose(pp, q, s);
     housingMesh.setMatrixAt(i, m4);
-    const f: LightFixture = { index: i, x: l.x, y: l.y - 0.25, z: l.z, color, intensity: l.intensity, flicker: l.flicker, room: l.room, kind: l.kind };
+    const under = map.floorH[Math.floor(l.z / CELL) * W + Math.floor(l.x / CELL)] ?? 0;
+    const f: LightFixture = { index: i, x: l.x, y: l.y - 0.25, z: l.z, color, intensity: l.intensity, flicker: l.flicker, room: l.room, kind: l.kind, reach: l.y - under };
     fixtures.push(f);
     fixtureMesh.setColorAt(i, color.clone().multiplyScalar(l.intensity > 0 ? 4 : 0.03));
   });
   fixtureMesh.instanceMatrix.needsUpdate = true;
   if (fixtureMesh.instanceColor) fixtureMesh.instanceColor.needsUpdate = true;
   group.add(fixtureMesh, housingMesh);
+
+  // lamps hung below a high ceiling: two thin cables each, one instanced mesh
+  {
+    const hung = map.lights.filter((l) => {
+      const c = Math.floor(l.z / CELL) * W + Math.floor(l.x / CELL);
+      return map.ceilH[c] > l.y + 0.6;
+    });
+    if (hung.length) {
+      const cable = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 4, 1, true), mats.darkMetal, hung.length * 2);
+      let k = 0;
+      for (const l of hung) {
+        const top = map.ceilH[Math.floor(l.z / CELL) * W + Math.floor(l.x / CELL)];
+        const len = top - l.y;
+        const rot = (Math.floor(l.x + l.z) % 2) * Math.PI / 2;
+        for (const side of [-0.55, 0.55]) {
+          const ox = Math.cos(rot) * side, oz = -Math.sin(rot) * side;
+          m4.compose(new THREE.Vector3(l.x + ox, l.y + len / 2 + 0.05, l.z + oz), q.identity(), new THREE.Vector3(1, len, 1));
+          cable.setMatrixAt(k++, m4);
+        }
+      }
+      cable.instanceMatrix.needsUpdate = true;
+      cable.matrixAutoUpdate = false;
+      group.add(cable);
+    }
+  }
 
   // volumetric light cones
   let coneMesh: THREE.InstancedMesh | null = null;
@@ -284,9 +416,27 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
   }
 
   // spawner openings
-  const spawnerGroup = new THREE.Group();
-  for (const sp of map.spawners) spawnerGroup.add(buildSpawner(sp.kind, mats, sp.x, sp.z, sp.nx, sp.nz, map.floorH[sp.cell]));
-  group.add(spawnerGroup);
+  // (static: merged into one mesh per material, not a handful of meshes per opening)
+  {
+    const spawnerGroup = new THREE.Group();
+    for (const sp of map.spawners) spawnerGroup.add(buildSpawner(sp.kind, mats, sp.x, sp.z, sp.nx, sp.nz, map.floorH[sp.cell]));
+    spawnerGroup.updateMatrixWorld(true);
+    const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    spawnerGroup.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld);
+      for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      const m = o.material as THREE.Material;
+      if (!byMat.has(m)) byMat.set(m, []);
+      byMat.get(m)!.push(g);
+    });
+    for (const [m, gs] of byMat) {
+      const mesh = new THREE.Mesh(mergeGeometries(gs), m);
+      mesh.matrixAutoUpdate = false;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+  }
 
   // per-room fog
   const roomFog = map.rooms.map((r) => {
@@ -296,6 +446,11 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
       case 'garage': return { color: new THREE.Color(0x1a130c), density: 0.045 };
       case 'yard': return { color: new THREE.Color(0x101722), density: 0.06 };
       case 'tunnel': return { color: new THREE.Color(0x14110c), density: 0.055 };
+      case 'grand': return { color: new THREE.Color(0x15110d), density: 0.032 };
+      case 'industrial': return { color: new THREE.Color(0x12141a), density: 0.036 };
+      case 'hospital': return { color: new THREE.Color(0x0f1714), density: 0.045 };
+      case 'ruin': return { color: new THREE.Color(0x14131a), density: 0.05 };
+      case 'underground': return { color: new THREE.Color(0x0b1210), density: 0.065 };
       default: return { color: new THREE.Color(0x111821), density: 0.045 };
     }
   });

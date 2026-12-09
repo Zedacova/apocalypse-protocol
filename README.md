@@ -41,7 +41,7 @@ npm test             # vitest: mapas, simulação, economia, anti-cheat, servido
 | R | recarregar |
 | T | inspecionar a arma |
 | 1 2 3, roda do mouse, Q | trocar arma |
-| E | interagir / comprar (segure para reanimar) |
+| E | interagir / comprar (segure para reanimar ou para reconstruir uma barricada) |
 | V / G / F | faca / granada / lanterna |
 | B | dançar: toque repete a última dança (ou para); segure, aponte o mouse e solte para escolher |
 | 1 2 3 (quando oferecido) | escolher mutação |
@@ -120,8 +120,81 @@ e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
 - **Pontos:** acerto, abate (corpo, cabeça e corpo a corpo, com um pequeno bônus por rodada), abates especiais
   (multiplicador por tipo) e bônus por rodada concluída, pago a todos os jogadores ainda na partida.
 - **Últimos 5 zumbis:** quando não há mais zumbis para surgir e restam 5 ou menos vivos, a simulação marca todos
-  (`EF_MARKED` no snapshot), e cada cliente desenha um contorno ao redor deles. O contorno respeita paredes e
-  continua visível no escuro e à distância.
+  (`EF_MARKED` no snapshot), e cada cliente desenha um contorno ao redor deles. Atrás de paredes eles aparecem
+  como uma silhueta brilhante, para o jogador saber onde estão; à vista, só o contorno. Continuam visíveis no
+  escuro e à distância.
+
+## Mapas e barricadas
+
+- **Mapas amplos e abertos:** a instalação tem 128×128 células de 2 m (o gerador original tinha 68×68), em média
+  37 salas de 595 m² e pé-direito alto. O mapa expandido é feito só de ambientes próprios, nenhuma sala antiga:
+  - **Grande Salão** (1–2 por mapa, até 1 900 m², teto de 12 m): galeria de 3 células com balaustrada de pedra em
+    volta de uma nave rebaixada 3,6 m, duas escadarias de 4 células de largura descendo até ela, pilares com base
+    e capitel, paredes de cantaria com rodapé escuro e friso, janelas altas em arco, teto em caixotões, lustres e
+    o monumento em ruínas no centro da nave.
+  - **Galpão industrial**: pilares de aço em perfil I a cada 10 m, tesouras e terças no teto de 10 m, ponte rolante
+    com gancho, janelas altas, chapa ondulada sobre base de concreto, prensas, tornos, bobinas e estantes.
+  - **Enfermaria** (hospital abandonado): leitos com a cabeceira na parede, carrinhos, suportes de soro,
+    cadeiras de rodas, janelas gradeadas, parede de duas cores descascando, piso vinílico, luz fria piscando.
+  - **Pavilhão hospitalar** (dois pavimentos): passarela no nível de cima com guarda-corpo em volta de um poço
+    3,4 m mais baixo, ponte cruzando o poço, uma escada para cada metade, colunas na borda, azulejo no andar de
+    baixo e janelas nos dois andares, para ver de um pavimento ao outro.
+  - **Complexo industrial destruído**: teto desabado com buracos para o céu, bordas da laje quebrada com
+    vergalhões, tocos de parede de alturas diferentes com brechas, vigas caídas, tanques, máquinas queimadas.
+  - **Hospital subterrâneo**: corredores de 3–4 células com azulejo, piso de cerâmica vermelha, tubulação e
+    eletrocalha no teto baixo, portas de aço lacradas, macas; e salas (necrotério, câmara fria) com gavetas
+    mortuárias, mesas de autópsia, ralos e sacos de corpo. Luz quase toda queimada, com lâmpadas de emergência.
+
+  Portas e passagens têm 3 a 5 células (6–10 m); quando duas salas se abrem uma para a outra, a parede entre elas
+  vira uma **colunata**. Os obstáculos ficam soltos no meio das salas (os móveis de parede ficam encostados nela),
+  todo desnível tem guarda-corpo (que segura jogadores e zumbis) e os zumbis sobem e descem pelas escadas.
+  Detalhes e medições em `docs/VALIDACAO-BALANCEAMENTO.md`.
+- **Sala inicial preservada:** o gerador original continua rodando com a mesma semente; a sala inicial dele (tamanho,
+  nome, piso, paredes, portas e preços, armas de parede, móveis, decoração, luzes e as duas aberturas) é copiada
+  intacta para o mapa expandido, e as salas novas se ligam nas portas originais. Um teste compara as duas, campo a
+  campo, em 25 sementes.
+- **Entradas com barricadas:** os zumbis surgem no fundo escuro de passagens estreitas abertas nas paredes (em média
+  108 por mapa, viradas para os quatro lados; 2 na área inicial), fechadas por 6 tábuas pregadas numa moldura. Eles
+  andam até as tábuas, arrancam uma por golpe (intacta → danificada → muito danificada → destruída), passam pela
+  abertura e caçam os jogadores. Com 3 tábuas ou menos eles alcançam quem estiver colado na abertura pelas frestas.
+  Tiros passam pelas frestas.
+- **Reconstruir:** segure **E** em frente à abertura. Cada tábua leva 0,7 s (até 1 s nas rodadas altas; Mãos
+  Rápidas encurta para 65%) e paga 10 pontos, até um limite de tábuas pagas por rodada (7 na rodada 1, até 40). Soltar
+  o E, se afastar, atirar, recarregar, trocar de arma ou cair interrompe: as tábuas já pregadas ficam, a que estava na
+  mão é perdida. Dois jogadores podem reconstruir juntos; cada um recebe pelas tábuas que pregou.
+- **Dificuldade:** dano por golpe nas tábuas, zumbis por entrada (1 atacante até a rodada 4, depois 2, com fila maior
+  a partir da 12) e número de entradas ativas ao mesmo tempo sobem com a rodada (tabela em
+  `docs/VALIDACAO-BALANCEAMENTO.md`). O Brutamontes arranca três tábuas por golpe.
+- **Multiplayer:** o servidor decide a vida de cada barricada, os golpes, as reconstruções e os pontos. O cliente só
+  manda "estou segurando E na barricada N" ou "soltei"; o snapshot traz apenas as barricadas danificadas.
+
+## Infectados especiais
+
+Sete criaturas raras que surgem no meio da horda comum, cada uma com uma habilidade, um aviso visível e sonoro antes
+dela e uma forma de reagir. Nenhuma tem vida inflada: a ameaça está na habilidade.
+
+| Criatura | Rodada | Raridade | Habilidade | Como reagir |
+|---|---|---|---|---|
+| **Aracnídeo** | 5 | incomum | anda nas paredes e no teto, para no alto e se solta em cima de um jogador | tremor e estalos antes da queda (0,5 s): sair de baixo; um tiro forte derruba ele do teto |
+| **Inchado** | 6 | incomum | ao morrer incha (0,8 s), estoura (dano por distância, não atravessa paredes) e deixa uma nuvem tóxica (dano por segundo, 8 s) | matar de longe, sair do raio e da nuvem |
+| **Gritador** | 8 | incomum | inspira (1 s) e grita: som abafado, zumbido, imagem dupla e tremor por alguns segundos, sem tirar o controle; os zumbis num raio de 30 m correm até o grito pela navegação normal (nada surge nem teletransporta) | alvo prioritário, pouca vida; dano forte durante a inspiração cancela o grito |
+| **Hospedeiro** | 10 | especial | parasitas se mexem sob a pele; ao morrer rompe e solta 3 a 5 parasitas pequenos e rápidos (no máximo 12 vivos no total) | matar perto de uma porta ou com explosivo; parasitas morrem com um tiro |
+| **Desmembrado** | 11 | especial | rasteja aos espasmos com braços invertidos; se ergue (0,45 s) e agarra por até 1,5 s; arranca tábuas no dobro da velocidade, mas uma a uma, pelas regras normais da barricada | recuar durante o aviso; atirar nele solta na hora |
+| **Espectro** | 17 | especial | escuro e de baixo contraste (nunca invisível); prefere as áreas escuras, chega em silêncio, se encolhe (0,5 s), avança rápido, golpeia e recua | lanterna e luz: iluminado e olhado ele fica lento; ouvir a respiração a menos de 7 m |
+| **Aberração** | 21 | especial | braços longos: varredura horizontal com preparação; arremessa o braço (0,85 s de aviso) e puxa pelo chão quem estiver na linha, nunca através de paredes | sair da linha durante o aviso; atirar nela durante o puxão solta |
+
+- **Surgimento:** cada uma estreia sozinha na sua rodada (um único exemplar garantido). Depois o limite de vivos ao
+  mesmo tempo cresce devagar (incomuns: 1 → até 4; especiais: 1 → até 2; +1 a cada 2 jogadores extras) e o peso no
+  sorteio sobe aos poucos. Os comuns continuam sendo a maior parte da horda.
+- **Modelos:** low-poly facetado sobre o mesmo esqueleto humanoide dos zumbis (a mesma ragdoll, ferimentos e
+  desmembramento), com partes extras animadas: barriga que respira e incha, papo do Gritador, sete caroços que andam sob
+  a pele do Hospedeiro, olhos extras do Aracnídeo. Animações próprias de locomoção, aviso, habilidade e recuperação.
+- **Som:** cada criatura tem uma biblioteca sintetizada e posicional (respiração, chiados, estalos, gorgolejos), com
+  variações a cada chamada, e sons próprios de aviso, habilidade e morte.
+- **Multiplayer:** tudo é decidido pelo servidor (estados, golpes, agarrões, puxões, nuvens, surdez). Enquanto
+  agarrado ou puxado, o servidor controla a posição do jogador e ignora a enviada pelo cliente; mirar continua livre.
+  O snapshot leva a surdez (`df`), quem segura (`hold`/`hb`) e as nuvens (`gas`). Não há mensagem do cliente para
+  habilidades.
 
 ## Danças
 
@@ -134,6 +207,8 @@ Cinco danças: Dança Desengonçada, Hip Hop da Cobra, Twerk, Breakdance 1990 e 
 - **Zumbis:** quando a equipe perde, todo zumbi ainda de pé dança uma das cinco, sorteada pelo id do zumbi (a mesma em
   todos os computadores). A câmera sobe e circula a horda por alguns segundos antes dos resultados; clique ou Espaço
   pula para os resultados.
+- **Música:** nesse momento toca "Ameba Mode On" desde o começo, e ela continua na tela de resultados. Ao sair dos
+  resultados volta a música do menu.
 - **Arquivos:** as animações foram baixadas do Mixamo e convertidas para o esqueleto do jogo por
   `npx tsx scripts/convert-dances.mts <pasta com os .fbx>`. O script grava `src/client/assets/dances/*.bin` (só
   rotações das juntas, sem o modelo do Mixamo). Os `.fbx` originais não vão para o repositório.
@@ -142,24 +217,30 @@ Cinco danças: Dança Desengonçada, Hip Hop da Cobra, Twerk, Breakdance 1990 e 
 
 ```
 src/shared/        código usado pelo servidor E pelo cliente
-  mapgen.ts        gerador procedural por semente (salas, portas, escadas, segredos, máquinas) + validação de navegabilidade
+  mapgen.ts        gerador procedural por semente (salas, portas, escadas, segredos, máquinas, entradas com barricada;
+                   sala inicial copiada do gerador original) + validação de navegabilidade
   world.ts         colisão de cilindro, chão/escadas, raycast em grade com props
   nav.ts           flow fields (Dijkstra) para a IA
   sim/             simulação autoritativa: Simulation (rodadas, economia, caixa, altar, vantagens, mutações,
-                   quedas/reanimação), combat.ts (tiros, projéteis, explosões, regiões de acerto), ai.ts (6 classes de inimigos + chefe)
+                   quedas/reanimação), combat.ts (tiros, projéteis, explosões, regiões de acerto), ai.ts (6 classes de inimigos + chefe),
+                   specials.ts (7 infectados especiais: habilidades, agarrões, nuvens, mapa de luz),
+                   barricades.ts (entradas: filas, golpes nas tábuas, passagem, reconstrução e recompensa)
   protocol.ts      mensagens cliente/servidor e snapshot
   validate.ts      validação estrita de toda mensagem do cliente
 src/server/        Node + ws: salas por código, lobby, prontos, 30 Hz de simulação, 20 Hz de snapshots, rate limiting
 site/              site de apresentação (copiado para dist/client na build; o jogo vai para dist/client/jogo)
 src/client/
   game/            Game (interpolação, previsão de movimento, armas, interação, espectador), Input, PlayerController
-  render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, rig humanoide + ragdoll,
-                   inimigos, máquinas, viewmodel (+ vmMotion: camada de corpo), efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
+  render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, barricades (tábuas instanciadas), rig humanoide + ragdoll,
+                   inimigos (+ specialModels/specialAnim/specialFx: modelos, animações e efeitos dos especiais), máquinas, viewmodel (+ vmMotion: camada de corpo), efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
   audio/           som das armas sintetizado num Worker (dsp/synth/bank/foleyMap, ver docs/AUDIO.md), motor WebAudio
                    (posicional, oclusão, IRs por ambiente, limitador) + Music/Soundtrack: trilhas originais
                    (menu: "Stillness Between the Stones"; rodadas: "Iron Maw Closing" e "Beneath the Heavy Steel" se
-                   alternando; chefão: "Titan at the Threshold"; loop encadeado, fades,
+                   alternando; chefão: "Titan at the Threshold"; fim de jogo: "Ameba Mode On"; loop encadeado, fades,
                    volume/silenciar nas configurações; nova faixa = entrada em TRACKS e ROUND_PLAYLIST de Music.ts)
+                   + Voice/voiceLines: falas gritadas dos sobreviventes (granada, queda, recarga, arma épica/lendária
+                   da caixa) com prioridade, variedade e voz espacial no multiplayer; gravações em assets/voice
+                   (roteiro e como gravar em docs/VOZES.md)
   ui/ e main.ts    HUD, menus, lobby, configurações, pausa, fim de jogo
 ```
 

@@ -695,3 +695,299 @@ export function skyTex(): THREE.Texture {
   }
   return canvasTex(c);
 }
+
+/** One weathered plank (grain along u): sun-bleached patches, knots, dirty worn edges. For barricades. */
+export function boardTex(seed = 31): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const warp = fbm(u, v, 3, 2, seed + 5) * 0.08;
+    const grain = fbm(u * 0.25, v * 2.5 + warp * 6, 8, 4, seed);
+    const rings = Math.sin((v * 2.5 + warp * 4 + grain * 0.6) * 40) * 0.5 + 0.5;
+    let k = 0.55 + grain * 0.45 + rings * 0.12;
+    for (const [ku, kv] of [[0.23, 0.55], [0.71, 0.32]]) {
+      const d = Math.hypot((u - ku) * 3.5, v - kv);
+      if (d < 0.12) k *= 0.45 + d * 4.5;
+    }
+    b.set(i, 0.46 * k, 0.33 * k, 0.2 * k);
+    const weather = Math.max(0, (fbm(u, v, 5, 3, seed + 9) - 0.45) * 1.8);
+    b.mix(i, 0.4 * k, 0.38 * k, 0.35 * k, Math.min(0.7, weather * 0.6));
+    const dirt = fbm(u, v, 9, 3, seed + 13);
+    if (dirt > 0.62) b.mul(i, 1 - Math.min(0.45, (dirt - 0.62) * 2.5));
+    const edge = Math.min(v, 1 - v), end = Math.min(u, 1 - u);
+    if (edge < 0.07) b.mul(i, 0.5 + edge * 7);
+    if (end < 0.02) b.mul(i, 0.55);
+    b.height[i] = grain * 0.35 + rings * 0.05 - (edge < 0.04 ? 0.6 : 0);
+    b.rough[i] = 0.9;
+  });
+  return b.build(false, 2.2);
+}
+
+// ---- expanded map rooms ---------------------------------------------------------------------------
+
+/** Distance (in pixels at `size`) to the nearest grid line of `n` cells along a unit coordinate. */
+function gridDist(t: number, n: number, size: number) {
+  const f = (t * n) % 1;
+  return (Math.min(f, 1 - f) * size) / n;
+}
+
+/**
+ * Great hall walls (texture = 6 m): a dark stone dado to 1.2 m under a moulding, dressed ashlar above
+ * with water stains running down it and a carved frieze band near the top. The texture repeats every
+ * 6 m, so a 12 m wall reads as two storeys of the same order.
+ */
+export function ornateWallTex(seed = 40): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i, x, y) => {
+    const n = fbm(u, v, 6, 5, seed);
+    const fine = fbm(u, v, 48, 2, seed + 1);
+    const stain = fbm(u * 1.5, v * 0.25, 6, 4, seed + 3);
+    let h = n * 0.3 + fine * 0.15;
+    if (v < 0.2) {
+      // dado: big dark stone panels with a raised frame
+      const pu = (u * 4) % 1, pv = v / 0.2;
+      const frame = Math.min(pu, 1 - pu) * S / 4 < 10 || pv < 0.12 || pv > 0.88;
+      const k = 0.55 + n * 0.25;
+      b.set(i, 0.2 * k, 0.22 * k, 0.21 * k);
+      if (frame) { h += 0.5; b.mul(i, 1.25); }
+      if (gridDist(u, 4, S) < 2) { h -= 0.6; b.mul(i, 0.5); }
+      b.rough[i] = 0.4 + n * 0.3;
+    } else if (v < 0.235) {
+      // moulding: a rounded rail
+      const t = (v - 0.2) / 0.035;
+      h = 0.6 + Math.sin(t * Math.PI) * 0.8;
+      const k = 0.62 + Math.sin(t * Math.PI) * 0.25 + (fine - 0.5) * 0.1;
+      b.set(i, 0.55 * k, 0.5 * k, 0.42 * k);
+      b.rough[i] = 0.7;
+    } else if (v > 0.84 && v < 0.9) {
+      // frieze: a run of carved rosettes
+      const t = (v - 0.84) / 0.06;
+      const ru = ((u * 12) % 1) - 0.5, rv = t - 0.5;
+      const rr = Math.hypot(ru * 1.6, rv);
+      const k = 0.7 + n * 0.2;
+      b.set(i, 0.6 * k, 0.55 * k, 0.46 * k);
+      h = 0.5 + (rr < 0.38 ? (0.38 - rr) * 3 + Math.cos(Math.atan2(rv, ru) * 8) * 0.15 : 0);
+      if (t < 0.08 || t > 0.92) { h -= 0.5; b.mul(i, 0.6); }
+      b.rough[i] = 0.75;
+    } else {
+      // ashlar: 1.5 m x 0.75 m blocks, alternate courses offset by half a block
+      const vv = (v - 0.235) / (0.84 - 0.235);
+      const course = Math.floor(vv * 6);
+      const off = course % 2 ? 0.5 : 0;
+      const bu = (u * 4 + off) % 1, bv = (vv * 6) % 1;
+      const joint = Math.min(bu * S / 4, (1 - bu) * S / 4, bv * S * 0.1, (1 - bv) * S * 0.1) < 2.2;
+      const tone = hash(Math.floor(u * 4 + off), course, seed);
+      const k = 0.74 + tone * 0.14 + (n - 0.5) * 0.25;
+      b.set(i, 0.58 * k, 0.53 * k, 0.44 * k);
+      if (joint) { h -= 0.7; b.mul(i, 0.55); }
+      b.rough[i] = 0.85;
+    }
+    // water and soot running down from the top, grime rising from the floor
+    const run = Math.max(0, stain - 0.55) * 1.6;
+    b.mul(i, 1 - Math.min(0.55, run));
+    if (v < 0.06) b.mul(i, 0.75 + v * 4);
+    if (hash(x, y, seed) > 0.997) { b.mul(i, 0.5); h -= 0.6; }
+    b.height[i] = h;
+  });
+  return b.build(true, 3);
+}
+
+/** Worn chequered marble floor, 1 m slabs (texture = 2 m), veined, cracked and dulled by dirt. */
+export function marbleFloorTex(seed = 41): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i) => {
+    const tx = Math.floor(u * 2), ty = Math.floor(v * 2);
+    const dark = (tx + ty) % 2 === 1;
+    const vein = Math.abs(fbm(u + tx * 0.37, v + ty * 0.21, 3, 5, seed + tx * 3 + ty) - 0.5);
+    const n = fbm(u, v, 8, 4, seed + 4);
+    const dirt = fbm(u, v, 2, 5, seed + 7);
+    let r = 0.66, g = 0.63, bb = 0.57;
+    if (dark) { r = 0.16; g = 0.19; bb = 0.18; }
+    const k = 0.9 + n * 0.15 - Math.max(0, dirt - 0.5) * 0.8;
+    b.set(i, r * k, g * k, bb * k);
+    if (vein < 0.02) b.mix(i, dark ? 0.45 : 0.32, dark ? 0.46 : 0.3, dark ? 0.42 : 0.26, 0.6);
+    let h = n * 0.1;
+    if (gridDist(u, 2, S) < 1.6 || gridDist(v, 2, S) < 1.6) { h -= 0.7; b.mul(i, 0.4); }
+    const crack = Math.abs(fbm(u, v, 4, 4, seed + 11) - 0.5);
+    if (crack < 0.006) { h -= 0.5; b.mul(i, 0.45); }
+    b.height[i] = h;
+    b.rough[i] = 0.18 + dirt * 0.6;
+  });
+  return b.build(true, 1.6);
+}
+
+/** Coffered plaster ceiling: one deep square coffer per 2 m, water damage spreading across it. */
+export function cofferTex(seed = 42): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const n = fbm(u, v, 4, 4, seed);
+    const water = fbm(u, v, 2, 4, seed + 2);
+    const e = Math.min(u, 1 - u, v, 1 - v);
+    let h = 0;
+    let k = 0.55 + n * 0.12;
+    if (e < 0.08) { h = 1; k *= 1.05; } else if (e < 0.16) { h = 1 - (e - 0.08) / 0.08; k *= 0.8 + h * 0.2; } else { h = 0; k *= 0.72; }
+    const c = Math.hypot(u - 0.5, v - 0.5);
+    if (c < 0.07) { h = 0.6; k *= 1.1; }
+    k -= Math.max(0, water - 0.56) * 1.1;
+    b.set(i, k * 0.95, k * 0.9, k * 0.8);
+    b.height[i] = h;
+    b.rough[i] = 0.95;
+  });
+  return b.build(true, 3);
+}
+
+/**
+ * Hospital wall (texture = 6 m): a washable green-grey paint to 1.2 m, a dark rail, then cream paint
+ * peeling off in patches down to the plaster, with grime at the skirting.
+ */
+export function hospitalWallTex(seed = 43): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i) => {
+    const n = fbm(u, v, 8, 4, seed);
+    const peel = fbm(u, v, 5, 5, seed + 2);
+    const grime = fbm(u * 2, v * 0.4, 5, 4, seed + 5);
+    let h = n * 0.1;
+    if (v < 0.2) {
+      const k = 0.85 + n * 0.2;
+      b.set(i, 0.34 * k, 0.42 * k, 0.38 * k);
+      b.rough[i] = 0.45;
+    } else if (v < 0.215) {
+      b.set(i, 0.12, 0.14, 0.13);
+      h = 0.6;
+      b.rough[i] = 0.35;
+    } else {
+      const k = 0.88 + n * 0.15;
+      b.set(i, 0.66 * k, 0.64 * k, 0.55 * k);
+      b.rough[i] = 0.7;
+    }
+    if (peel > 0.62) {
+      // flaking paint: rough plaster under a raised edge
+      const t = Math.min(1, (peel - 0.62) * 12);
+      b.mix(i, 0.42, 0.38, 0.33, t);
+      h -= t * 0.4;
+      if (t < 0.4) h += 0.4;
+      b.rough[i] = 0.95;
+    }
+    b.mul(i, 1 - Math.max(0, grime - 0.52) * 1.2);
+    if (v < 0.05) b.mul(i, 0.6 + v * 8);
+    b.height[i] = h;
+  });
+  return b.build(true, 2.5);
+}
+
+/** Hospital floor: 0.5 m vinyl tiles in two tones, scuffed, dirt along the seams (texture = 2 m). */
+export function vinylFloorTex(seed = 44): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i, x, y) => {
+    const tx = Math.floor(u * 4), ty = Math.floor(v * 4);
+    const alt = (tx + ty) % 2 === 0;
+    const n = fbm(u, v, 12, 4, seed);
+    const dirt = fbm(u, v, 2, 5, seed + 3);
+    const k = 0.85 + n * 0.15 + hash(tx, ty, seed) * 0.08 - Math.max(0, dirt - 0.45) * 0.9;
+    if (alt) b.set(i, 0.55 * k, 0.57 * k, 0.53 * k); else b.set(i, 0.36 * k, 0.43 * k, 0.4 * k);
+    let h = n * 0.1;
+    if (gridDist(u, 4, S) < 1.2 || gridDist(v, 4, S) < 1.2) { h -= 0.5; b.mul(i, 0.55); }
+    if (hash(x >> 3, y >> 3, seed + 9) > 0.985) b.mul(i, 0.7); // scuffs
+    b.height[i] = h;
+    b.rough[i] = 0.3 + dirt * 0.55;
+  });
+  return b.build(true, 1.5);
+}
+
+/**
+ * Glazed wall tiles (texture = 3 m, 0.25 m tiles): white over a dark green band to 1 m; crazed glaze,
+ * missing tiles, rust and damp seeping down the grout. The underground hospital and its light wells.
+ */
+export function whiteTileTex(seed = 45): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i) => {
+    const N = 12;
+    const tx = Math.floor(u * N), ty = Math.floor(v * N);
+    const tile = hash(tx, ty, seed);
+    const damp = fbm(u * 1.5, v * 0.5, 5, 5, seed + 2);
+    const n = fbm(u, v, 24, 3, seed + 1);
+    let r = 0.74, g = 0.75, bb = 0.71;
+    if (ty < 4) { r = 0.14; g = 0.27; bb = 0.22; }
+    const k = 0.9 + tile * 0.1 + (n - 0.5) * 0.06;
+    b.set(i, r * k, g * k, bb * k);
+    const gd = Math.min(gridDist(u, N, S), gridDist(v, N, S));
+    let h = 0.5 + Math.min(1, gd / 4) * 0.2;
+    let rough = 0.2;
+    if (gd < 1.5) { h = 0; b.set(i, 0.3, 0.29, 0.26); rough = 0.9; }
+    if (tile > 0.95) { b.set(i, 0.32, 0.3, 0.27); h = -0.2; rough = 0.95; } // tile gone: bare mortar bed
+    const wet = Math.max(0, damp - 0.5) * 1.8;
+    b.mix(i, 0.3, 0.2, 0.1, Math.min(0.7, wet));
+    b.height[i] = h;
+    b.rough[i] = rough + wet * 0.3;
+  });
+  return b.build(true, 2.5);
+}
+
+/** Red quarry tiles, wet in patches (underground hospital floors; texture = 2 m, 0.33 m tiles). */
+export function quarryTileTex(seed = 46): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i) => {
+    const tx = Math.floor(u * 6), ty = Math.floor(v * 6);
+    const n = fbm(u, v, 12, 4, seed);
+    const wet = fbm(u, v, 2, 5, seed + 2);
+    const k = 0.8 + hash(tx, ty, seed) * 0.2 + (n - 0.5) * 0.2;
+    b.set(i, 0.36 * k, 0.16 * k, 0.11 * k);
+    let h = n * 0.2;
+    if (gridDist(u, 6, S) < 2 || gridDist(v, 6, S) < 2) { h -= 0.7; b.set(i, 0.2, 0.18, 0.16); }
+    if (wet > 0.58) b.mul(i, 0.6);
+    b.height[i] = h;
+    b.rough[i] = wet > 0.58 ? 0.12 : 0.75;
+  });
+  return b.build(true, 2);
+}
+
+/**
+ * Industrial shed wall (texture = 4 m): corrugated steel cladding in faded blue-grey paint, rusted
+ * at the laps, over a 1 m concrete plinth.
+ */
+export function corrugatedTex(seed = 47): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i) => {
+    const n = fbm(u, v, 8, 4, seed);
+    const rust = fbm(u * 0.5, v * 2, 4, 5, seed + 1);
+    if (v < 0.25) {
+      const k = 0.75 + n * 0.3;
+      b.set(i, 0.4 * k, 0.4 * k, 0.39 * k);
+      b.height[i] = n * 0.4 - (v > 0.235 ? 0.6 : 0);
+      if (v > 0.235) b.mul(i, 0.5);
+      b.rough[i] = 0.9;
+      return;
+    }
+    const rib = Math.sin(u * Math.PI * 2 * 26);
+    const k = 0.8 + n * 0.2 + rib * 0.08;
+    b.set(i, 0.25 * k, 0.3 * k, 0.33 * k);
+    const sheet = gridDist(u, 4, S) < 2 || gridDist((v - 0.25) / 0.75, 2, S) < 2;
+    const rt = Math.max(0, rust - 0.52) * 2.5 + (sheet ? 0.5 : 0) * Math.max(0, rust - 0.3);
+    b.mix(i, 0.38, 0.18, 0.07, Math.min(1, rt));
+    b.height[i] = rib * 0.5 + (sheet ? -0.4 : 0);
+    b.rough[i] = 0.5 + rt * 0.4;
+  });
+  return b.build(true, 3.5);
+}
+
+/** Burnt, cracked concrete (the destroyed industrial complex). */
+export function scorchedTex(seed = 48): TexSet {
+  const b = new Builder(S);
+  b.each((u, v, i, x, y) => {
+    const n = fbm(u, v, 4, 5, seed);
+    const soot = fbm(u, v, 3, 5, seed + 4);
+    const crack = Math.abs(fbm(u, v, 5, 5, seed + 9) - 0.5);
+    let k = 0.7 + n * 0.35;
+    const t = Math.max(0, soot - 0.4) * 2.2;
+    b.set(i, 0.42 * k, 0.4 * k, 0.37 * k);
+    b.mix(i, 0.05, 0.045, 0.04, Math.min(0.92, t));
+    let h = n * 0.6;
+    if (crack < 0.01) { h -= 0.9; b.mul(i, 0.3); }
+    if (hash(x >> 2, y >> 2, seed) > 0.992) { h -= 0.8; b.mul(i, 0.5); } // spalling
+    // exposed rebar grid where the face is gone
+    if (soot > 0.72 && (gridDist(u, 8, S) < 1.5 || gridDist(v, 8, S) < 1.5)) { b.set(i, 0.25, 0.12, 0.05); h += 0.4; }
+    b.height[i] = h;
+    b.rough[i] = 0.95;
+    void k;
+  });
+  return b.build(true, 3);
+}

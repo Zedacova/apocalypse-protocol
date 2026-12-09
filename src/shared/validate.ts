@@ -50,6 +50,8 @@ export function validateClientMsg(raw: unknown): ClientMsg | null {
       return int(m.index) ? (m as ClientMsg) : null;
     case 'emote':
       return m.d === NO_DANCE || validDance(m.d) ? { t: 'emote', d: m.d as number } : null;
+    case 'rebuild':
+      return int(m.id) && (m.id as number) >= -1 && (m.id as number) < 4096 ? { t: 'rebuild', id: m.id as number } : null;
     case 'ping':
       return num(m.time) ? (m as ClientMsg) : null;
     case 'charge':

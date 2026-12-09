@@ -36,6 +36,8 @@ export type ClientMsg =
   | { t: 'pick'; index: number }
   /** start a dance (index into DANCES) or stop it (-1) */
   | { t: 'emote'; d: number }
+  /** hold to rebuild barricade `id` (index into map.entries); -1 lets go */
+  | { t: 'rebuild'; id: number }
   | { t: 'ping'; time: number }
   /** charging (on) / released (off) a weapon that charges: relayed to every client */
   | { t: 'charge'; on: boolean }
@@ -78,11 +80,31 @@ export interface PlayerSnap {
   /** dance being played (index into DANCES, -1 none) and the simulation time it began: every client plays it in step */
   emo: number;
   emt: number;
+  /** barricade being rebuilt (-1 none), progress of the plank in hand (0..1), planks paid this round */
+  rb: number;
+  rbp: number;
+  rbn: number;
+  /** stunned hearing after a Gritador's scream: 0..1, decays on the server */
+  df: number;
+  /** held by a creature (HOLD_*) and the id of the creature (-1 none): the client follows the server position */
+  hold: number;
+  hb: number;
 }
+
+/** A survivor caught by a creature: pinned to the floor by a Desmembrado, dragged by an Aberração's arm. */
+export const HOLD_NONE = 0, HOLD_GRAB = 1, HOLD_PULL = 2;
 
 /** Packed enemy: [id, type, x, y, z, yaw, hpFrac(0..1000), state, flags, anim, severedMask, packedWounds] */
 export type EnemySnap = number[];
 export const ES_SPAWN = 0, ES_CHASE = 1, ES_ATTACK = 2, ES_LEAP = 3, ES_STAGGER = 4, ES_VENT = 5, ES_CHARGE = 6, ES_ROAR = 7, ES_THROW = 8, ES_SLAM = 9, ES_IDLE = 10, ES_RETREAT = 11, ES_FALL = 12;
+/** In an entry passage: walking up to / waiting at the barricade; tearing at the planks (or swinging through the gaps); climbing in. */
+export const ES_BREACH = 13, ES_TEAR = 14, ES_CLIMB = 15;
+/**
+ * Special infected. ES_WIND: the tell before an ability (Gritador inhales, Aberração draws its arm back, Espectro
+ * crouches, Aracnídeo coils on the ceiling, Desmembrado rears up). ES_SPECIAL: the ability (scream, arm lash and
+ * pull, dash, drop, grab). ES_RECOVER: getting back to it. ES_WALL: Aracnídeo climbing a wall (yaw faces the wall).
+ */
+export const ES_WIND = 16, ES_SPECIAL = 17, ES_RECOVER = 18, ES_WALL = 19;
 export const EF_RUNNER = 1, EF_CRAWLING = 2, EF_NOARM_L = 4, EF_NOARM_R = 8, EF_PHASE2 = 16, EF_PHASE3 = 32, EF_LIMP = 64, EF_WOUNDED = 128;
 /** One of the last zombies of the round: every client outlines it (decided by the simulation, see HORDE.markLast). */
 export const EF_MARKED = 256;
@@ -104,6 +126,10 @@ export const EF_STUN = 1 << 17;
 export const EF_GAS = 1 << 18;
 /** Area kinds of the snapshot's `clouds` list (index 7). */
 export const AREA_PAINT = 0, AREA_GAS = 1, AREA_ACID = 2;
+/** Aracnídeo hanging from the ceiling (its y is the ceiling); stirred up by a scream (rushing to it). */
+export const EF_CEIL = 1 << 19, EF_LURED = 1 << 20;
+/** Espectro caught in the light where a survivor is looking (it slows to a creep). */
+export const EF_SEEN = 1 << 21;
 /** Knockdown lengths: falls and gets back up / falls and starts crawling. */
 export const FALL_GETUP = 2.1, FALL_CRAWL = 1.1;
 
@@ -164,9 +190,33 @@ export type GameEvent =
   | { e: 'vent'; id: number; x: number; z: number; out: boolean }
   | { e: 'melee'; p: number; hit: boolean }
   | { e: 'throw'; p: number }
+  /** a reload was accepted and starts (once per reload; weapons that never reload never send it) */
+  | { e: 'reload'; p: number }
   | { e: 'pick'; p: number; up: string }
   | { e: 'msg'; text: string; p?: number }
-  | { e: 'over' };
+  | { e: 'over' }
+  /** zombie `z` swung at barricade `id`: `b` planks left; `torn` when that swing pulled a plank off */
+  | { e: 'bhit'; id: number; z: number; b: number; torn: boolean }
+  /** player `p` nailed a plank back on barricade `id` (`b` planks now) */
+  | { e: 'bfix'; id: number; p: number; b: number }
+  /** a zombie swung at player `p` through the gaps of barricade `id` */
+  | { e: 'bswipe'; id: number; z: number; p: number }
+  /** Inchado: dying body swells (`t` seconds to the burst), then bursts into a toxic cloud */
+  | { e: 'swell'; id: number; x: number; y: number; z: number; t: number }
+  | { e: 'burst'; x: number; y: number; z: number; r: number }
+  /** Gritador screams (and the horde around it is called) */
+  | { e: 'scream'; id: number; x: number; y: number; z: number }
+  /** Aberração's arm lashes out towards (x, z); `p` is the survivor caught (-1 missed) */
+  | { e: 'lash'; id: number; x: number; z: number; p: number }
+  /** Desmembrado grabs / lets go of a survivor */
+  | { e: 'grab'; id: number; p: number }
+  | { e: 'release'; id: number; p: number }
+  /** Espectro bursts out of the dark; Aracnídeo lets go of the ceiling / lands */
+  | { e: 'dash'; id: number }
+  | { e: 'drop'; id: number }
+  | { e: 'land'; id: number; x: number; z: number }
+  /** Hospedeiro tears open and `n` parasites come out */
+  | { e: 'rupture'; id: number; x: number; y: number; z: number; n: number };
 
 export interface PlayerStats {
   id: number;
@@ -193,12 +243,16 @@ export interface Snapshot {
   eco: 'shared' | 'individual';
   players: PlayerSnap[];
   enemies: EnemySnap[];
+  /** toxic clouds on the ground: [id, x, y, z, radius, seconds left, ...] */
+  gas: number[];
   proj: number[][]; // [id, kind, x, y, z, variant]
   /** areas on the ground / in the air: [id, x, y, z, radius, ttl, colour, kind (AREA_*)] */
   clouds?: number[][];
   doors: number[];
   secrets: number[];
   destroyed: number[];
+  /** barricades below full strength: [entryId, hp, ...] (hp out of BARRICADE.boards x boardHp; missing = intact) */
+  bar: number[];
   box: BoxSnap;
   pap: PapSnap;
   powerups: number[][]; // [id, kindIndex, x, y, z, ttl]

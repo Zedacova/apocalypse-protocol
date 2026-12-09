@@ -70,8 +70,10 @@ export class LightPool {
       if (dist > 32) continue;
       const facing = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / (dist || 1);
       const score = dist * (facing < -0.3 && dist > 8 ? 1.8 : 1);
-      const range = f.kind === 'lamp' ? 16 : f.kind === 'emergency' ? 11 : 12;
-      const inten = (f.kind === 'emergency' ? 14 : f.kind === 'lamp' ? 30 : 22) * b;
+      // a lamp hung high over the floor (a great hall's nave, a warehouse) throws its light further
+      const tall = Math.max(1, f.reach / 4.5);
+      const range = (f.kind === 'lamp' ? 16 : f.kind === 'emergency' ? 11 : 12) * tall;
+      const inten = (f.kind === 'emergency' ? 14 : f.kind === 'lamp' ? 30 : 22) * b * Math.min(4, tall * tall);
       cands.push({ score, x: f.x, y: f.y, z: f.z, color: f.color, intensity: inten, range });
     }
     if (colorDirty && this.fixtureMesh.instanceColor) this.fixtureMesh.instanceColor.needsUpdate = true;

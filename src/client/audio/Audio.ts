@@ -14,6 +14,10 @@
  *    equal-power panning on weak machines, a glue compressor and a limiter on the master.
  *
  * Creatures, machines, stingers and ambience stay synthesised live (oscillators and filtered noise).
+ *
+ * Survivors' shouted lines (recordings, chosen by Voice.ts) go through their own voice bus: rumble cut, a
+ * presence lift so words stay clear over gunfire, gentle compression. The local player's lines are heard dry
+ * and close while the music dips under them; other players' lines sound from where they stand.
  */
 import { WEAPONS, actionCycle, fireInterval } from '../../shared/weapons';
 import { music } from './Music';
@@ -91,12 +95,23 @@ interface LoopVoice {
   rise: [number, number, number, number] | null;
 }
 
+/** another player's line being heard: its panner and propagation stages */
+interface SpeechVoice { owner: string; pan: PannerNode; lp: BiquadFilterNode; occ: GainNode; rv: GainNode; next: number; pos: Vec | null }
+/** voice bus level at 100% (takes are normalised to -14 dBFS speech level before it) */
+const VOICE_LEVEL = 0.9;
+/** music and ambience level under the local player's own line */
+const MUSIC_DIP = 0.55;
+
 const dist = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export class Audio {
   ctx: AudioContext | null = null;
   private master!: GainNode;
+  private deafLp!: BiquadFilterNode;
+  private ringOsc: OscillatorNode | null = null;
+  private ringGain: GainNode | null = null;
+  private deafLevel = 0;
   private sfx!: GainNode;
   private music!: GainNode;
   private fpBus!: GainNode;
@@ -115,6 +130,13 @@ export class Audio {
   private voices = 0;
   volume = 0.8;
   musicVolume = 0.6;
+  /** survivors' lines (0 = off) */
+  voiceVolume = 1;
+  private voiceBus!: GainNode;
+  /** music and ambience, dipped under the local player's own lines */
+  private voiceDip!: GainNode;
+  private duckUntil = 0;
+  private speech: SpeechVoice[] = [];
 
   bank: SoundBank | null = null;
   private probe: AudioProbe | null = null;
@@ -154,10 +176,21 @@ export class Audio {
     lim.threshold.value = -2.5; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08;
     this.master.connect(glue).connect(lim).connect(ctx.destination);
     this.outNode = lim;
-    this.sfx = ctx.createGain(); this.sfx.connect(this.master);
-    this.music = ctx.createGain(); this.music.gain.value = this.musicVolume; this.music.connect(this.master);
-    // the soundtrack has its own volume; it goes straight to the master, bypassing stingers/ambience
-    music.attach(ctx, this.master);
+    // the game's sounds go through a low-pass a Gritador's scream closes (deafened survivor), with a ringing whine
+    this.deafLp = ctx.createBiquadFilter(); this.deafLp.type = 'lowpass'; this.deafLp.frequency.value = 22000; this.deafLp.Q.value = 0.7;
+    this.deafLp.connect(this.master);
+    this.sfx = ctx.createGain(); this.sfx.connect(this.deafLp);
+    this.voiceDip = ctx.createGain(); this.voiceDip.connect(this.master);
+    this.music = ctx.createGain(); this.music.gain.value = this.musicVolume; this.music.connect(this.voiceDip);
+    // the soundtrack has its own volume; it goes straight to the master (through the voice dip), bypassing stingers/ambience
+    music.attach(ctx, this.voiceDip);
+    // voice bus: cut rumble and handling noise, lift the consonants' presence band, compress the shouts
+    this.voiceBus = ctx.createGain(); this.voiceBus.gain.value = this.voiceVolume * VOICE_LEVEL;
+    const vhp = ctx.createBiquadFilter(); vhp.type = 'highpass'; vhp.frequency.value = 110; vhp.Q.value = 0.7;
+    const vpres = ctx.createBiquadFilter(); vpres.type = 'peaking'; vpres.frequency.value = 3200; vpres.Q.value = 0.9; vpres.gain.value = 3;
+    const vcomp = ctx.createDynamicsCompressor();
+    vcomp.threshold.value = -20; vcomp.knee.value = 6; vcomp.ratio.value = 3.5; vcomp.attack.value = 0.003; vcomp.release.value = 0.15;
+    this.voiceBus.connect(vhp).connect(vpres).connect(vcomp).connect(this.sfx);
     this.fpBus = ctx.createGain(); this.fpBus.gain.value = 0.8; this.fpBus.connect(this.sfx);
     // world bus glue: many guns at once get denser, not louder (keeps the master limiter out of the way)
     const wglue = ctx.createDynamicsCompressor();
@@ -197,6 +230,11 @@ export class Audio {
   setVolume(v: number, m: number) {
     this.volume = v; this.musicVolume = m;
     if (this.ctx) { this.master.gain.value = v; this.music.gain.value = m; }
+  }
+
+  setVoiceVolume(v: number) {
+    this.voiceVolume = Math.max(0, Math.min(1, v));
+    if (this.ctx) this.voiceBus.gain.setTargetAtTime(this.voiceVolume * VOICE_LEVEL, this.ctx.currentTime, 0.03);
   }
 
   /** World queries (room type, line of sight, floor surface). */
@@ -239,6 +277,8 @@ export class Audio {
     }
     if (this.live.length > 64) this.reap(now);
     if (this.loops.size) this.tickLoops(now);
+    // other players' lines follow them while they shout
+    for (const v of this.speech) this.placeSpeech(v, now);
   }
 
   /** Cross-fade the reverb to another space's impulse. */
@@ -759,6 +799,96 @@ export class Audio {
   /** Voices playing right now (diagnostics / tests). */
   get activeVoices() { return this.ctx ? this.live.filter((v) => v.end > this.ctx!.currentTime && !v.stopping).length : 0; }
 
+  // ---------------------------------------------------------------- survivors' voices
+  /**
+   * A shouted line. Local (`local`): no panner, a touch of the room around the listener, the music and
+   * ambience dip under it. Another player (`owner` 'p<id>'): positioned at their head and moved with them,
+   * distance roll-off, air absorption with distance, muffled behind walls, reverberated by their space.
+   * `gain` is linear (normalisation and category trim). Returns when it ends and how to cut it.
+   */
+  voice(buf: AudioBuffer, o: { owner: string; local: boolean; gain: number }): { end: number; stop: () => void } | null {
+    if (!this.ctx) return null;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + 0.005;
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const g = ctx.createGain(); g.gain.value = o.gain;
+    src.connect(g);
+    const nodes: AudioNode[] = [src, g];
+    let sv: SpeechVoice | null = null;
+    if (o.local) {
+      g.connect(this.voiceBus);
+      const rv = ctx.createGain(); rv.gain.value = ENV_MIX[this.envNow].fp * 0.5;
+      g.connect(rv).connect(this.revIn);
+      nodes.push(rv);
+      this.dipMusic(t0, buf.duration);
+    } else {
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 18000;
+      const occ = ctx.createGain();
+      const pan = ctx.createPanner();
+      pan.panningModel = this.lowPower ? 'equalpower' : 'HRTF';
+      pan.distanceModel = 'inverse'; pan.refDistance = 3; pan.rolloffFactor = 1; pan.maxDistance = 80;
+      const rv = ctx.createGain();
+      g.connect(lp).connect(occ).connect(pan).connect(this.voiceBus);
+      pan.connect(rv).connect(this.revIn);
+      nodes.push(lp, occ, pan, rv);
+      sv = { owner: o.owner, pan, lp, occ, rv, next: 0, pos: null };
+      this.speech.push(sv);
+      this.placeSpeech(sv, ctx.currentTime, true);
+    }
+    src.start(t0);
+    let done = false;
+    const end = () => {
+      if (done) return;
+      done = true;
+      for (const n of nodes) n.disconnect();
+      if (sv) this.speech = this.speech.filter((x) => x !== sv);
+    };
+    src.onended = end;
+    return {
+      end: t0 + buf.duration,
+      stop: () => {
+        if (done) return;
+        const t = ctx.currentTime;
+        g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + 0.06);
+        try { src.stop(t + 0.08); } catch { /* already stopped */ }
+        if (o.local) this.dipMusic(t, 0);
+      },
+    };
+  }
+
+  /** where the listener hears another player's line from, and through what (every frame / 0.1 s) */
+  private placeSpeech(v: SpeechVoice, now: number, instant = false) {
+    const p = this.sourcePos?.(v.owner);
+    if (p) v.pos = { x: p.x, y: p.y + 0.5, z: p.z };
+    if (!v.pos) return;
+    const pos = v.pos;
+    if (instant) { v.pan.positionX.value = pos.x; v.pan.positionY.value = pos.y; v.pan.positionZ.value = pos.z; }
+    else { v.pan.positionX.setTargetAtTime(pos.x, now, 0.03); v.pan.positionY.setTargetAtTime(pos.y, now, 0.03); v.pan.positionZ.setTargetAtTime(pos.z, now, 0.03); }
+    if (!instant && now < v.next) return;
+    v.next = now + 0.1;
+    const path = this.path(pos, 0, 1.5);
+    const m = ENV_MIX[path.srcEnv];
+    // speech keeps more of its top end than a gunshot's air path; through a wall it is a muffled shout
+    const lp = path.blocked ? 1100 : Math.min(18000, path.lp * 1.4);
+    const occ = path.blocked ? 0.5 : 1;
+    const rv = m.world * (path.blocked ? 1.25 : 0.8);
+    if (instant) { v.lp.frequency.value = lp; v.occ.gain.value = occ; v.rv.gain.value = rv; }
+    else { v.lp.frequency.setTargetAtTime(lp, now, 0.06); v.occ.gain.setTargetAtTime(occ, now, 0.06); v.rv.gain.setTargetAtTime(rv, now, 0.06); }
+  }
+
+  /** dip music and ambience by MUSIC_DIP for `dur` seconds from `t0` (0 = come back now) */
+  private dipMusic(t0: number, dur: number) {
+    const g = this.voiceDip.gain;
+    const now = this.ctx!.currentTime;
+    const until = dur > 0 ? t0 + dur : now;
+    if (dur > 0 && until < this.duckUntil) return;
+    this.duckUntil = until;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    if (dur > 0) { g.linearRampToValueAtTime(MUSIC_DIP, t0 + 0.08); g.setValueAtTime(MUSIC_DIP, until); }
+    g.linearRampToValueAtTime(1, until + 0.45);
+  }
+
   // ---------------------------------------------------------------- live synthesis (creatures, machines, UI)
   /** Output node for the live-synthesised sounds: spatial panner (and occlusion) if pos given, otherwise direct. */
   private out(pos: Vec | null, gain = 1, reverb = 0.4, dest?: AudioNode): GainNode {
@@ -954,6 +1084,336 @@ export class Audio {
     const o = this.out(pos, 1.3, 0.6);
     this.tone('sine', 60, 25, 0.6, 1, o);
     this.noiseBurst('lowpass', 400, 1, 0.5, 0.9, o);
+  }
+
+  // ---------------------------------------------------------------- special infected
+  /**
+   * A synthesised voice: a buzzing source (sawtooth / square) bent from f0 to f1, roughened by an LFO, shaped by
+   * vocal formants, with breath noise. Every call draws its own variation.
+   */
+  private vox(o: AudioNode, t: number, f0: number, f1: number, dur: number, formants: [number, number][], peak: number, lfoRate = 12, lfoDepth = 0.12, wave: OscillatorType = 'sawtooth', breath = 0.15, attack = 0.06) {
+    const ctx = this.ctx!;
+    const osc = ctx.createOscillator();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = lfoRate * (0.8 + Math.random() * 0.4);
+    const lg = ctx.createGain(); lg.gain.value = f0 * lfoDepth;
+    lfo.connect(lg).connect(osc.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + attack);
+    g.gain.setValueAtTime(peak, t + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    for (const [f, q] of formants) {
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f * (0.9 + Math.random() * 0.2); bp.Q.value = q;
+      osc.connect(bp).connect(g);
+    }
+    if (breath > 0) {
+      const n = this.noiseSrc(dur);
+      const bf = ctx.createBiquadFilter(); bf.type = 'bandpass'; bf.frequency.value = formants[0]?.[0] ?? 900; bf.Q.value = 0.8;
+      const bg = ctx.createGain(); bg.gain.value = breath;
+      n.connect(bf).connect(bg).connect(g);
+    }
+    g.connect(o);
+    osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+  }
+
+  /** Wet, bubbling gurgle (bile, blood in the throat). */
+  private gurgle(o: AudioNode, t: number, dur: number, freq: number, peak: number) {
+    const n = Math.max(3, Math.floor(dur * 14));
+    for (let k = 0; k < n; k++) {
+      const at = t + (k / n) * dur + Math.random() * 0.03;
+      this.tone('sine', freq * (0.8 + Math.random() * 0.8), freq * (1.4 + Math.random()), 0.04 + Math.random() * 0.04, peak * (0.4 + Math.random() * 0.6), o, at, 0.004);
+    }
+    this.noiseBurst('lowpass', freq * 2, 2, dur, peak * 0.4, o, t, dur * 0.3);
+  }
+
+  /** Joints and bones cracking: a few sharp dry clicks. */
+  private cracks(o: AudioNode, t: number, n: number, peak: number) {
+    for (let k = 0; k < n; k++) {
+      const at = t + k * (0.04 + Math.random() * 0.09);
+      this.noiseBurst('highpass', 1800 + Math.random() * 2500, 1.5, 0.012 + Math.random() * 0.015, peak * (0.6 + Math.random() * 0.4), o, at);
+      this.tone('square', 300 + Math.random() * 400, 120, 0.02, peak * 0.25, o, at);
+    }
+  }
+
+  private busy(limit: number, dur: number) {
+    if (!this.ctx || this.voices > limit) return true;
+    this.voices++;
+    setTimeout(() => this.voices--, dur * 1000);
+    return false;
+  }
+
+  /** Ambient sounds of the special infected, one library per creature (types 6..13). */
+  specialIdle(type: number, pos: Vec, dist: number) {
+    if (this.busy(10, 1.2)) return;
+    const t = this.ctx!.currentTime, r = Math.random();
+    switch (type) {
+      case 6: { // Inchado: bubbling belly, wet belches, laboured breath
+        const o = this.out(pos, 0.7, 0.4);
+        this.gurgle(o, t, 0.6 + r * 0.6, 70 + r * 40, 0.5);
+        if (r < 0.5) this.vox(o, t + 0.2, 75, 55, 0.7, [[300, 3], [700, 4]], 0.35, 6, 0.2, 'sawtooth', 0.3);
+        break;
+      }
+      case 7: { // Gritador: raspy wheezing through the huge jaw, clicks of the throat
+        const o = this.out(pos, 0.55, 0.45);
+        this.vox(o, t, 380 + r * 160, 300 + r * 80, 0.5 + r * 0.5, [[1400, 4], [2600, 5]], 0.22, 22, 0.08, 'sawtooth', 0.6);
+        this.cracks(o, t + 0.1, 2, 0.15);
+        break;
+      }
+      case 8: { // Aberração: a deep, slow groan and the creak of overstretched bone
+        const o = this.out(pos, 0.95, 0.6);
+        this.vox(o, t, 55 + r * 15, 42, 1.1 + r * 0.5, [[220, 3], [520, 5]], 0.55, 4, 0.18, 'sawtooth', 0.2, 0.2);
+        this.creak(o, t + 0.3, 0.4 + r * 0.3, 90);
+        break;
+      }
+      case 9: { // Espectro: almost nothing: a thin breath, only up close
+        if (dist > 7) return;
+        const o = this.out(pos, 0.25, 0.2);
+        this.noiseBurst('bandpass', 2200 + r * 800, 3, 0.7, 0.25, o, t, 0.3);
+        break;
+      }
+      case 10: { // Hospedeiro: gurgling and the chittering of what is inside it
+        const o = this.out(pos, 0.7, 0.4);
+        this.gurgle(o, t, 0.5, 120, 0.35);
+        for (let k = 0; k < 6; k++) this.tone('square', 2400 + Math.random() * 1500, 1800, 0.02, 0.07, o, t + 0.1 + k * 0.05);
+        this.vox(o, t, 95 + r * 30, 70, 0.8, [[450, 3], [1100, 4]], 0.3, 9, 0.15);
+        break;
+      }
+      case 11: { // Aracnídeo: rapid clicking chitter and a hiss
+        const o = this.out(pos, 0.6, 0.3);
+        const n = 8 + Math.floor(r * 8);
+        for (let k = 0; k < n; k++) this.noiseBurst('bandpass', 3200 + Math.random() * 1500, 6, 0.012, 0.35, o, t + k * 0.035);
+        this.noiseBurst('highpass', 4000, 0.7, 0.4, 0.12, o, t + n * 0.035, 0.05);
+        break;
+      }
+      case 12: { // Desmembrado: joints cracking, its body dragged, wet breathing, a guttural moan
+        const o = this.out(pos, 0.85, 0.45);
+        this.cracks(o, t, 3 + Math.floor(r * 4), 0.4);
+        this.noiseBurst('lowpass', 500, 0.7, 0.5, 0.35, o, t + 0.1, 0.15); // dragging
+        this.vox(o, t + 0.25, 95 + r * 25, 60, 0.9 + r * 0.4, [[350, 3], [800, 6]], 0.4, 7, 0.25, 'sawtooth', 0.45);
+        break;
+      }
+      default: { // parasite: squeaks and skittering
+        const o = this.out(pos, 0.35, 0.2);
+        this.tone('sawtooth', 1800 + r * 900, 2600, 0.08, 0.12, o, t);
+        for (let k = 0; k < 5; k++) this.noiseBurst('bandpass', 4200, 5, 0.01, 0.2, o, t + 0.08 + k * 0.03);
+      }
+    }
+  }
+
+  /** Abilities and deaths of the special infected. */
+  special(kind: 'swell' | 'burst' | 'inhale' | 'scream' | 'creak' | 'lash' | 'lashHit' | 'grabTell' | 'grab' | 'dash' | 'drop' | 'land' | 'rupture' | 'effort' | 'release', pos: Vec | null) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, r = Math.random();
+    switch (kind) {
+      case 'swell': { // skin stretching, a rising gurgle: about to pop
+        const o = this.out(pos, 1.0, 0.4);
+        this.gurgle(o, t, 0.8, 90, 0.6);
+        this.creak(o, t, 0.75, 70);
+        this.vox(o, t, 60, 140, 0.8, [[400, 3]], 0.35, 16, 0.1, 'square', 0.3, 0.2);
+        break;
+      }
+      case 'burst': { // a wet explosion: low thump, splash, splatter raining down
+        const o = this.out(pos, 1.7, 0.7);
+        this.tone('sine', 90, 30, 0.5, 1, o, t);
+        this.noiseBurst('lowpass', 900, 0.8, 0.45, 1, o, t);
+        this.noiseBurst('bandpass', 1500, 1.2, 0.25, 0.7, o, t + 0.02);
+        for (let k = 0; k < 10; k++) this.noiseBurst('bandpass', 700 + Math.random() * 1600, 3, 0.04 + Math.random() * 0.04, 0.35, o, t + 0.15 + Math.random() * 0.7);
+        break;
+      }
+      case 'inhale': { // the Gritador fills its lungs: a long rising, rattling draw of breath
+        const o = this.out(pos, 1.0, 0.4);
+        this.noiseBurst('bandpass', 900, 2, 0.95, 0.55, o, t, 0.8);
+        this.vox(o, t, 140, 260, 0.95, [[900, 5]], 0.18, 30, 0.1, 'sawtooth', 0.4, 0.7);
+        break;
+      }
+      case 'scream': { // piercing, distorted, long: you hear it through walls
+        const o = this.out(pos, 2.4, 0.8);
+        const f = 520 + r * 120;
+        this.vox(o, t, f, f * 0.8, 1.35, [[1100, 3], [2500, 4], [3800, 6]], 0.9, 34, 0.06, 'sawtooth', 0.5, 0.03);
+        this.vox(o, t + 0.02, f * 1.51, f * 1.2, 1.25, [[2900, 5]], 0.4, 41, 0.05, 'square', 0, 0.05);
+        this.noiseBurst('highpass', 2500, 0.7, 1.3, 0.45, o, t, 0.05);
+        break;
+      }
+      case 'creak': { // the Aberração's arm drawn back: bone grinding, sinew pulled taut
+        const o = this.out(pos, 1.1, 0.5);
+        this.creak(o, t, 0.7, 70);
+        this.cracks(o, t + 0.1, 3, 0.35);
+        this.vox(o, t, 70, 50, 0.8, [[260, 3]], 0.35, 5, 0.2);
+        break;
+      }
+      case 'lash': case 'lashHit': { // the arm shooting out: a whip crack, then a wet slap if it lands
+        const o = this.out(pos, 1.3, 0.4);
+        this.noiseBurst('highpass', 1800, 0.8, 0.06, 0.9, o, t);
+        this.tone('sawtooth', 300, 1200, 0.12, 0.25, o, t);
+        if (kind === 'lashHit') { this.noiseBurst('lowpass', 800, 1, 0.15, 0.9, o, t + 0.3); this.tone('sine', 120, 50, 0.15, 0.6, o, t + 0.3); }
+        break;
+      }
+      case 'grabTell': { // the Desmembrado rears up: a guttural shriek and bones snapping into place
+        const o = this.out(pos, 1.4, 0.5);
+        this.cracks(o, t, 4, 0.5);
+        this.vox(o, t + 0.05, 180 + r * 60, 320, 0.45, [[700, 3], [1600, 5]], 0.7, 26, 0.15, 'sawtooth', 0.4, 0.04);
+        break;
+      }
+      case 'grab': { // caught: a crunch, ragged snarling
+        const o = this.out(pos, 1.3, 0.4);
+        this.noiseBurst('lowpass', 700, 1, 0.12, 0.9, o, t);
+        this.cracks(o, t + 0.05, 2, 0.4);
+        this.vox(o, t + 0.1, 120, 90, 0.9, [[500, 3], [1200, 5]], 0.55, 18, 0.25, 'sawtooth', 0.5);
+        break;
+      }
+      case 'release': { const o = this.out(pos, 0.7, 0.3); this.noiseBurst('lowpass', 600, 1, 0.1, 0.6, o, t); break; }
+      case 'dash': { // the Espectro's only warning: a sharp hiss drawn through its teeth
+        const o = this.out(pos, 0.75, 0.2);
+        this.noiseBurst('bandpass', 3800, 2.5, 0.35, 0.6, o, t, 0.12);
+        break;
+      }
+      case 'drop': { // let go of the ceiling: a screech from above
+        const o = this.out(pos, 1.1, 0.35);
+        this.vox(o, t, 900, 600, 0.35, [[2400, 4], [3600, 6]], 0.45, 30, 0.08, 'sawtooth', 0.3, 0.02);
+        break;
+      }
+      case 'land': { // hits the floor: thud, claws scrabbling
+        const o = this.out(pos, 1.1, 0.4);
+        this.tone('sine', 110, 40, 0.18, 0.9, o, t);
+        this.noiseBurst('lowpass', 600, 1, 0.14, 0.8, o, t);
+        for (let k = 0; k < 6; k++) this.noiseBurst('bandpass', 3000, 5, 0.015, 0.3, o, t + 0.12 + k * 0.04);
+        break;
+      }
+      case 'rupture': { // the Hospedeiro tears open, the things inside squealing
+        const o = this.out(pos, 1.4, 0.5);
+        this.noiseBurst('lowpass', 1200, 0.7, 0.35, 0.9, o, t);
+        this.gurgle(o, t, 0.5, 140, 0.6);
+        for (let k = 0; k < 4; k++) this.tone('sawtooth', 1600 + Math.random() * 900, 2800, 0.15, 0.18, o, t + 0.15 + k * 0.08);
+        break;
+      }
+      case 'effort': { // straining to rip a plank: a strangled grunt and joints popping
+        if (this.busy(14, 0.6)) return;
+        const o = this.out(pos, 1.0, 0.4);
+        this.vox(o, t, 110 + r * 30, 80, 0.5, [[400, 3], [900, 5]], 0.5, 15, 0.2, 'sawtooth', 0.5, 0.03);
+        this.cracks(o, t + 0.2, 2, 0.35);
+        break;
+      }
+    }
+  }
+
+  /** Ringing ears after a scream: everything muffled, a thin whine (0 = normal hearing). */
+  setDeaf(level: number) {
+    if (!this.ctx) return;
+    const l = Math.max(0, Math.min(1, level));
+    if (Math.abs(l - this.deafLevel) < 0.01 && !(l === 0 && this.deafLevel > 0)) return;
+    this.deafLevel = l;
+    const t = this.ctx.currentTime;
+    this.deafLp.frequency.setTargetAtTime(l > 0.01 ? 18000 * Math.pow(1 - l, 2.2) + 380 : 22000, t, 0.08);
+    if (l > 0.01 && !this.ringOsc) {
+      this.ringOsc = this.ctx.createOscillator();
+      this.ringOsc.frequency.value = 3700;
+      this.ringGain = this.ctx.createGain(); this.ringGain.gain.value = 0;
+      this.ringOsc.connect(this.ringGain).connect(this.master);
+      this.ringOsc.start();
+    }
+    if (this.ringGain) this.ringGain.gain.setTargetAtTime(l * l * 0.05, t, 0.1);
+    if (l <= 0.01 && this.ringOsc) {
+      const o = this.ringOsc;
+      this.ringOsc = null;
+      o.stop(t + 0.5);
+      this.ringGain = null;
+    }
+  }
+
+  // ---------------------------------------------------------------- barricades
+  /** Wood creaking under load: a rough, slightly wavering tone through a narrow resonance. */
+  private creak(o: AudioNode, t: number, dur: number, f = 150) {
+    const ctx = this.ctx!;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(f * (0.9 + Math.random() * 0.2), t);
+    osc.frequency.linearRampToValueAtTime(f * (0.7 + Math.random() * 0.2), t + dur);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 25 + Math.random() * 20;
+    const lg = ctx.createGain(); lg.gain.value = f * 0.12;
+    lfo.connect(lg).connect(osc.frequency);
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 700 + Math.random() * 500; bp.Q.value = 9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.3, t + dur * 0.3);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(bp).connect(g).connect(o);
+    osc.start(t); lfo.start(t); osc.stop(t + dur + 0.02); lfo.stop(t + dur + 0.02);
+  }
+
+  /** A zombie's blow on the planks: a dull knock on wood, planks rattling on their nails, sometimes a creak. */
+  woodHit(pos: Vec, crack: boolean) {
+    if (!this.ctx || this.voices > 14) return;
+    this.voices++;
+    setTimeout(() => this.voices--, 300);
+    const o = this.out(pos, 0.9, 0.35);
+    const t = this.ctx.currentTime;
+    this.tone('sine', 150 + Math.random() * 30, 70, 0.13, 0.9, o, t);
+    this.noiseBurst('bandpass', 380 + Math.random() * 120, 2.5, 0.09, 0.9, o, t);
+    this.noiseBurst('bandpass', 1100 + Math.random() * 300, 5, 0.05, 0.35, o, t + 0.004);
+    for (let k = 0; k < 3; k++) this.noiseBurst('bandpass', 1800 + Math.random() * 1400, 9, 0.02, 0.16, o, t + 0.05 + k * (0.03 + Math.random() * 0.03));
+    if (crack) {
+      this.noiseBurst('highpass', 2600, 0.8, 0.035, 0.45, o, t + 0.02);
+      this.creak(o, t + 0.04, 0.22 + Math.random() * 0.15);
+    }
+  }
+
+  /** A plank torn off: fibres snapping, a sharp crack, the board clattering down. */
+  woodBreak(pos: Vec) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 1.15, 0.45);
+    const t = this.ctx.currentTime;
+    this.tone('sine', 120, 45, 0.2, 0.9, o, t);
+    this.noiseBurst('highpass', 3000, 0.7, 0.05, 0.9, o, t);
+    this.noiseBurst('bandpass', 520, 2, 0.12, 0.8, o, t + 0.005);
+    for (let k = 0; k < 9; k++) {
+      this.noiseBurst('bandpass', 1500 + Math.random() * 3000, 4, 0.02 + Math.random() * 0.03, 0.55 * (1 - k / 11), o, t + 0.01 + k * 0.018 + Math.random() * 0.01);
+    }
+    this.creak(o, t + 0.02, 0.18, 240);
+    // the plank hits the floor
+    const land = t + 0.32 + Math.random() * 0.15;
+    this.noiseBurst('bandpass', 600 + Math.random() * 150, 3, 0.06, 0.55, o, land);
+    this.tone('sine', 220, 170, 0.05, 0.4, o, land);
+    this.noiseBurst('bandpass', 700, 3, 0.04, 0.25, o, land + 0.09);
+  }
+
+  /** Picking a plank up and fitting it (starting to rebuild). */
+  woodHandle(pos: Vec) {
+    if (!this.ctx) return;
+    const o = this.out(pos, 0.5, 0.2);
+    const t = this.ctx.currentTime;
+    this.noiseBurst('bandpass', 1200, 1.2, 0.22, 0.25, o, t, 0.07);
+    this.noiseBurst('bandpass', 450, 2, 0.06, 0.35, o, t + 0.18);
+  }
+
+  /** One hammer blow on a nail: the steel ring, the strike and the wood taking it. */
+  private nail(o: AudioNode, t: number, last: boolean) {
+    this.tone('triangle', 2600 + Math.random() * 200, 2450, last ? 0.12 : 0.06, 0.22, o, t);
+    this.noiseBurst('bandpass', 3800, 6, 0.02, 0.4, o, t);
+    this.tone('sine', 240, 120, 0.05, 0.5, o, t);
+    this.noiseBurst('lowpass', 700, 1, 0.04, 0.45, o, t);
+  }
+
+  /** A plank slapped against the posts and nailed (`done`: the barricade is whole again). */
+  boardFixed(pos: Vec, local: boolean, done: boolean) {
+    if (!this.ctx) return;
+    const o = this.out(pos, local ? 0.95 : 0.8, 0.3);
+    const t = this.ctx.currentTime;
+    this.noiseBurst('lowpass', 900, 1, 0.07, 0.75, o, t);
+    this.noiseBurst('bandpass', 420, 3, 0.1, 0.6, o, t);
+    this.tone('sine', 160, 90, 0.08, 0.6, o, t);
+    const n = done ? 3 : 2;
+    for (let k = 0; k < n; k++) this.nail(o, t + 0.12 + k * 0.11, k === n - 1);
+    if (done && local) {
+      // a short wooden "that's it": two dry knocks rising
+      const u = this.out(null, 0.18, 0.1);
+      this.tone('triangle', 660, 655, 0.07, 0.5, u, t + 0.5);
+      this.tone('triangle', 990, 985, 0.12, 0.5, u, t + 0.59);
+    }
   }
 
   // ---------------------------------------------------------------- machines & music

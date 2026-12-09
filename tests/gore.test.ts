@@ -27,7 +27,7 @@ function setup(round = 1) {
 
 /** A creature standing still `dist` meters in front of the player, facing it. */
 function enemyInFront(sim: Simulation, p: SimPlayer, type = EnemyType.Common, dist = 4.5): SimEnemy {
-  const e = sim.spawnEnemy(type)!;
+  const e = sim.spawnEnemy(type, undefined, true)!;
   // find a free direction from the player
   for (let a = 0; a < Math.PI * 2; a += 0.2) {
     const x = p.x + Math.sin(a) * dist, z = p.z + Math.cos(a) * dist;
@@ -287,7 +287,7 @@ describe('performance', () => {
   it('handles many injured zombies (simulation + hit tests) within budget', () => {
     const { sim, p } = setup(10);
     for (let i = 0; i < 40; i++) {
-      const e = sim.spawnEnemy(EnemyType.Common);
+      const e = sim.spawnEnemy(EnemyType.Common, undefined, true);
       if (!e) continue;
       e.state = ES_CHASE;
       if (i % 3 === 0) e.severed |= LEG_L;

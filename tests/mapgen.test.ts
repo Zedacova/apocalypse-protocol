@@ -29,7 +29,7 @@ describe('procedural map generation', () => {
       expect(new Set(m.perks.map((p) => p.perk)).size).toBe(6);
       expect(m.boxSpots.length).toBeGreaterThanOrEqual(2);
       expect(m.wallbuys.length).toBeGreaterThanOrEqual(3);
-      expect(m.spawners.length).toBeGreaterThan(5);
+      expect(m.entries.length).toBeGreaterThanOrEqual(20);
       expect(m.doors.every((d) => d.cost >= 750 && d.cost <= 2750)).toBe(true);
     }
   });

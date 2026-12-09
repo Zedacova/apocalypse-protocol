@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOSS_TRACK, MENU_TRACK, ROUND_PLAYLIST, TRACKS, trackForRound, tracksForRound } from '../src/client/audio/Music';
+import { BOSS_TRACK, MENU_TRACK, OVER_TRACK, ROUND_PLAYLIST, TRACKS, trackForRound, tracksForRound } from '../src/client/audio/Music';
 
 describe('trilhas sonoras', () => {
   it('menu toca Stillness Between the Stones', () => {
@@ -19,5 +19,10 @@ describe('trilhas sonoras', () => {
     expect(ROUND_PLAYLIST[0].from).toBe(1);
     for (let i = 1; i < ROUND_PLAYLIST.length; i++) expect(ROUND_PLAYLIST[i].from).toBeGreaterThan(ROUND_PLAYLIST[i - 1].from);
     for (let r = 1; r <= 60; r++) for (const id of tracksForRound(r)) expect(TRACKS[id]).toBeDefined();
+  });
+  it('quando a equipe cai e os zumbis dançam: Ameba Mode On, fora da lista por rodada', () => {
+    expect(TRACKS[OVER_TRACK].title).toBe('Ameba Mode On');
+    expect(OVER_TRACK).not.toBe(MENU_TRACK);
+    for (const r of ROUND_PLAYLIST) expect(r.tracks).not.toContain(OVER_TRACK);
   });
 });

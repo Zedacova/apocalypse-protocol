@@ -3,6 +3,214 @@
 Os números da horda ficam em `src/shared/balance.ts`, e os da economia em `src/shared/constants.ts` (`POINTS`).
 As tabelas completas por rodada e por arma ficam em `docs/BALANCEAMENTO.md` (`npm run balance`).
 
+## Infectados especiais (dezembro de 2026)
+
+Constantes em `SPECIALS` (`src/shared/balance.ts`), definições em `src/shared/enemies.ts`, comportamento em
+`src/shared/sim/specials.ts`. Testes em `tests/specials.test.ts` e `tests/server.test.ts`.
+
+### Vida na rodada de estreia (dificuldade normal)
+
+| Criatura | Rodada | Raridade | Peso | Vida | Comum na rodada | Razão | Dano | Pontos (× comum) |
+|---|---|---|---|---|---|---|---|---|
+| Aracnídeo | 5 | incomum | 9 | 240 | 300 | 0,80 | 30 (queda 34) | 3 |
+| Inchado | 6 | incomum | 8 | 560 | 350 | 1,60 | 40 (estouro 34) | 2,5 |
+| Gritador | 8 | incomum | 6 | 405 | 450 | 0,90 | 25 | 3 |
+| Hospedeiro | 10 | especial | 4 | 990 | 550 | 1,80 | 38 | 5 |
+| Desmembrado | 11 | especial | 4 | 839 | 599 | 1,40 | 30 (agarrão 9/0,35 s) | 6 |
+| Espectro | 17 | especial | 3,5 | 650 | 867 | 0,75 | 42 (investida) | 6 |
+| Aberração | 21 | especial | 2,5 | 3272 | 1024 | 3,20 | 40 | 8 |
+
+Nenhuma passa da vida de um Brutamontes; os parasitas têm menos de 40% da vida de um comum. O teste
+"no artificial health inflation" verifica isso nas rodadas 10, 21 e 30.
+
+### Quantos ao mesmo tempo (limite por raridade, `specialCap`)
+
+| Rodada | Incomuns (1 jogador) | Incomuns (4) | Especiais (1) | Especiais (4) | Parasitas por Hospedeiro |
+|---|---|---|---|---|---|
+| 5–6 | 1 | 1 | 0 | 0 | 3 |
+| 8–11 | 2 | 3 | 1 | 1 | 3–4 |
+| 15–17 | 3 | 4 | 1 | 2 | 4 |
+| 21+ | 4 | 5 | 2 | 3 | 5 |
+
+Cada tipo tem 1 vivo nas suas 2 primeiras rodadas. No sorteio de 3000 inimigos na rodada 30 (2 jogadores), os comuns
+são 47% e os sete especiais somados ficam abaixo de 30%. Nas simulações das rodadas 5, 6, 8, 10, 11, 17 e 21 cada
+estreante aparece, sozinho, e nenhum tipo aparece antes da sua rodada.
+
+### Janelas de reação
+
+Aviso mínimo antes de cada habilidade: Gritador 1,0 s, Aberração 0,85 s + 0,3 s de viagem do braço, Inchado 0,8 s,
+Espectro 0,5 s, Aracnídeo 0,5 s, Desmembrado 0,45 s. Agarrão no máximo 1,5 s; puxão no máximo 1,4 s. Dano durante o
+aviso ou a pegada (12–18% da vida) cancela o grito, solta o agarrão e o puxão.
+
+### Desempenho
+
+Com 21 especiais, 12 parasitas, 4 nuvens e 4 jogadores, um passo de simulação mais o snapshot fica abaixo de 8 ms
+(o teste de desempenho em `tests/specials.test.ts`). Modelos: 800 a 9000 triângulos cada; efeitos com menos de 60
+partículas por evento; nuvens com 7 sprites e no máximo 6 nuvens.
+
+## Mapas expandidos e barricadas (dezembro de 2026)
+
+Constantes em `BARRICADE` (`src/shared/balance.ts`); comportamento em `src/shared/sim/barricades.ts`.
+
+### Tamanho dos mapas (30 sementes)
+
+| | Antes | Agora |
+|---|---|---|
+| Grade | 68×68 | 104×104 |
+| Salas | 16–20 (média 18) | 28–33 (média 30) |
+| Área de chão | 1× | 1,9×–3,4× (média 2,4×) |
+| Entradas com barricada | — | 59–73 (média 66); 2 na área inicial |
+
+A sala inicial é a mesma do gerador original, campo a campo (`tests/barricades.test.ts`, 25 sementes).
+
+### Abertura dos mapas: salas amplas, colunatas e átrio (30 sementes)
+
+Comparação com a versão anterior do mapa expandido (104×104). Medido com o gerador em 30 sementes; a sala inicial
+continua idêntica à do gerador original (`tests/barricades.test.ts`) e as novas regras têm testes próprios em
+`tests/mapExpansion.test.ts`.
+
+| | Antes (104×104) | Agora (128×128) |
+|---|---|---|
+| Salas | 28–33 (média 30) | 35–41 (média 37,5) |
+| Área de chão | 2 268 células | 5 060 células (2,2×) |
+| Área média / mediana das salas | 311 / 261 m² | 552 / 521 m² |
+| Maior sala | 837 m² | 1 441 m² (Grande Átrio ou salão) |
+| Salas com 400 m² ou mais | 8,9 | 23,2 |
+| Corredores de 2 células | 7,4 por mapa | 0 (galerias de 3–4 células) |
+| Passagens de 2 células (4 m) | 73% | 6% (só as portas originais da sala inicial) |
+| Largura média das passagens | 4,5 m | 8,8 m (portas de 3–5 células e colunatas) |
+| Pé-direito médio | 4,7 m | 7,0 m (salões 9 m, depósitos 8,5 m, átrio 10 m) |
+| Obstáculos sólidos por célula de chão | 0,088 | 0,054 (soltos, longe das paredes) |
+| Luzes por célula de chão | 0,082 | 0,065 (penduradas, mais queimadas, um quadrante escuro) |
+| Entradas com barricada | 66 | 113 |
+| Tempo de geração | 8 ms | 11 ms |
+
+Estrutura nova:
+
+- **Colunata:** toda ligação aberta entre duas salas (fora a sala inicial) abre a parede inteira que elas
+  compartilham, com um pilar a cada 4 células (vãos de 6 m) e viga na altura do teto mais baixo menos 0,8 m.
+- **Grande Átrio** (1 ou 2 por mapa, sempre pelo menos 1): 36–44 × 32–38 m, teto de 10 m, anel de colunas
+  a 8 m das paredes formando nave e corredores laterais, monumento 2×2 células no centro.
+- **Pilares estruturais:** salões com grade a cada 4 células e faixa livre de 6 m junto às paredes; depósitos e
+  garagens grandes com grade a cada 5 células.
+- **Obstáculos:** só em células que não encostam na parede (salas com 6+ células de lado) e sem nada sólido nas 8
+  células em volta, então todo obstáculo pode ser contornado.
+- **Sem mezanino:** a sala com plataforma elevada e escada saiu do mapa expandido (o gerador original, de onde
+  vem a sala inicial, continua com ela). As salas desta seção foram depois substituídas (ver a seção seguinte).
+- **Rotas:** 90% das salas vizinhas ganham uma ligação extra; dentro da mesma zona ela é uma passagem aberta (rota
+  de fuga gratuita), entre zonas uma porta comprável.
+
+Navegação e desempenho:
+
+- 16 zumbis colocados nas salas mais distantes de 3 mapas, com as portas abertas, alcançam um sobrevivente parado
+  no átrio (teste em `tests/mapExpansion.test.ts`); todas as entradas continuam alcançáveis (`validateMap`).
+- Campo de fluxo (Dijkstra por jogador): leitura direta das tabelas e altura de degrau só nas escadas, resultado
+  idêntico bit a bit ao anterior (300 campos comparados) e 35% mais rápido.
+- Simulação com 4 jogadores espalhados, todas as portas abertas e 28 zumbis (rodada 25): 0,46 ms → 0,85 ms por tick
+  (orçamento de 33 ms a 30 Hz).
+- Geometria fixa do mapa: 56 mil → 83 mil triângulos (piso e teto sem nada em volta viram 1 quad de 2 triângulos
+  em vez de 8). No navegador, por quadro: cerca de 470 mil triângulos e 400 chamadas de desenho na sala inicial,
+  nas duas versões; até 490 chamadas olhando o átrio.
+
+### Substituição das salas: seis ambientes novos (30 sementes)
+
+O mapa expandido deixou de usar as salas do gerador original (corredor, sala pequena, salão, depósito, laboratório,
+garagem, pátio, túnel, átrio). Agora ele é feito de sete tipos próprios, que formam seis ambientes; a sala inicial
+continua a do gerador original, campo a campo (`tests/barricades.test.ts`, 25 sementes). Os ambientes são
+originais, com escala, alturas, níveis, passarelas e materiais pensados para cada tipo, e não cópias de cenários
+de outros jogos.
+
+| Tipo | Por mapa | Área média | Teto | Estrutura |
+|---|---|---|---|---|
+| Grande Salão | 1,3 (sempre ≥ 1) | 1 650 m² (1 360–1 920) | 12 m | nave rebaixada 3,6 m, galeria de 3 células com balaustrada, 2 escadarias de 4×4 células, pilares, monumento |
+| Galpão industrial | 5,0 | 907 m² | 10 m | pilares de aço a cada 10 m, tesouras, ponte rolante, máquinas e estantes |
+| Enfermaria | 7,5 | 410 m² | 5,4 m | leitos encostados na parede, janelas gradeadas |
+| Pavilhão hospitalar | 3,6 | 980 m² | 9,5 m | 2 pavimentos: passarela em volta de um poço de 3,4 m, ponte, 1 escada por metade |
+| Complexo destruído | 5,0 | 893 m² | 7 m (com buracos) | teto aberto em 2–4 pontos, tocos de parede, vigas caídas |
+| Corredor subterrâneo | 7,5 | 178 m² | 4,4 m | 3–4 células de largura, portas lacradas, tubulação |
+| Necrotério / câmara fria | 5,6 | 374 m² | 5 m | gavetas mortuárias, mesas de autópsia |
+
+| | Antes (salas antigas) | Agora |
+|---|---|---|
+| Salas por mapa | 37,5 | 37,5 (35–41) |
+| Área de chão | 5 060 células | 5 448 células |
+| Área média das salas | 552 m² | 595 m² |
+| Maior sala | 1 441 m² | 1 684 m² (Grande Salão) |
+| Pé-direito médio | 7,0 m | 6,7 m (o subsolo é baixo de propósito: 4,4–5 m; fora dele, 7,8 m) |
+| Células no andar de baixo / degraus | 0 / 0 | 450 / 93 por mapa |
+| Células a céu aberto | pátios | 113 por mapa (buracos no teto das ruínas) |
+| Entradas com barricada | 113 | 108 |
+| Tempo de geração | 11 ms | 16 ms |
+
+Níveis, colisão e navegação:
+
+- **Andar de baixo:** a nave do salão e o poço do pavilhão ficam abaixo do nível 0, e as escadas são rampas por
+  célula (0,9 m por célula no salão, 0,85 m no pavilhão), dentro do limite de 0,6 m por aresta do campo de fluxo.
+  Barricadas, máquinas e armas de parede ficam na galeria (nível 0); o andar de baixo é chão de combate.
+- **Guarda-corpo com colisão:** toda borda com desnível maior que 0,5 m tem guarda-corpo desenhado (balaustrada
+  de pedra no salão, tubo esmaltado no hospital) e `World.collide` segura jogadores e zumbis nessa borda; só se
+  desce pelas escadas. Os obstáculos soltos não ficam colados ao guarda-corpo nem no pé ou no topo das escadas.
+- **Campo de fluxo:** `FlowField.next` agora só escolhe vizinhos para os quais dá para andar (mesma regra de
+  altura e de canto do cálculo do campo). Antes, um zumbi ao pé da parede do poço ia na direção da célula de cima,
+  que tem distância menor, e ficava parado contra a parede em vez de ir até a escada.
+- **Testes** (`tests/mapExpansion.test.ts`): só salas novas em 20 sementes, e todas aparecem; salão e pavilhão com
+  andar de baixo, escadas e guarda-corpo que segura um corpo empurrado contra ele; ruínas com céu aberto e sem
+  lâmpada sob o buraco; móveis de parede encostados na parede e com a colisão dentro da célula; 20 zumbis de todo
+  o mapa (4 deles na galeria) alcançam um sobrevivente no fundo da nave do salão em 3 mapas; zumbis no andar de
+  baixo do pavilhão sobem até um sobrevivente na passarela.
+
+Desempenho:
+
+- **Props por blocos:** os props são instanciados por tipo **e** por bloco de 16×16 células (32 m), então o
+  frustum descarta blocos fora da visão, e os blocos além da distância em que a neblina da sala apaga tudo
+  (2,3 / densidade, 35–72 m) nem são desenhados. Antes cada tipo era um único conjunto do mapa inteiro, sempre
+  desenhado.
+- **Menos triângulos por prop:** cantos arredondados com 1 segmento (108 triângulos por caixa em vez de 300).
+- **Aberturas de zumbi (janelas, dutos, buracos):** fundidas numa malha por material em vez de 5–9 malhas cada.
+- **Luz:** um conjunto fixo de luzes pontuais (sem recompilar shaders), nenhuma luz com sombra além da lanterna;
+  lâmpadas penduradas muito acima do chão (nave do salão, galpão, poço do pavilhão) têm alcance e intensidade
+  proporcionais à altura, em vez de mais luzes.
+- **Estrutura** (tesouras, ponte rolante, janelas, portas lacradas, molduras dos pilares, guarda-corpos, bordas
+  da laje): geometria estática fundida numa malha por material, materiais compartilhados com os props.
+- Simulação com 4 jogadores, todas as portas abertas e 28 zumbis: 0,86 ms por tick (antes 0,85 ms).
+- **Texturas sob demanda:** as texturas de cada superfície de sala são geradas na primeira vez que uma sala as usa;
+  as das salas antigas (laboratório, tijolo, asfalto, terra, chapa) não são mais geradas no mapa expandido, o que
+  compensa as 8 texturas novas (cerca de 150 ms cada na geração).
+- Navegador, por quadro (sem zumbis em cena; 12 salas × 2 direções por mapa, mesmas posições nas duas versões):
+
+  | Mapa | Chamadas de desenho (média / máx.) antes → agora | Triângulos (média / máx.) antes → agora |
+  |---|---|---|
+  | plan-1 | 401 / 736 → 386 / 774 | 504 mil / 562 mil → 311 mil / 405 mil |
+  | plan-2 | 307 / 657 → 305 / 602 | 362 mil / 427 mil → 237 mil / 307 mil |
+
+  Chamadas de desenho iguais em média e cerca de 35% menos triângulos, com muito mais geometria no mapa
+  (props, estrutura, níveis). A taxa de quadros não é medida aqui: o navegador sem GPU deste ambiente renderiza
+  em software (cerca de 2–3 quadros por segundo nas duas versões).
+
+### Progressão das barricadas (6 tábuas × 100 de vida)
+
+Tempo para quebrar = um Infectado sozinho, do surgimento até a última tábua cair (simulado).
+
+| Rodada | Dano por golpe | Atacantes / espera | Entradas ativas (1 jogador) | Tempo p/ quebrar | Tempo por tábua | Tábuas pagas na rodada |
+|---|---|---|---|---|---|---|
+| 1 | 50 | 1 / 1 | 2 | 22,0 s | 0,70 s | 7 |
+| 3 | 60 | 1 / 1 | 2 | 17,4 s | 0,72 s | 9 |
+| 5 | 70 | 2 / 1 | 3 | 15,6 s | 0,75 s | 11 |
+| 8 | 85 | 2 / 1 | 3 | 13,6 s | 0,78 s | 14 |
+| 12 | 100 | 2 / 2 | 4 | 9,6 s | 0,83 s | 18 |
+| 16 | 100 | 2 / 2 | 5 | 9,2 s | 0,88 s | 22 |
+| 20 | 100 | 2 / 2 | 6 | 8,9 s | 0,93 s | 26 |
+| 25 | 100 | 2 / 2 | 8 | 8,7 s | 0,99 s | 31 |
+| 30 | 100 | 2 / 2 | 9 | 8,3 s | 1,00 s | 36 |
+
+- Cada jogador a mais abre uma entrada ativa a mais (máximo 9). O Brutamontes tira 3 tábuas por golpe (rodada 10:
+  4,8 s para abrir uma entrada sozinho).
+- As primeiras rodadas dão tempo de aprender: 22 s por barricada e um só zumbi por abertura.
+- Reconstruir paga 10 pontos por tábua até o limite da rodada (6 + rodada, no máximo 40); acima disso continua
+  funcionando, sem pagar. O limite zera a cada rodada.
+- Desempenho: rodada 30 com 4 jogadores e 28 zumbis em fluxo contínuo pelas barricadas por 90 s simulados,
+  média abaixo de 3 ms por passo da simulação (teste automatizado).
+
 ## Rebalanceamento de progressão (dezembro de 2026)
 
 ### O que causava os zumbis "esponja"
@@ -122,7 +330,8 @@ caiu de 60 s para 30 s e os golpes sofridos, de 371 para 78. Com a arma em dia, 
   - Os pontos são pagos uma única vez, pelo servidor.
 - **Navegador (build de produção, software rendering):**
   - Solo: o contorno aparece em 5 de 5 zumbis, sai de cada um ao morrer e some no fim da rodada, sem erros no console.
-  - Zumbis atrás de uma parede não aparecem através dela.
+  - Zumbis marcados atrás de uma parede aparecem através dela como silhueta brilhante (pedido posterior; antes
+    o contorno ficava escondido pela parede).
   - O formato do contorno é o mesmo entre quadros seguidos (sem flickering).
   - Multiplayer: dois navegadores numa sala do servidor real. Nos 558 snapshots recebidos pelos dois, 154 tinham
     marcas, com **0 divergências** entre os jogadores. O número de contornos desenhados acompanhou as marcas nos

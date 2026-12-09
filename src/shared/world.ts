@@ -1,5 +1,5 @@
 import { CELL } from './constants';
-import { CELL_DOOR, CELL_SECRET, CELL_SOLID, edgeHeight, type MapData, type PropDef } from './mapgen';
+import { CELL_DOOR, CELL_ENTRY, CELL_SECRET, CELL_SOLID, edgeHeight, type MapData, type PropDef } from './mapgen';
 
 export const HIT_WALL = 0, HIT_FLOOR = 1, HIT_CEIL = 2, HIT_PROP = 3, HIT_DOOR = 4, HIT_SECRET = 5, HIT_NONE = -1;
 
@@ -17,6 +17,12 @@ export interface Body { x: number; y: number; z: number }
  * Dynamic world state shared by server simulation and client prediction:
  * door / secret-wall state, solid prop lookup, collision and ray casting against the grid.
  */
+/**
+ * A floor edge with a drop deeper than this behind it (a gallery over a sunken floor, a raised
+ * platform) has a railing: the renderer draws it and collide() stops bodies at it.
+ */
+export const RAIL_DROP = 0.5;
+
 export class World {
   readonly map: MapData;
   readonly W: number;
@@ -36,7 +42,7 @@ export class World {
     this.blocked = new Uint8Array(N);
     for (let i = 0; i < N; i++) {
       const c = map.cells[i];
-      this.blocked[i] = c === CELL_SOLID || c === CELL_DOOR || c === CELL_SECRET ? 1 : 0;
+      this.blocked[i] = c === CELL_SOLID || c === CELL_DOOR || c === CELL_SECRET || c === CELL_ENTRY ? 1 : 0;
     }
     this.doorOpen = new Uint8Array(map.doors.length);
     this.secretOpen = new Uint8Array(map.secrets.length);
@@ -130,8 +136,11 @@ export class World {
         if (dx !== 0 || dz !== 0) {
           if (this.blocked[n]) solid = true;
           else {
-            const eh = dx !== 0 && dz !== 0 ? Math.max(this.map.floorH[n], this.map.stairH1[n]) : edgeHeight(this.map, n, -dx, -dz);
+            const m = this.map;
+            const eh = dx !== 0 && dz !== 0 ? Math.max(m.floorH[n], m.stairH1[n]) : edgeHeight(m, n, -dx, -dz);
             if (eh > b.y + step) solid = true;
+            // railing at the edge of a drop, for a body standing on the upper side
+            else if (m.stairDir[c] < 0 && m.stairDir[n] < 0 && m.floorH[n] < m.floorH[c] - RAIL_DROP && b.y > m.floorH[n] + RAIL_DROP) solid = true;
           }
         } else if (this.blocked[n]) solid = true;
         if (solid) {
@@ -185,7 +194,8 @@ export class World {
       if (cx < 0 || cz < 0 || cx >= W || cz >= this.H) break;
       const c = cz * W + cx;
       const tExit = Math.min(tMaxX, tMaxZ, maxDist);
-      if (this.blocked[c]) {
+      // entry passages stop bodies, not bullets: zombies at the planks can be shot through the gaps
+      if (this.blocked[c] && m.cells[c] !== CELL_ENTRY) {
         const t = m.cells[c];
         hit.kind = t === CELL_DOOR ? HIT_DOOR : t === CELL_SECRET ? HIT_SECRET : HIT_WALL;
         hit.id = t === CELL_DOOR ? m.doorAt[c] : t === CELL_SECRET ? m.secrets.findIndex((s) => s.cell === c) : -1;

@@ -69,7 +69,7 @@ function dirFrom(sim: Simulation, p: SimPlayer, len: number): number | null {
 }
 
 function place(sim: Simulation, p: SimPlayer, a: number, dist: number, type = EnemyType.Common, side = 0): SimEnemy {
-  const e = sim.spawnEnemy(type)!;
+  const e = sim.spawnEnemy(type, undefined, true)!;
   e.x = p.x + Math.sin(a) * dist + Math.cos(a) * side;
   e.z = p.z + Math.cos(a) * dist - Math.sin(a) * side;
   e.y = sim.world.floorAt(e.x, e.z);
@@ -200,7 +200,7 @@ describe('experimental line: mechanics in the simulation', () => {
     expect(pools.length).toBe(1);
     expect(Math.abs(pools[0].y - sim.world.floorAt(pools[0].x, pools[0].z))).toBeLessThan(0.2);
     // a zombie stepping into it
-    const e = sim.spawnEnemy(EnemyType.Common)!;
+    const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
     e.x = pools[0].x; e.z = pools[0].z; e.y = sim.world.floorAt(e.x, e.z); e.state = ES_CHASE;
     const hp = e.hp;
     fly(sim, 1);
@@ -319,7 +319,7 @@ describe('experimental line: mechanics in the simulation', () => {
     const gas = sim.clouds.filter((c) => c.kind === AREA_GAS);
     expect(gas.length).toBe(1);
     const zs = [0, 1, 2].map(() => {
-      const e = sim.spawnEnemy(EnemyType.Common)!;
+      const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
       e.x = gas[0].x + (Math.random() - 0.5); e.z = gas[0].z + (Math.random() - 0.5); e.y = sim.world.floorAt(e.x, e.z);
       e.state = ES_CHASE;
       return e;

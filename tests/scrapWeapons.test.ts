@@ -37,7 +37,7 @@ function setup(round = 1, seed = 'scrap-seed') {
 
 /** A fresh zombie standing still `dist` meters away on a clear, flat line. */
 function enemyAt(sim: Simulation, p: SimPlayer, dist: number, type = EnemyType.Common): SimEnemy {
-  const e = sim.spawnEnemy(type)!;
+  const e = sim.spawnEnemy(type, undefined, true)!;
   for (let a = 0; a < Math.PI * 2; a += 0.1) {
     const x = p.x + Math.sin(a) * dist, z = p.z + Math.cos(a) * dist;
     let clear = true;

@@ -237,6 +237,8 @@ export class Effects {
   readonly gore: DebrisSystem;
   /** spent casings and shotgun hulls */
   readonly casings: DebrisSystem;
+  /** wood chips and splinters (barricades) */
+  readonly splinters: DebrisSystem;
   readonly blood: DecalPool;
   readonly holes: DecalPool;
   readonly scorch: DecalPool;
@@ -257,6 +259,7 @@ export class Effects {
     this.gore = new DebrisSystem(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, flatShading: true }), world, 200);
     // casing: unit-diameter cylinder 2.4 long, lying along X (scaled to the cartridge's diameter)
     this.casings = new DebrisSystem(new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.85, roughness: 0.32 }), world, 120, new THREE.CylinderGeometry(0.5, 0.5, 2.4, 8).rotateZ(Math.PI / 2));
+    this.splinters = new DebrisSystem(new THREE.MeshStandardMaterial({ color: 0x9a7650, roughness: 0.92 }), world, 160, new THREE.BoxGeometry(1, 0.14, 0.3));
     this.blood = new DecalPool(M.blood.clone(), 300, true);
     this.holes = new DecalPool(M.bulletHole, 220, false);
     const scorchMat = M.bulletHole.clone();
@@ -270,7 +273,7 @@ export class Effects {
     lg.setAttribute('color', new THREE.BufferAttribute(this.lineCol, 3).setUsage(THREE.DynamicDrawUsage));
     this.lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));
     this.lines.frustumCulled = false;
-    this.group.add(this.casings.mesh, this.add.mesh, this.alpha.mesh, this.debris.mesh, this.gore.mesh, this.blood.mesh, this.holes.mesh, this.scorch.mesh, this.lines);
+    this.group.add(this.splinters.mesh, this.casings.mesh, this.add.mesh, this.alpha.mesh, this.debris.mesh, this.gore.mesh, this.blood.mesh, this.holes.mesh, this.scorch.mesh, this.lines);
   }
 
   setFog(color: THREE.Color, density: number) {
@@ -286,6 +289,7 @@ export class Effects {
     this.debris.update(dt);
     this.gore.update(dt);
     this.casings.update(dt);
+    this.splinters.update(dt);
     // lines
     let n = 0;
     const pos = this.linePos, col = this.lineCol;
@@ -345,6 +349,28 @@ export class Effects {
       }
       // convert pairs to item (pairs list)
       for (let i = 0; i < out.length; i += 6) this.lineItems.push({ pts: out.slice(i, i + 6), life: pass * 0.05, max: life, r: color[0] * 2, g: color[1] * 2, b: color[2] * 2 });
+    }
+  }
+
+  /** Splinters and dust off a plank, thrown towards (nx, nz); `big` when a whole plank breaks off. */
+  woodBurst(x: number, y: number, z: number, nx: number, nz: number, n: number, big: boolean) {
+    const col = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const k = 0.55 + Math.random() * 0.5;
+      col.setRGB(k, k * 0.8, k * 0.58);
+      const sp = big ? 3.5 : 2.2;
+      this.splinters.spawn(
+        x + (Math.random() - 0.5) * 0.9, y + (Math.random() - 0.5) * 0.3, z + (Math.random() - 0.5) * 0.9,
+        nx * sp * (0.4 + Math.random()) + (Math.random() - 0.5) * 2.4, 1 + Math.random() * (big ? 3.5 : 2), nz * sp * (0.4 + Math.random()) + (Math.random() - 0.5) * 2.4,
+        (big ? 0.12 : 0.07) + Math.random() * (big ? 0.2 : 0.09), col, 4 + Math.random() * 3,
+      );
+    }
+    for (let i = 0; i < (big ? 6 : 2); i++) {
+      this.alpha.spawn({
+        x: x + (Math.random() - 0.5) * 0.8, y: y + (Math.random() - 0.5) * 0.4, z: z + (Math.random() - 0.5) * 0.8,
+        vx: nx * 0.8 + (Math.random() - 0.5) * 0.6, vy: 0.2 + Math.random() * 0.4, vz: nz * 0.8 + (Math.random() - 0.5) * 0.6,
+        max: 0.8 + Math.random() * 0.6, size: big ? 0.25 : 0.15, grow: 0.8, r: 0.42, g: 0.36, b: 0.28, a: 0.35, drag: 2.5, spin: (Math.random() - 0.5) * 2,
+      });
     }
   }
 

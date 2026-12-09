@@ -4,8 +4,12 @@ import type { ClientMsg, ServerMsg } from '../src/shared/protocol';
 import { startServer } from '../src/server/server';
 import { LEG_R, Part } from '../src/shared/body';
 import { EnemyType } from '../src/shared/enemies';
-import { EF_BURN, EF_MARKED, EF_PAINT, EF_PAINT_SHIFT, ES_CHASE, PHASE_ACTIVE } from '../src/shared/protocol';
+import { EF_BURN, EF_MARKED, EF_PAINT, EF_PAINT_SHIFT, ES_CHASE, HOLD_GRAB, HOLD_NONE, PHASE_ACTIVE } from '../src/shared/protocol';
+import { CELL } from '../src/shared/constants';
 import { partCapsule } from '../src/shared/sim/combat';
+import { BOARD_FULL, enterPassage } from '../src/shared/sim/barricades';
+import { BARRICADE } from '../src/shared/balance';
+import type { GameEvent } from '../src/shared/protocol';
 
 let srv: ReturnType<typeof startServer>;
 const PORT = 18000 + Math.floor(Math.random() * 1000);
@@ -142,7 +146,7 @@ describe('multiplayer server', () => {
     p.hp = p.maxHp = 1e9; p.ads = true; p.perks.add('steady');
     p.weapons.push({ id: 'longshot', tier: 0, mag: 99, reserve: 99 });
     p.slot = p.weapons.length - 1;
-    const e = sim.spawnEnemy(EnemyType.Common)!;
+    const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
     for (let ang = 0; ang < Math.PI * 2; ang += 0.2) {
       const x = p.x + Math.sin(ang) * 4.5, z = p.z + Math.cos(ang) * 4.5;
       if (sim.world.lineOfSight(p.x, p.y + 1.5, p.z, x, p.y + 0.3, z)) { e.x = x; e.z = z; e.y = sim.world.floorAt(x, z); break; }
@@ -206,7 +210,7 @@ describe('multiplayer server', () => {
       const x = p.x + Math.sin(ang) * 4.5, z = p.z + Math.cos(ang) * 4.5;
       if (!sim.world.lineOfSight(p.x, p.y + 1.6, p.z, x, p.y + 1.6, z)) continue;
       if (zs.some((q) => Math.hypot(q!.x - x, q!.z - z) < 1.4)) continue;
-      const e = sim.spawnEnemy(EnemyType.Common)!;
+      const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
       e.x = x; e.z = z; e.y = sim.world.floorAt(x, z);
       e.yaw = Math.atan2(p.x - e.x, p.z - e.z);
       e.state = ES_CHASE; e.speed = 0; e.runner = false; e.attackCd = 99; e.specialCd = 99;
@@ -325,6 +329,148 @@ describe('multiplayer server', () => {
     a.close(); b.close();
   }, 15000);
 
+  it('barricades: the server owns their state, rebuilds and rewards, and every client sees the same planks', async () => {
+    const a = new TestClient();
+    const b = new TestClient();
+    await Promise.all([a.open(), b.open()]);
+    a.send({ t: 'create', name: 'Gil', character: 'vega' });
+    const lobby = await a.wait<Extract<ServerMsg, { t: 'lobby' }>>((m) => m.t === 'lobby');
+    b.send({ t: 'join', code: lobby.code, name: 'Hana', character: 'kade' });
+    await a.wait((m) => m.t === 'lobby' && m.players.length === 2);
+    b.send({ t: 'lobby', ready: true });
+    await a.wait((m) => m.t === 'lobby' && m.players.every((p) => p.ready));
+    a.send({ t: 'start' });
+    const startA = await a.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    const startB = await b.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    a.send({ t: 'loaded' }); b.send({ t: 'loaded' });
+    await a.wait((m) => m.t === 'snap' && m.s.time > 0.1);
+
+    type Snap = Extract<ServerMsg, { t: 'snap' }>;
+    const sim = srv.rooms.get(lobby.code)!.sim!;
+    sim.phase = PHASE_ACTIVE; sim.round = 3; sim.toSpawn = 1000; sim.spawnTimer = 1e9; sim.enemies.length = 0;
+    for (const q of sim.players.values()) { q.hp = q.maxHp = 1e9; }
+    const en = sim.map.entries.find((e) => e.room === sim.map.startRoom)!;
+    const pa = sim.players.get(startA.you)!, pb = sim.players.get(startB.you)!;
+    const place = (p: typeof pa, side: number) => {
+      p.x = en.x + en.nx * 0.9 + en.nz * side; p.z = en.z + en.nz * 0.9 - en.nx * side; p.y = sim.map.floorH[en.cell];
+    };
+    place(pa, -0.4); place(pb, 0.4);
+    const snapAfter = (c: TestClient, from: number, pred: (m: Snap) => boolean, ms = 4000) =>
+      c.wait<Snap>((m) => m.t === 'snap' && c.msgs.indexOf(m) >= from && pred(m as Snap), ms);
+    const barOf = (m: Snap) => { const i = m.s.bar.findIndex((v, k) => k % 2 === 0 && v === en.id); return i < 0 ? BOARD_FULL : m.s.bar[i + 1]; };
+
+    // a zombie tears planks off on the server: both clients get the same health and the hit events
+    const z = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
+    enterPassage(sim, z, en);
+    z.hp = z.maxHp = 1e9;
+    let fa = a.msgs.length, fb = b.msgs.length;
+    const bhit = (m: Snap) => m.s.ev.some((e) => e.e === 'bhit' && e.id === en.id && e.z === z.id);
+    const [ha, hb] = await Promise.all([snapAfter(a, fa, bhit, 8000), snapAfter(b, fb, bhit, 8000)]);
+    expect(barOf(ha)).toBeLessThan(BOARD_FULL);
+    expect(barOf(hb)).toBe(barOf(ha));
+    // freeze the state: the zombie goes away, the damage stays
+    sim.enemies.length = 0; sim.entryOccupants[en.id].length = 0;
+    sim.barHp[en.id] = 200;
+    fa = a.msgs.length; fb = b.msgs.length;
+    const [sa, sb] = await Promise.all([snapAfter(a, fa, (m) => barOf(m) === 200), snapAfter(b, fb, (m) => barOf(m) === 200)]);
+    expect(barOf(sa)).toBe(barOf(sb));
+
+    // a forged client message cannot set health or pay itself: only the hold request exists
+    b.send({ t: 'rebuild', id: en.id, hp: 600, pts: 99999 } as never);
+    b.send({ t: 'bar', id: en.id, hp: 600 } as never);
+    // both hold E together over the network
+    const ptsA = pa.points, ptsB = pb.points;
+    a.send({ t: 'rebuild', id: en.id });
+    b.send({ t: 'rebuild', id: en.id });
+    fa = a.msgs.length; fb = b.msgs.length;
+    const [fullA, fullB] = await Promise.all([snapAfter(a, fa, (m) => barOf(m) === BOARD_FULL, 8000), snapAfter(b, fb, (m) => barOf(m) === BOARD_FULL, 8000)]);
+    expect(barOf(fullA)).toBe(barOf(fullB));
+    const fixesSeen = a.msgs.slice(fa).flatMap((m) => (m.t === 'snap' ? m.s.ev : [])).filter((e) => e.e === 'bfix' && e.id === en.id) as Extract<GameEvent, { e: 'bfix' }>[];
+    expect(b.msgs.slice(fb).flatMap((m) => (m.t === 'snap' ? m.s.ev : [])).filter((e) => e.e === 'bfix' && e.id === en.id)).toEqual(fixesSeen);
+    expect(fixesSeen.length).toBe(4);
+    const byA = fixesSeen.filter((f) => f.p === pa.id).length, byB = fixesSeen.filter((f) => f.p === pb.id).length;
+    expect(byA + byB).toBe(4);
+    // each paid once, by the server, for exactly what they nailed; both clients agree
+    expect(pa.points - ptsA).toBe(byA * BARRICADE.boardPoints);
+    expect(pb.points - ptsB).toBe(byB * BARRICADE.boardPoints);
+    const later = await snapAfter(b, b.msgs.length, () => true);
+    expect(later.s.players.find((q) => q.id === pa.id)!.pts).toBe(pa.points);
+    // holding on a full barricade pays nothing more
+    a.send({ t: 'rebuild', id: en.id });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(pa.points - ptsA).toBe(byA * BARRICADE.boardPoints);
+    a.close(); b.close();
+  }, 20000);
+  it('special infected: abilities run on the server and every client sees the same grab and scream', async () => {
+    const a = new TestClient();
+    const b = new TestClient();
+    await Promise.all([a.open(), b.open()]);
+    a.send({ t: 'create', name: 'Iara', character: 'vega' });
+    const lobby = await a.wait<Extract<ServerMsg, { t: 'lobby' }>>((m) => m.t === 'lobby');
+    b.send({ t: 'join', code: lobby.code, name: 'Joel', character: 'kade' });
+    await a.wait((m) => m.t === 'lobby' && m.players.length === 2);
+    b.send({ t: 'lobby', ready: true });
+    await a.wait((m) => m.t === 'lobby' && m.players.every((p) => p.ready));
+    a.send({ t: 'start' });
+    const startA = await a.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    const startB = await b.wait<Extract<ServerMsg, { t: 'start' }>>((m) => m.t === 'start');
+    a.send({ t: 'loaded' }); b.send({ t: 'loaded' });
+    await a.wait((m) => m.t === 'snap' && m.s.time > 0.1);
+
+    type Snap = Extract<ServerMsg, { t: 'snap' }>;
+    const sim = srv.rooms.get(lobby.code)!.sim!;
+    sim.phase = PHASE_ACTIVE; sim.round = 12; sim.toSpawn = 1000; sim.spawnTimer = 1e9; sim.phaseT = 1e9; sim.enemies.length = 0;
+    for (const q of sim.players.values()) { q.hp = q.maxHp = 1e9; }
+    const pa = sim.players.get(startA.you)!, pb = sim.players.get(startB.you)!;
+    // a clear stretch of floor in the start room
+    const r = sim.map.rooms[sim.map.startRoom];
+    let L: { x: number; z: number } | null = null;
+    for (let cz = r.y + r.h - 1; cz >= r.y && !L; cz--) for (let cx = r.x; cx < r.x + r.w - 1 && !L; cx++) {
+      const x = (cx + 0.5) * CELL, z = (cz + 0.5) * CELL;
+      const c = sim.world.cellAt(x + 1.8, z);
+      if (sim.world.blocked[c] || sim.map.navBlock[c] || sim.map.navBlock[sim.world.cellAt(x, z)]) continue;
+      if ([0.4, 1.2].every((h) => sim.world.lineOfSight(x, h, z, x + 1.8, h, z))) L = { x, z };
+    }
+    expect(L).toBeTruthy();
+    pa.x = L!.x; pa.z = L!.z; pa.y = sim.world.floorAt(pa.x, pa.z);
+    pb.x = L!.x - 1.2; pb.z = L!.z; pb.y = pa.y;
+    const snapAfter = (c: TestClient, from: number, pred: (m: Snap) => boolean, ms = 6000) =>
+      c.wait<Snap>((m) => m.t === 'snap' && c.msgs.indexOf(m) >= from && pred(m as Snap), ms);
+
+    // the Desmembrado grabs survivor A: both clients get the grab and see A held by it
+    const d = sim.spawnEnemy(EnemyType.Dismembered, { x: L!.x + 1.8, z: L!.z }, true)!;
+    d.x = L!.x + 1.8; d.z = L!.z; d.state = ES_CHASE; d.target = pa.id; d.specialCd = 0; d.hp = d.maxHp = 1e9;
+    let fa = a.msgs.length, fb = b.msgs.length;
+    const grabbed = (m: Snap) => m.s.players.some((q) => q.id === pa.id && q.hold === HOLD_GRAB && q.hb === d.id);
+    const [ga, gb] = await Promise.all([snapAfter(a, fa, grabbed), snapAfter(b, fb, grabbed)]);
+    expect(ga.s.players.find((q) => q.id === pa.id)!.hb).toBe(gb.s.players.find((q) => q.id === pa.id)!.hb);
+    const evA = a.msgs.slice(fa).flatMap((m) => (m.t === 'snap' ? m.s.ev : [])).filter((e) => e.e === 'grab');
+    const evB = b.msgs.slice(fb).flatMap((m) => (m.t === 'snap' ? m.s.ev : [])).filter((e) => e.e === 'grab');
+    expect(evA.length).toBeGreaterThan(0);
+    expect(evB).toEqual(evA);
+    // a held client cannot walk away by sending positions: the server owns where it is
+    const hx = pa.x;
+    a.send({ t: 'input', seq: 1000, x: pa.x - 1, y: pa.y, z: pa.z, yaw: 0, pitch: 0, crouch: false, sprint: false, ads: false } as never);
+    await new Promise((res) => setTimeout(res, 150));
+    expect(Math.abs(pa.x - hx)).toBeLessThan(0.3);
+    // it lets go on its own (limited hold): both clients see it
+    const free = (m: Snap) => m.s.players.some((q) => q.id === pa.id && q.hold === HOLD_NONE);
+    fa = a.msgs.length; fb = b.msgs.length;
+    await Promise.all([snapAfter(a, fa, free), snapAfter(b, fb, free)]);
+    sim.enemies.length = 0;
+
+    // a Gritador screams: one scream event for both, deafness carried in the snapshot
+    const g = sim.spawnEnemy(EnemyType.Screamer, { x: L!.x + 1.8, z: L!.z }, true)!;
+    g.x = L!.x + 1.8; g.z = L!.z; g.state = ES_CHASE; g.target = pa.id; g.specialCd = 0; g.hp = g.maxHp = 1e9;
+    fa = a.msgs.length; fb = b.msgs.length;
+    const screamed = (m: Snap) => m.s.ev.some((e) => e.e === 'scream' && e.id === g.id);
+    const [sa, sb] = await Promise.all([snapAfter(a, fa, screamed), snapAfter(b, fb, screamed)]);
+    expect(sa.s.ev.find((e) => e.e === 'scream')).toEqual(sb.s.ev.find((e) => e.e === 'scream'));
+    const deaf = await snapAfter(b, b.msgs.indexOf(sb), (m) => (m.s.players.find((q) => q.id === pa.id)!.df ?? 0) > 0.3);
+    expect(deaf.s.players.find((q) => q.id === pb.id)!.df).toBeGreaterThan(0);
+    a.close(); b.close();
+  }, 20000);
+
   it('scrap projectiles over the network: every client sees each paint capsule land once, the same cloud and the same paint on the creature', async () => {
     const a = new TestClient();
     const b = new TestClient();
@@ -347,7 +493,7 @@ describe('multiplayer server', () => {
     for (const q of sim.players.values()) q.hp = q.maxHp = 1e9;
     p.weapons.push({ id: 'paint', tier: 0, mag: 40, reserve: 160 });
     p.slot = p.weapons.length - 1;
-    const e = sim.spawnEnemy(EnemyType.Common)!;
+    const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
     for (let ang = 0; ang < Math.PI * 2; ang += 0.2) {
       const x = p.x + Math.sin(ang) * 5, z = p.z + Math.cos(ang) * 5;
       if (sim.world.lineOfSight(p.x, p.y + 1.5, p.z, x, p.y + 1, z)) { e.x = x; e.z = z; e.y = sim.world.floorAt(x, z); break; }
@@ -400,7 +546,7 @@ describe('multiplayer server', () => {
     for (const q of sim.players.values()) q.hp = q.maxHp = 1e9;
     p.weapons.push({ id: 'incinerator', tier: 0, mag: 100, reserve: 300 }, { id: 'railgun', tier: 0, mag: 5, reserve: 30 });
     p.slot = p.weapons.length - 2;
-    const e = sim.spawnEnemy(EnemyType.Common)!;
+    const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
     for (let ang = 0; ang < Math.PI * 2; ang += 0.2) {
       const x = p.x + Math.sin(ang) * 3, z = p.z + Math.cos(ang) * 3;
       if (sim.world.lineOfSight(p.x, p.y + 1.5, p.z, x, p.y + 1, z)) { e.x = x; e.z = z; e.y = sim.world.floorAt(x, z); break; }

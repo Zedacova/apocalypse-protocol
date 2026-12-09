@@ -29,7 +29,7 @@ function setup(round: number, players = 1, difficulty: 'normal' | 'hard' = 'norm
 
 /** Finds a clear straight line of `dist` meters from the player and puts a fresh zombie at its end. */
 function enemyAt(sim: Simulation, p: SimPlayer, dist: number, type = EnemyType.Common): SimEnemy | null {
-  const e = sim.spawnEnemy(type)!;
+  const e = sim.spawnEnemy(type, undefined, true)!;
   for (let a = 0; a < Math.PI * 2; a += 0.1) {
     const x = p.x + Math.sin(a) * dist, z = p.z + Math.cos(a) * dist;
     let clear = true;
@@ -100,7 +100,7 @@ describe('health curve', () => {
         for (const r of ROUNDS) {
           const { sim } = setup(r, players, difficulty);
           for (const type of [EnemyType.Common, EnemyType.Leaper, EnemyType.Crawler, EnemyType.Hunter, EnemyType.Brute]) {
-            const e = sim.spawnEnemy(type)!;
+            const e = sim.spawnEnemy(type, undefined, true)!;
             expect(e.maxHp, `type ${type} r${r} ${difficulty}`).toBe(enemyHealth(type, r, difficulty));
             expect(e.hp).toBe(e.maxHp);
           }
@@ -175,7 +175,7 @@ describe('speed and pressure', () => {
     const { sim } = setup(round, 1, difficulty);
     const v: number[] = [];
     for (let i = 0; i < n; i++) {
-      const e = sim.spawnEnemy(EnemyType.Common)!;
+      const e = sim.spawnEnemy(EnemyType.Common, undefined, true)!;
       v.push(e.speed);
       sim.enemies.length = 0;
     }

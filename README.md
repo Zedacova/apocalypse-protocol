@@ -126,21 +126,35 @@ e `docs/VALIDACAO-BALANCEAMENTO.md` registra as simulações.
 
 ## Mapas e barricadas
 
-- **Mapas amplos e abertos:** a instalação tem 128×128 células de 2 m (o gerador original tinha 68×68): em média
-  37 salas com o dobro do tamanho de antes (552 m² em média; salões de 600 a 1 400 m²) e pé-direito mais alto
-  (9–10 m nos salões, média de 7 m). Cada mapa tem um **Grande Átrio** (nave central com anel de colunas em volta de
-  um monumento em ruínas), salões com grade de pilares, depósitos e garagens com vãos industriais e pátios
-  (sem mezanino). Os corredores estreitos viraram galerias de 3–4 células; portas e passagens têm 3 a 5 células (6–10 m);
-  quando duas salas se abrem uma para a outra, a parede entre elas vira uma **colunata** e as duas viram um só
-  ambiente. Os obstáculos ficam soltos no meio das salas, longe das paredes e sem encostar um no outro, para dar a
-  volta neles fugindo da horda; salas grandes têm luzes penduradas, mais lâmpadas queimadas e um canto escuro.
+- **Mapas amplos e abertos:** a instalação tem 128×128 células de 2 m (o gerador original tinha 68×68), em média
+  37 salas de 595 m² e pé-direito alto. O mapa expandido é feito só de ambientes próprios, nenhuma sala antiga:
+  - **Grande Salão** (1–2 por mapa, até 1 900 m², teto de 12 m): galeria de 3 células com balaustrada de pedra em
+    volta de uma nave rebaixada 3,6 m, duas escadarias de 4 células de largura descendo até ela, pilares com base
+    e capitel, paredes de cantaria com rodapé escuro e friso, janelas altas em arco, teto em caixotões, lustres e
+    o monumento em ruínas no centro da nave.
+  - **Galpão industrial**: pilares de aço em perfil I a cada 10 m, tesouras e terças no teto de 10 m, ponte rolante
+    com gancho, janelas altas, chapa ondulada sobre base de concreto, prensas, tornos, bobinas e estantes.
+  - **Enfermaria** (hospital abandonado): leitos com a cabeceira na parede, carrinhos, suportes de soro,
+    cadeiras de rodas, janelas gradeadas, parede de duas cores descascando, piso vinílico, luz fria piscando.
+  - **Pavilhão hospitalar** (dois pavimentos): passarela no nível de cima com guarda-corpo em volta de um poço
+    3,4 m mais baixo, ponte cruzando o poço, uma escada para cada metade, colunas na borda, azulejo no andar de
+    baixo e janelas nos dois andares, para ver de um pavimento ao outro.
+  - **Complexo industrial destruído**: teto desabado com buracos para o céu, bordas da laje quebrada com
+    vergalhões, tocos de parede de alturas diferentes com brechas, vigas caídas, tanques, máquinas queimadas.
+  - **Hospital subterrâneo**: corredores de 3–4 células com azulejo, piso de cerâmica vermelha, tubulação e
+    eletrocalha no teto baixo, portas de aço lacradas, macas; e salas (necrotério, câmara fria) com gavetas
+    mortuárias, mesas de autópsia, ralos e sacos de corpo. Luz quase toda queimada, com lâmpadas de emergência.
+
+  Portas e passagens têm 3 a 5 células (6–10 m); quando duas salas se abrem uma para a outra, a parede entre elas
+  vira uma **colunata**. Os obstáculos ficam soltos no meio das salas (os móveis de parede ficam encostados nela),
+  todo desnível tem guarda-corpo (que segura jogadores e zumbis) e os zumbis sobem e descem pelas escadas.
   Detalhes e medições em `docs/VALIDACAO-BALANCEAMENTO.md`.
 - **Sala inicial preservada:** o gerador original continua rodando com a mesma semente; a sala inicial dele (tamanho,
   nome, piso, paredes, portas e preços, armas de parede, móveis, decoração, luzes e as duas aberturas) é copiada
   intacta para o mapa expandido, e as salas novas se ligam nas portas originais. Um teste compara as duas, campo a
   campo, em 25 sementes.
 - **Entradas com barricadas:** os zumbis surgem no fundo escuro de passagens estreitas abertas nas paredes (em média
-  113 por mapa, viradas para os quatro lados; 2 na área inicial), fechadas por 6 tábuas pregadas numa moldura. Eles
+  108 por mapa, viradas para os quatro lados; 2 na área inicial), fechadas por 6 tábuas pregadas numa moldura. Eles
   andam até as tábuas, arrancam uma por golpe (intacta → danificada → muito danificada → destruída), passam pela
   abertura e caçam os jogadores. Com 3 tábuas ou menos eles alcançam quem estiver colado na abertura pelas frestas.
   Tiros passam pelas frestas.

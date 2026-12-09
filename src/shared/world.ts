@@ -17,6 +17,12 @@ export interface Body { x: number; y: number; z: number }
  * Dynamic world state shared by server simulation and client prediction:
  * door / secret-wall state, solid prop lookup, collision and ray casting against the grid.
  */
+/**
+ * A floor edge with a drop deeper than this behind it (a gallery over a sunken floor, a raised
+ * platform) has a railing: the renderer draws it and collide() stops bodies at it.
+ */
+export const RAIL_DROP = 0.5;
+
 export class World {
   readonly map: MapData;
   readonly W: number;
@@ -130,8 +136,11 @@ export class World {
         if (dx !== 0 || dz !== 0) {
           if (this.blocked[n]) solid = true;
           else {
-            const eh = dx !== 0 && dz !== 0 ? Math.max(this.map.floorH[n], this.map.stairH1[n]) : edgeHeight(this.map, n, -dx, -dz);
+            const m = this.map;
+            const eh = dx !== 0 && dz !== 0 ? Math.max(m.floorH[n], m.stairH1[n]) : edgeHeight(m, n, -dx, -dz);
             if (eh > b.y + step) solid = true;
+            // railing at the edge of a drop, for a body standing on the upper side
+            else if (m.stairDir[c] < 0 && m.stairDir[n] < 0 && m.floorH[n] < m.floorH[c] - RAIL_DROP && b.y > m.floorH[n] + RAIL_DROP) solid = true;
           }
         } else if (this.blocked[n]) solid = true;
         if (solid) {

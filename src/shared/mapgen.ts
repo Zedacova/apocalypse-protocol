@@ -25,9 +25,26 @@ export const CELL_ENTRY = 4;
 export type RoomType =
   | 'start' | 'corridor' | 'small' | 'hall' | 'depot' | 'lab' | 'garage' | 'yard' | 'tunnel' | 'stairwell' | 'secret'
   /** the great hub of an expanded map: a vast colonnaded hall around a ruined monument */
-  | 'atrium';
+  | 'atrium'
+  /*
+   * The rooms of the expanded map (the original generator keeps the ones above):
+   * grandhall  monumental hall: a sunken nave reached by two grand staircases, a gallery around it,
+   *            stone piers and a ruined monument in the middle
+   * warehouse  abandoned industrial shed: steel column bays, roof trusses, a gantry crane, machines
+   * ward       abandoned hospital ward: beds along the walls, screens, drip stands, barred windows
+   * pavilion   hospital on two floors: an upper floor walkway round a lower ward, a bridge across
+   *            it and stairs down, so both floors see each other
+   * ruins      destroyed industrial complex: roof caved in, broken walls, fallen girders, tanks
+   * undercroft underground hospital corridor: low, tiled, pipes overhead, sealed steel doors
+   * morgue     underground hospital rooms: cold chambers, autopsy tables, drains
+   */
+  | 'grandhall' | 'warehouse' | 'ward' | 'pavilion' | 'ruins' | 'undercroft' | 'morgue';
 
-export type Theme = 'concrete' | 'lab' | 'garage' | 'yard' | 'tunnel' | 'depot' | 'emergency';
+export type Theme = 'concrete' | 'lab' | 'garage' | 'yard' | 'tunnel' | 'depot' | 'emergency'
+  | 'grand' | 'industrial' | 'hospital' | 'ruin' | 'underground';
+
+/** Long, narrow rooms that link the others (no machines in them, one zombie entry). */
+export const isGallery = (t: RoomType) => t === 'corridor' || t === 'tunnel' || t === 'undercroft';
 
 export interface Room {
   id: number;
@@ -132,6 +149,14 @@ const SPECS: Record<RoomType, RoomSpec> = {
   stairwell: { min: [8, 8], max: [10, 10], ceil: 6.5, theme: 'concrete' },
   secret: { min: [4, 4], max: [4, 5], ceil: 4, theme: 'emergency' },
   atrium: { min: [18, 16], max: [22, 19], ceil: 10, theme: 'concrete' },
+  // expanded-map rooms at the original scale: only the start room's last-resort neighbours use these
+  grandhall: { min: [9, 9], max: [13, 12], ceil: 6.5, theme: 'grand' },
+  warehouse: { min: [7, 7], max: [10, 10], ceil: 5.5, theme: 'industrial' },
+  ward: { min: [5, 5], max: [7, 7], ceil: 4.2, theme: 'hospital' },
+  pavilion: { min: [9, 9], max: [13, 12], ceil: 6.5, theme: 'hospital' },
+  ruins: { min: [9, 9], max: [13, 12], ceil: 5.5, theme: 'ruin' },
+  undercroft: { min: [6, 2], max: [11, 2], ceil: 4, theme: 'underground', elongated: true },
+  morgue: { min: [5, 5], max: [7, 6], ceil: 4.2, theme: 'underground' },
 };
 
 const TYPE_WEIGHTS: [RoomType, number][] = [
@@ -151,6 +176,13 @@ const ROOM_NAMES: Record<RoomType, string[]> = {
   stairwell: ['Mezanino', 'Plataforma de Vigia'],
   secret: ['Sala Oculta'],
   atrium: ['Grande Átrio', 'Saguão Principal', 'Nave Central', 'Rotunda'],
+  grandhall: ['Grande Salão', 'Salão Nobre', 'Salão do Memorial', 'Nave das Escadarias'],
+  warehouse: ['Galpão de Montagem', 'Galpão de Prensas', 'Nave Industrial', 'Galpão de Cargas'],
+  ward: ['Enfermaria', 'Ala de Internação', 'Quarto Coletivo', 'Ala de Isolamento'],
+  pavilion: ['Pavilhão Hospitalar', 'Ala Cirúrgica', 'Pátio Interno do Hospital', 'Pavilhão de Triagem'],
+  ruins: ['Usina Destruída', 'Fundição em Ruínas', 'Casa de Máquinas Desabada', 'Refinaria Bombardeada'],
+  undercroft: ['Corredor Subterrâneo', 'Túnel Hospitalar', 'Galeria de Serviço', 'Passagem do Subsolo'],
+  morgue: ['Necrotério', 'Câmara Fria', 'Sala de Autópsia', 'Sala de Caldeiras'],
 };
 
 const WALLBUY_POOL = ['ranger', 'breacher', 'stinger', 'kestrel', 'deacon', 'wasp', 'marshal'];
@@ -200,10 +232,20 @@ const BIG_SPECS: Record<RoomType, RoomSpec> = {
   stairwell: { min: [11, 11], max: [14, 13], ceil: 9, theme: 'concrete' },
   secret: SPECS.secret,
   atrium: SPECS.atrium,
+  grandhall: { min: [20, 17], max: [24, 20], ceil: 12, theme: 'grand' },
+  warehouse: { min: [14, 12], max: [19, 16], ceil: 10, theme: 'industrial' },
+  ward: { min: [10, 8], max: [13, 10], ceil: 5.4, theme: 'hospital' },
+  pavilion: { min: [15, 13], max: [19, 16], ceil: 9.5, theme: 'hospital' },
+  ruins: { min: [14, 12], max: [18, 16], ceil: 7, theme: 'ruin' },
+  undercroft: { min: [10, 3], max: [16, 4], ceil: 4.4, theme: 'underground', elongated: true },
+  morgue: { min: [9, 8], max: [12, 10], ceil: 5, theme: 'underground' },
 };
-/** No mezzanine (raised platform with stairs) in the expanded maps: the original generator keeps it. */
+/**
+ * The expanded map is built only from its own rooms: none of the original ones (apart from the start
+ * room, which is copied unchanged) appears in it.
+ */
 const BIG_WEIGHTS: [RoomType, number][] = [
-  ['corridor', 6], ['small', 6], ['hall', 12], ['depot', 9], ['lab', 8], ['garage', 8], ['yard', 8], ['tunnel', 4], ['atrium', 7],
+  ['undercroft', 8], ['ward', 9], ['morgue', 6], ['pavilion', 9], ['warehouse', 10], ['ruins', 8], ['grandhall', 6],
 ];
 const EXPANDED: GenConfig = { w: 128, h: 128, target: [34, 40], minRooms: 24, specs: BIG_SPECS, weights: BIG_WEIGHTS, wide: 0.6, loop: 0.9 };
 export const MAP_SIZE = { legacy: LEGACY.w, expanded: EXPANDED.w };
@@ -287,7 +329,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   const mkRoom = (type: RoomType, x: number, y: number, w: number, h: number, parent: number, depth: number): Room => {
     const spec = SPECS[type];
     let theme = spec.theme;
-    if (type !== 'start' && type !== 'yard' && type !== 'secret' && rng.chance(0.16)) theme = 'emergency';
+    if (type !== 'start' && type !== 'yard' && type !== 'secret' && rng.chance(0.16) && !tpl) theme = 'emergency';
     const room: Room = {
       id: rooms.length, type, x, y, w, h, ceil: spec.ceil, depth, parent, zone: rooms.length, theme,
       name: rng.pick(ROOM_NAMES[type]),
@@ -315,14 +357,17 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   const connCount = new Map<number, number>();
   const pickType = (parent: Room): RoomType => rng.weighted(cfg.weights, (t) => {
     let wgt = t[1];
-    if ((parent.type === 'corridor' || parent.type === 'tunnel') && (t[0] === 'corridor' || t[0] === 'tunnel')) wgt *= 0.35;
+    if (isGallery(parent.type) && isGallery(t[0])) wgt *= 0.35;
     if (rooms.some((r) => r.type === t[0]) && (t[0] === 'yard' || t[0] === 'stairwell')) wgt *= 0.4;
-    if (t[0] === 'atrium') {
-      // one or two great hubs per map, never straight off a gallery
-      const n = rooms.filter((r) => r.type === 'atrium').length;
+    if (t[0] === 'grandhall') {
+      // one or two great halls per map, never straight off a gallery
+      const n = rooms.filter((r) => r.type === 'grandhall').length;
       wgt *= n >= 2 ? 0 : n === 1 ? 0.25 : 1 + rooms.length / 3; // the longer a map goes without one, the likelier
-      if (parent.type === 'corridor' || parent.type === 'tunnel') wgt *= 0.5;
+      if (isGallery(parent.type)) wgt *= 0.5;
     }
+    // the underground hospital hangs together: its rooms open off its corridors
+    if (t[0] === 'morgue' && parent.type === 'undercroft') wgt *= 2.5;
+    if (t[0] === 'ward' && (parent.type === 'pavilion' || parent.type === 'ward')) wgt *= 1.6;
     return wgt;
   })[0];
   const tplCosts = new Map<string, number>();
@@ -338,7 +383,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       for (let tries = 0; !other && tries < 300; tries++) {
         // the start room is small and its doors are fixed: when the big rooms keep colliding around it,
         // fall back to a gallery, an office or a lab at their smallest
-        const type = tries < 150 ? pickType(st) : rng.pick(['corridor', 'small', 'lab'] as RoomType[]);
+        const type = tries < 150 ? pickType(st) : rng.pick(['undercroft', 'ward', 'morgue'] as RoomType[]);
         // last resort, for doors squeezed into a corner: the original sizes
         const spec = tries < 220 ? SPECS[type] : LEGACY.specs[type];
         let w = rng.int(spec.min[0], spec.max[0]), h = rng.int(spec.min[1], spec.max[1]);
@@ -405,7 +450,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     const room = mkRoom(type, x, y, w, h, parent.id, parent.depth + 1);
     const c = connectRooms(parent, room, side);
     if (!c) { rooms.pop(); continue; }
-    const narrow = parent.type === 'corridor' || parent.type === 'tunnel' || type === 'corridor' || type === 'tunnel';
+    const narrow = isGallery(parent.type) || isGallery(type);
     // expanded maps open far more of their connections (they become colonnades, see below)
     c.open = parent.type !== 'start' && (tpl ? rng.chance(narrow ? 0.6 : 0.3) : narrow && rng.chance(0.45));
     conns.push(c);
@@ -478,7 +523,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
 
   // secret room
   {
-    const candidates = rng.shuffle(rooms.filter((r) => r.depth >= 1 && r.type !== 'corridor' && r.type !== 'tunnel'));
+    const candidates = rng.shuffle(rooms.filter((r) => r.depth >= 1 && !isGallery(r.type)));
     outer: for (const parent of candidates) {
       for (const side of rng.shuffle([0, 1, 2, 3])) {
         const spec = SPECS.secret;
@@ -706,44 +751,175 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     reserved[i] = 1;
   };
   for (const r of rooms) {
-    if (!tpl) {
-      if (r.type !== 'hall') continue;
-      const step = 3;
-      for (let y = r.y + 2; y < r.y + r.h - 2; y += step) for (let x = r.x + 2; x < r.x + r.w - 2; x += step) pillar(idx(x, y));
-      continue;
+    if (tpl) continue;
+    if (r.type !== 'hall') continue;
+    const step = 3;
+    for (let y = r.y + 2; y < r.y + r.h - 2; y += step) for (let x = r.x + 2; x < r.x + r.w - 2; x += step) pillar(idx(x, y));
+  }
+  if (tpl) for (const r of rooms) buildStructure(r);
+
+  /** A free-standing post (steel column, broken wall...) on a cell: a solid prop; zombies route round the cell. */
+  function post(i: number, kind: string, hx: number, hz: number, h: number, rot = 0): boolean {
+    if (reserved[i] || cells[i] !== CELL_FLOOR || navBlock[i] || stairDir[i] >= 0) return false;
+    navBlock[i] = 1;
+    if (!stillConnected(i)) { navBlock[i] = 0; return false; }
+    reserved[i] = 1;
+    const quarter = Math.abs(Math.sin(rot)) > 0.7;
+    addProp(kind, i, { hx: quarter ? hz : hx, hz: quarter ? hx : hz, h, solid: true, rot });
+    return true;
+  }
+
+  /**
+   * Lowers [x0,x1) x [y0,y1) of a room to `depth` (a lower floor under the room's ground level) and cuts
+   * staircases down into it from the rim. A stair starts on the pit edge facing direction `side` (the
+   * rim is that way), covers cells `at`..`at+w-1` along that edge and runs `len` cells into the pit.
+   * Everything is undone when a cell is not plain floor or the map would split.
+   */
+  function sink(x0: number, y0: number, x1: number, y1: number, depth: number, stairs: { side: number; at: number; w: number }[], len: number, keep?: (x: number, y: number) => boolean): boolean {
+    const pit: number[] = [];
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      if (keep?.(x, y)) continue;
+      const i = idx(x, y);
+      if (cells[i] !== CELL_FLOOR || navBlock[i] || reserved[i]) return false;
+      pit.push(i);
     }
-    // expanded maps: the structure carries the space without filling it. Halls keep a pillar grid with
-    // 3-cell aisles and a free 3-cell band along the walls; big depots and garages a wider column grid
-    // (industrial bays); the atrium a colonnade ring that splits it into a nave and side aisles.
-    if (r.type === 'hall' || ((r.type === 'depot' || r.type === 'garage') && r.w * r.h >= 150)) {
-      const step = r.type === 'hall' ? 4 : 5;
-      const ox = r.x + 3 + Math.floor(((r.w - 7) % step) / 2), oy = r.y + 3 + Math.floor(((r.h - 7) % step) / 2);
-      for (let y = oy; y < r.y + r.h - 3; y += step) for (let x = ox; x < r.x + r.w - 3; x += step) pillar(idx(x, y));
-    } else if (r.type === 'atrium') {
-      const x0 = r.x + 4, y0 = r.y + 4, x1 = r.x + r.w - 5, y1 = r.y + r.h - 5;
-      for (let x = x0; x <= x1; x += 4) { pillar(idx(x, y0)); pillar(idx(x, y1)); }
-      for (let y = y0 + 4; y < y1; y += 4) { pillar(idx(x0, y)); pillar(idx(x1, y)); }
-      // the ruined monument in the middle of the nave: 2x2 cells, visual model + one collider per cell
-      const mx = r.x + Math.floor(r.w / 2) - 1, my = r.y + Math.floor(r.h / 2) - 1;
-      const foot = [idx(mx, my), idx(mx + 1, my), idx(mx, my + 1), idx(mx + 1, my + 1)];
-      if (foot.every((i) => cells[i] === CELL_FLOOR && !navBlock[i] && !reserved[i])) {
-        const done: number[] = [];
-        for (const i of foot) {
-          navBlock[i] = 1;
-          if (!stillConnected(i)) { navBlock[i] = 0; break; }
-          done.push(i);
-        }
-        if (done.length < 4) for (const i of done) navBlock[i] = 0;
-        else {
-          for (const i of foot) {
-            reserved[i] = 1;
-            addProp('monument_block', i, { hx: 1, hz: 1, h: 4.2, solid: true });
-          }
-          addProp('monument', foot[0], { hx: 1.9, hz: 1.9, h: 4.2, solid: false, ox: CELL / 2, oz: CELL / 2, rot: rng.pick([0, Math.PI / 2, Math.PI, -Math.PI / 2]) });
-          for (const i of foot) markApproach(i); // keep a free walk around it
-        }
+    const steps: { i: number; dir: number; h0: number; h1: number }[] = [];
+    for (const st of stairs) {
+      for (let k = 0; k < len; k++) for (let j = 0; j < st.w; j++) {
+        let x: number, y: number;
+        if (st.side === 0) { x = x1 - 1 - k; y = st.at + j; }
+        else if (st.side === 2) { x = x0 + k; y = st.at + j; }
+        else if (st.side === 1) { y = y1 - 1 - k; x = st.at + j; }
+        else { y = y0 + k; x = st.at + j; }
+        steps.push({ i: idx(x, y), dir: st.side, h0: (depth * (k + 1)) / len, h1: (depth * k) / len });
       }
     }
+    for (const i of pit) floorH[i] = depth;
+    for (const s of steps) { stairDir[s.i] = s.dir; stairH0[s.i] = s.h0; stairH1[s.i] = s.h1; floorH[s.i] = (s.h0 + s.h1) / 2; }
+    if (!isConnected(map)) {
+      for (const i of pit) floorH[i] = 0;
+      for (const s of steps) { stairDir[s.i] = -1; stairH0[s.i] = stairH1[s.i] = 0; floorH[s.i] = 0; }
+      return false;
+    }
+    knownConnected = true;
+    // landings: the rim cells at the top and the floor cells at the foot of every stair stay clear
+    for (const s of steps) {
+      reserved[s.i] = 1;
+      const [ax, ay] = DIRS[s.dir];
+      for (const n of [s.i + ax + ay * W, s.i - ax - ay * W]) if (stairDir[n] < 0) { reserved[n] = 1; }
+    }
+    return true;
+  }
+
+  function buildStructure(r: Room) {
+    const along = r.w >= r.h; // long axis runs along x
+    switch (r.type) {
+      case 'grandhall': {
+        // a monumental hall: a gallery three cells wide round a nave sunk 3.6 m below it, two grand
+        // staircases down at the ends of the nave, piers on the gallery edge and the ruined monument
+        // standing in the middle of the nave floor
+        const g = 3, x0 = r.x + g, y0 = r.y + g, x1 = r.x + r.w - g, y1 = r.y + r.h - g;
+        const sw = 4, len = 4;
+        const stairs = along
+          ? [{ side: 2, at: Math.floor((y0 + y1 - sw) / 2), w: sw }, { side: 0, at: Math.floor((y0 + y1 - sw) / 2), w: sw }]
+          : [{ side: 3, at: Math.floor((x0 + x1 - sw) / 2), w: sw }, { side: 1, at: Math.floor((x0 + x1 - sw) / 2), w: sw }];
+        const sunk = sink(x0, y0, x1, y1, -3.6, stairs, len);
+        // piers along the inner edge of the gallery, every 4 cells, and at its corners
+        const px0 = x0 - 1, py0 = y0 - 1, px1 = x1, py1 = y1;
+        for (let x = px0; x <= px1; x += 4) { pillar(idx(x, py0)); pillar(idx(x, py1)); }
+        for (let y = py0 + 4; y < py1; y += 4) { pillar(idx(px0, y)); pillar(idx(px1, y)); }
+        pillar(idx(px1, py0)); pillar(idx(px1, py1)); pillar(idx(px0, py1));
+        if (sunk) monument(r);
+        break;
+      }
+      case 'pavilion': {
+        // a hospital block on two floors: the upper floor is a walkway round the light well, the lower
+        // floor 3.4 m down; a bridge crosses the well in the middle and each half has its own stairs
+        const g = 3, x0 = r.x + g, y0 = r.y + g, x1 = r.x + r.w - g, y1 = r.y + r.h - g;
+        const lenL = along ? x1 - x0 : y1 - y0, lenS = along ? y1 - y0 : x1 - x0;
+        const len = 4, sw = 2;
+        const bridge = lenL >= 10 && lenS >= len + 2;
+        const b0 = (along ? x0 : y0) + Math.floor((lenL - 2) / 2); // first bridge cell along the long axis
+        const keep = bridge ? (x: number, y: number) => { const t = along ? x : y; return t >= b0 && t < b0 + 2; } : undefined;
+        const stairs: { side: number; at: number; w: number }[] = [];
+        const lo = along ? x0 : y0, hi = along ? x1 : y1;
+        const halves: [number, number][] = bridge ? [[lo, b0], [b0 + 2, hi]] : [[lo, hi]];
+        halves.forEach(([a, b], k) => {
+          const side = along ? (k ? 1 : 3) : (k ? 0 : 2);
+          stairs.push({ side, at: Math.max(a + 1, Math.floor((a + b - sw) / 2)), w: sw });
+        });
+        if (halves.every(([a, b]) => b - a >= sw + 2)) sink(x0, y0, x1, y1, -3.4, stairs, len, keep);
+        // columns on the walkway edge carry the roof over the well
+        const px0 = x0 - 1, py0 = y0 - 1, px1 = x1, py1 = y1;
+        for (let x = px0; x <= px1; x += 3) { pillar(idx(x, py0)); pillar(idx(x, py1)); }
+        for (let y = py0 + 3; y < py1; y += 3) { pillar(idx(px0, y)); pillar(idx(px1, y)); }
+        break;
+      }
+      case 'warehouse': {
+        // steel stanchions on a 5-cell (10 m) grid: the bays of an industrial shed
+        const step = 5;
+        const ox = r.x + 2 + Math.floor(((r.w - 5) % step) / 2), oy = r.y + 2 + Math.floor(((r.h - 5) % step) / 2);
+        for (let y = oy; y < r.y + r.h - 2; y += step) for (let x = ox; x < r.x + r.w - 2; x += step) post(idx(x, y), 'steel_column', 0.3, 0.3, r.ceil);
+        break;
+      }
+      case 'ruins': {
+        // the roof has caved in: open sky through two to four holes, the rubble under them
+        const holes = rng.int(2, 4);
+        for (let k = 0; k < holes; k++) {
+          const hw = rng.int(2, 5), hh = rng.int(2, 4);
+          const hx = rng.int(r.x + 1, r.x + r.w - 1 - hw), hy = rng.int(r.y + 1, r.y + r.h - 1 - hh);
+          for (let y = hy; y < hy + hh; y++) for (let x = hx; x < hx + hw; x++) {
+            // ragged outline
+            if ((x === hx || x === hx + hw - 1) && (y === hy || y === hy + hh - 1) && rng.chance(0.6)) continue;
+            ceilH[idx(x, y)] = 0;
+          }
+        }
+        // what is left of a partition wall: broken stubs of different heights across the short axis,
+        // with gaps to get through
+        const mid = along ? r.x + Math.floor(r.w / 2) + rng.int(-2, 2) : r.y + Math.floor(r.h / 2) + rng.int(-2, 2);
+        const n = along ? r.h : r.w;
+        for (let k = 1; k < n - 1; k++) {
+          if (k % 4 === 2 || rng.chance(0.3)) continue; // gaps
+          const i = along ? idx(mid, (along ? r.y : r.x) + k) : idx((along ? r.y : r.x) + k, mid);
+          post(i, rng.chance(0.5) ? 'broken_wall' : 'broken_wall_low', 1, 0.3, rng.chance(0.5) ? 3.2 : 1.5, along ? Math.PI / 2 : 0);
+        }
+        // a couple of the roof girders came down with the roof
+        for (let k = 0; k < 2; k++) {
+          const i = idx(rng.int(r.x + 2, r.x + r.w - 3), rng.int(r.y + 2, r.y + r.h - 3));
+          if (ceilH[i] === 0 || freeAround(i)) post(i, 'girder_fallen', 0.95, 0.35, 0.9, rng.pick([0, Math.PI / 2]) + rng.range(-0.25, 0.25));
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  /** No solid cell or blocked cell in the 8 neighbours. */
+  function freeAround(i: number): boolean {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const n = i + dx + dy * W;
+      if ((dx || dy) && (cells[n] === CELL_SOLID || navBlock[n])) return false;
+    }
+    return true;
+  }
+  /** The ruined memorial in the middle of a great hall: 2x2 cells, visual model + one collider per cell. */
+  function monument(r: Room) {
+    const mx = r.x + Math.floor(r.w / 2) - 1, my = r.y + Math.floor(r.h / 2) - 1;
+    const foot = [idx(mx, my), idx(mx + 1, my), idx(mx, my + 1), idx(mx + 1, my + 1)];
+    if (!foot.every((i) => cells[i] === CELL_FLOOR && !navBlock[i] && !reserved[i] && stairDir[i] < 0 && floorH[i] === floorH[foot[0]])) return;
+    const done: number[] = [];
+    for (const i of foot) {
+      navBlock[i] = 1;
+      if (!stillConnected(i)) { navBlock[i] = 0; break; }
+      done.push(i);
+    }
+    if (done.length < 4) { for (const i of done) navBlock[i] = 0; return; }
+    for (const i of foot) {
+      reserved[i] = 1;
+      addProp('monument_block', i, { hx: 1, hz: 1, h: 4.2, solid: true });
+    }
+    addProp('monument', foot[0], { hx: 1.9, hz: 1.9, h: 4.2, solid: false, ox: CELL / 2, oz: CELL / 2, rot: rng.pick([0, Math.PI / 2, Math.PI, -Math.PI / 2]) });
+    for (const i of foot) markApproach(i); // keep a free walk around it
   }
 
   // helpers
@@ -786,7 +962,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
     return true;
   };
 
-  const featureRooms = rooms.filter((r) => r.type !== 'secret' && r.type !== 'corridor');
+  const featureRooms = rooms.filter((r) => r.type !== 'secret' && r.type !== 'corridor' && r.type !== 'undercroft');
 
   // pack-a-punch altar: deepest non-secret room
   {
@@ -918,7 +1094,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   if (tpl) for (const r of rooms) {
     if (r.type === 'secret' || r.type === 'start') continue;
     const area = r.w * r.h;
-    const count = r.type === 'corridor' || r.type === 'tunnel' ? 1 : r.type === 'small' ? 2 : Math.min(r.type === 'atrium' ? 6 : 5, 2 + Math.floor(area / 70));
+    const count = isGallery(r.type) ? 1 : r.type === 'small' || r.type === 'ward' || r.type === 'morgue' ? 2 : Math.min(r.type === 'grandhall' ? 6 : 5, 2 + Math.floor(area / 70));
     const cand = rng.shuffle(wallCells(r)).filter(([cell, d]) => passageOk(cell, d));
     const perSide = [0, 0, 0, 0];
     const chosen: number[] = [];
@@ -940,7 +1116,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       markApproach(best[0]);
     }
     // crawlers still travel through ventilation ducts
-    if (r.type === 'lab' || r.type === 'tunnel' || (r.type !== 'corridor' && rng.chance(0.3))) {
+    if (r.type === 'morgue' || r.type === 'undercroft' || (r.type !== 'corridor' && rng.chance(0.3))) {
       const v = rng.shuffle(wallCells(r))[0];
       if (v) {
         const [cell, d] = v;
@@ -971,7 +1147,10 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   }
 
   // props
-  for (const r of rooms) if (!tpl || r.type !== 'start') placeProps(r);
+  for (const r of rooms) {
+    if (!tpl) placeProps(r);
+    else if (r.type !== 'start') { furnish(r); placeProps(r); }
+  }
   function addProp(kind: string, cell: number, opts: { hx: number; hz: number; h: number; solid: boolean; rot?: number; ox?: number; oz?: number; y?: number; breakable?: boolean }) {
     const [cx, cz] = cellCenter(cell);
     props.push({
@@ -989,8 +1168,47 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       const inside = nx >= r.x && ny >= r.y && nx < r.x + r.w && ny < r.y + r.h;
       const n = idx(nx, ny);
       if (navBlock[n] || (inside && cells[n] === CELL_SOLID)) return false;
+      // not at the edge of a drop (the railing of a gallery) nor at the foot or head of a stair
+      if (cells[n] !== CELL_SOLID && (stairDir[n] >= 0 || Math.abs(floorH[n] - floorH[cell]) > 0.5)) return false;
     }
     return true;
+  }
+  /**
+   * Furniture that belongs against the walls of the expanded map's rooms: hospital beds with their head
+   * to the wall, cold chambers, racking, sealed doors' gurneys. Each piece takes one wall cell and is
+   * pushed back against the wall; a free cell is left between pieces.
+   */
+  function furnish(r: Room) {
+    const plan: Record<string, { kind: string; ext: [number, number, number]; depth: number; gap: number; max: number }[]> = {
+      ward: [{ kind: 'bed', ext: [0.5, 0.95, 0.95], depth: 0.95, gap: 2, max: 10 }],
+      pavilion: [{ kind: 'bed', ext: [0.5, 0.95, 0.95], depth: 0.95, gap: 2, max: 6 }],
+      morgue: [{ kind: 'morgue_drawers', ext: [0.95, 0.5, 2.2], depth: 0.5, gap: 1, max: 4 }],
+      warehouse: [{ kind: 'shelf', ext: [0.95, 0.45, 2.6], depth: 0.45, gap: 1, max: 8 }],
+      undercroft: [{ kind: 'gurney_wall', ext: [0.95, 0.4, 0.9], depth: 0.4, gap: 4, max: 2 }],
+    };
+    for (const it of plan[r.type] ?? []) {
+      let n = 0;
+      const taken: number[] = [];
+      for (const [cell, d] of rng.shuffle(wallCells(r))) {
+        if (n >= it.max) break;
+        if (taken.some((c) => Math.abs((c % W) - (cell % W)) + Math.abs(Math.floor(c / W) - Math.floor(cell / W)) <= it.gap)) continue;
+        // not next to a doorway, an entry or a machine
+        let clear = true;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const q = cell + dx + dy * W;
+          if (navBlock[q] || cells[q] === CELL_DOOR || cells[q] === CELL_ENTRY) clear = false;
+        }
+        if (!clear) continue;
+        if (!blockCell(cell)) continue;
+        taken.push(cell);
+        n++;
+        const rot = Math.atan2(-DIRS[d][0], -DIRS[d][1]); // front faces into the room
+        const quarter = Math.abs(Math.sin(rot)) > 0.7;
+        const off = CELL / 2 - it.depth - 0.05;
+        const [ex, ez, eh] = it.ext;
+        addProp(it.kind, cell, { hx: quarter ? ez : ex, hz: quarter ? ex : ez, h: eh, solid: true, rot, ox: DIRS[d][0] * off, oz: DIRS[d][1] * off });
+      }
+    }
   }
   function placeProps(r: Room) {
     const interior: number[] = [];
@@ -1013,15 +1231,22 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       stairwell: ['crates', 'barrels'],
       secret: [],
       atrium: ['rubble_big', 'barricade', 'rubble_big', 'crates', 'barrels'],
+      grandhall: ['pew', 'rubble_big', 'pew', 'urn', 'barricade'],
+      warehouse: ['press', 'lathe', 'pallet_stack', 'cable_reel', 'crates', 'barrels'],
+      ward: ['gurney', 'med_cart'],
+      pavilion: ['bed_free', 'gurney', 'med_cart', 'op_table', 'barricade'],
+      ruins: ['rubble_big', 'tank', 'burnt_machine', 'rubble_big', 'barrels', 'burnedcar'],
+      undercroft: [],
+      morgue: ['autopsy', 'gurney', 'autopsy'],
     };
     const kinds = solidKinds[r.type];
     // expanded maps: fewer, free-standing obstacles (cover to fight around, not walls of junk)
-    const columned = r.type === 'hall' || r.type === 'atrium' || ((r.type === 'depot' || r.type === 'garage') && area >= 150);
+    const columned = r.type === 'hall' || r.type === 'atrium' || r.type === 'grandhall' || r.type === 'warehouse' || r.type === 'pavilion' || ((r.type === 'depot' || r.type === 'garage') && area >= 150);
     const maxSolid = kinds.length ? Math.floor(area / (tpl ? (columned ? 20 : 14) : r.type === 'depot' ? 7 : 10)) : 0;
     let placed = 0;
     for (const cell of interior) {
       if (placed >= maxSolid) break;
-      if (floorH[cell] !== 0 && r.type !== 'stairwell') continue;
+      if (floorH[cell] !== 0 && r.type !== 'stairwell' && !(tpl && floorH[cell] < 0)) continue;
       if (tpl && !freeStanding(r, cell)) continue;
       // keep away from walls a little for big props so routes stay open
       const kind = rng.pick(kinds);
@@ -1035,6 +1260,9 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
         pallet_stack: [0.7, 0.7, 1.0], labtable: [0.95, 0.55, 0.95], tube: [0.55, 0.55, 2.4], gurney: [0.95, 0.45, 0.9],
         car: [0.98, 0.85, 1.4], tires: [0.6, 0.6, 1.0], toolbench: [0.95, 0.45, 1.0], deadtree: [0.4, 0.4, 5.5],
         barrier: [0.95, 0.35, 1.0], burnedcar: [0.98, 0.85, 1.3],
+        pew: [0.95, 0.4, 1.0], urn: [0.55, 0.55, 1.7], press: [0.9, 0.8, 2.9], lathe: [0.95, 0.5, 1.3], cable_reel: [0.7, 0.55, 1.4],
+        med_cart: [0.5, 0.35, 1.05], bed_free: [0.5, 0.95, 0.95], op_table: [0.95, 0.4, 1.0], tank: [0.8, 0.8, 2.6],
+        burnt_machine: [0.9, 0.7, 1.8], autopsy: [0.95, 0.45, 0.95],
       };
       const [ex, ez, eh] = ext[kind] ?? [0.8, 0.8, 1];
       addProp(kind, cell, { hx: quarter ? ez : ex, hz: quarter ? ex : ez, h: eh, solid: true, rot, breakable: kind === 'crates' || kind === 'barricade' || kind === 'pallet_stack' });
@@ -1045,6 +1273,13 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       small: ['papers', 'chair', 'debris'], hall: ['debris', 'puddle', 'blood', 'papers'], depot: ['debris', 'box_small', 'pallet'],
       lab: ['papers', 'chair', 'blood', 'box_small'], garage: ['oil', 'tire', 'debris'], yard: ['deadgrass', 'deadgrass', 'debris', 'puddle', 'deadgrass'],
       stairwell: ['debris', 'papers'], secret: ['papers', 'blood'], atrium: ['debris', 'papers', 'blood', 'puddle', 'debris'],
+      grandhall: ['debris', 'papers', 'blood', 'puddle', 'debris', 'leaves'],
+      warehouse: ['oil', 'debris', 'pallet', 'box_small', 'chain_pile', 'oil'],
+      ward: ['papers', 'blood', 'iv_stand', 'wheelchair', 'debris', 'iv_stand'],
+      pavilion: ['papers', 'blood', 'iv_stand', 'wheelchair', 'debris'],
+      ruins: ['debris', 'debris', 'scorch', 'puddle', 'deadgrass', 'scorch'],
+      undercroft: ['puddle', 'debris', 'blood', 'papers', 'wheelchair', 'puddle'],
+      morgue: ['blood', 'puddle', 'drain', 'papers', 'bodybag'],
     };
     const deco = decoKinds[r.type];
     const nd = Math.floor(area / 6);
@@ -1058,6 +1293,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   // lights
   const LIGHT_COLORS: Record<Theme, number> = {
     concrete: 0xbfd4ea, lab: 0xc8fff2, garage: 0xffb36b, yard: 0x8fa6c9, tunnel: 0xffd9a0, depot: 0xd8e6ff, emergency: 0xff2a1a,
+    grand: 0xffc98a, industrial: 0xffe0b0, hospital: 0xd6f2e6, ruin: 0xffb070, underground: 0xc4e4d4,
   };
   for (const r of rooms) {
     if (tpl && r.type === 'start') {
@@ -1077,6 +1313,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
       }
       continue;
     }
+    if (tpl) { lightRoom(r, color); continue; }
     // expanded maps: big rooms get sparser lamps hanging from the high ceiling, more dead ones and a
     // dark quarter, so they read as vast, half lit spaces instead of evenly lit boxes
     const big = !!tpl && r.w * r.h >= 150;
@@ -1095,6 +1332,61 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
         map.lights.push({
           x: cx, y: tpl ? Math.min(r.ceil - 0.08, 6.2) : r.ceil - 0.08, z: cz, color, intensity: dead ? 0 : 1, room: r.id, kind,
           flicker: rng.chance(r.theme === 'emergency' ? 0.4 : 0.2) ? rng.range(0.25, 1) : 0,
+        });
+      }
+    }
+  }
+
+  /**
+   * Expanded-map lighting, by room: chandeliers over a great hall's nave, high-bay lamps between a
+   * warehouse's columns, flickering tubes in the hospital, work lamps in the ruins (none under the
+   * open roof), and in the underground mostly dead tubes with the odd red emergency lamp. Every big
+   * room keeps a dark quarter.
+   */
+  function lightRoom(r: Room, color: number) {
+    const area = r.w * r.h;
+    const big = area >= 150;
+    const darkQ = big ? rng.int(0, 3) : -1;
+    const quarter = (x: number, y: number) => (x < r.x + r.w / 2 ? 0 : 1) + (y < r.y + r.h / 2 ? 0 : 2);
+    let spacing = 3, kind: LightDef['kind'] = 'panel', y = Math.min(r.ceil - 0.08, 6.2), deadP = 0.12, flickP = 0.2;
+    switch (r.type) {
+      case 'grandhall': {
+        // chandeliers hung over the nave in two rows, lit warm; the rest of the hall is in shadow
+        const cx0 = r.x + 5, cx1 = r.x + r.w - 6, cy0 = r.y + 5, cy1 = r.y + r.h - 6;
+        const nx = Math.max(2, Math.round((cx1 - cx0) / 5) + 1);
+        for (let k = 0; k < nx; k++) for (const yy of [cy0, cy1]) {
+          const x = Math.round(cx0 + ((cx1 - cx0) * k) / (nx - 1));
+          const i = idx(x, yy);
+          if (cells[i] === CELL_SOLID) continue;
+          const dead = rng.chance(quarter(x, yy) === darkQ ? 0.8 : 0.15);
+          const [lx, lz] = cellCenter(i);
+          addProp('chandelier', i, { hx: 0.8, hz: 0.8, h: 1.2, solid: false, y: 6.4, rot: rng.range(0, Math.PI) });
+          map.lights.push({ x: lx, y: 6.6, z: lz, color, intensity: dead ? 0 : 1, room: r.id, kind: 'lamp', flicker: rng.chance(0.25) ? rng.range(0.2, 0.7) : 0 });
+        }
+        // wall lamps along the gallery
+        spacing = 6; y = 4.2; deadP = 0.4; flickP = 0.3; kind = 'lamp';
+        break;
+      }
+      case 'warehouse': spacing = 5; y = r.ceil - 2.4; deadP = 0.25; flickP = 0.15; break;
+      case 'pavilion': spacing = 4; y = 6.2; deadP = 0.3; flickP = 0.35; kind = 'tube'; break;
+      case 'ward': spacing = 3; y = r.ceil - 0.08; deadP = 0.35; flickP = 0.45; kind = 'tube'; break;
+      case 'ruins': spacing = 5; y = r.ceil - 1.6; deadP = 0.45; flickP = 0.35; kind = 'lamp'; break;
+      case 'undercroft': spacing = 3; y = r.ceil - 0.08; deadP = 0.5; flickP = 0.5; kind = 'tube'; break;
+      case 'morgue': spacing = 3; y = r.ceil - 0.08; deadP = 0.35; flickP = 0.5; kind = 'tube'; break;
+    }
+    const offx = Math.floor((r.w % spacing) / 2) + 1, offy = Math.floor((r.h % spacing) / 2) + 1;
+    for (let yy = r.y + Math.min(offy, r.h - 1); yy < r.y + r.h; yy += spacing) {
+      for (let x = r.x + Math.min(offx, r.w - 1); x < r.x + r.w; x += spacing) {
+        const i = idx(x, yy);
+        if (cells[i] === CELL_SOLID || ceilH[i] === 0) continue;
+        // great hall: only along the gallery, the nave has its chandeliers
+        if (r.type === 'grandhall' && floorH[i] < 0) continue;
+        const [cx, cz] = cellCenter(i);
+        const red = (r.type === 'undercroft' || r.type === 'morgue') && rng.chance(0.12);
+        const dead = rng.chance(quarter(x, yy) === darkQ ? 0.75 : deadP);
+        map.lights.push({
+          x: cx, y, z: cz, color: red ? 0xff2a1a : color, intensity: dead ? 0 : 1, room: r.id, kind: red ? 'emergency' : kind,
+          flicker: rng.chance(flickP) ? rng.range(0.25, 1) : 0,
         });
       }
     }

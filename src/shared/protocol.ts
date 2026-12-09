@@ -84,6 +84,13 @@ export const ES_SPAWN = 0, ES_CHASE = 1, ES_ATTACK = 2, ES_LEAP = 3, ES_STAGGER 
 export const EF_RUNNER = 1, EF_CRAWLING = 2, EF_NOARM_L = 4, EF_NOARM_R = 8, EF_PHASE2 = 16, EF_PHASE3 = 32, EF_LIMP = 64, EF_WOUNDED = 128;
 /** One of the last zombies of the round: every client outlines it (decided by the simulation, see HORDE.markLast). */
 export const EF_MARKED = 256;
+/** Electrified by the pocket stun gun: slowed down, sparks crawl over it. */
+export const EF_SHOCK = 512;
+/** Splashed by a paint capsule / standing in a paint cloud: blinded, gropes around. Colour in bits 11-12. */
+export const EF_PAINT = 1024;
+export const EF_PAINT_SHIFT = 11;
+/** Paint colours of the Lança-Tinta (capsules, clouds and splashed creatures). */
+export const PAINT_COLORS = [0xff2d8a, 0x2bd3ff, 0xb6ff2b, 0xffa21f] as const;
 /** Knockdown lengths: falls and gets back up / falls and starts crawling. */
 export const FALL_GETUP = 2.1, FALL_CRAWL = 1.1;
 
@@ -97,6 +104,13 @@ export const PHASE_PREGAME = 0, PHASE_ACTIVE = 1, PHASE_INTERMISSION = 2, PHASE_
 export type GameEvent =
   | { e: 'shot'; p: number; w: string; tier: number; o: number[]; ends: number[] } // ends: x,y,z,kind per pellet
   | { e: 'impact'; x: number; y: number; z: number; nx: number; ny: number; nz: number; k: number }
+  /**
+   * A kinetic projectile of the scrap line struck something: k = PROJ_KINDS index, hit 0 wall / 1 creature /
+   * 2 floor (bounces send one each), v = variant (junk piece, paint colour), id = projectile id, w = weapon.
+   */
+  | { e: 'pimpact'; k: number; x: number; y: number; z: number; nx: number; ny: number; nz: number; hit: number; v: number; id: number; dx: number; dy: number; dz: number }
+  /** A creature was electrified by the pocket stun gun (sparks on the client). */
+  | { e: 'zap'; id: number; x: number; y: number; z: number }
   | { e: 'hit'; id: number; p: number; dmg: number; r: number; x: number; y: number; z: number; crit: boolean; pt: number }
   /** a projectile wounded a body part: lv = new wound level of the part, big = high-power round (exit wound) */
   | { e: 'wound'; id: number; pt: number; x: number; y: number; z: number; dx: number; dy: number; dz: number; lv: number; big: boolean; k: number }
@@ -161,6 +175,8 @@ export interface Snapshot {
   players: PlayerSnap[];
   enemies: EnemySnap[];
   proj: number[][]; // [id, kind, x, y, z]
+  /** paint clouds: [id, x, y, z, radius, ttl, colour] */
+  clouds?: number[][];
   doors: number[];
   secrets: number[];
   destroyed: number[];
@@ -173,7 +189,7 @@ export interface Snapshot {
 }
 
 export const POWERUP_KINDS = ['ammo', 'double', 'insta', 'nuke', 'cash'] as const;
-export const PROJ_KINDS = ['plasma', 'grenade', 'frag', 'rock', 'rocket'] as const;
+export const PROJ_KINDS = ['plasma', 'grenade', 'frag', 'rock', 'rocket', 'junk', 'stone', 'coconut', 'bottle', 'harpoon', 'paint'] as const;
 
 export type ServerMsg =
   | { t: 'lobby'; code: string; host: number; you: number; players: LobbyPlayer[]; settings: MatchSettings }

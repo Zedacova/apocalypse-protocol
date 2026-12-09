@@ -18,8 +18,8 @@ import { MAX_GRENADES, MYSTERY_BOX_COST, TIER_COST, WEAPONS, ammoCost, boxPool, 
 import { World } from '../world';
 import { PARTS, PART_COUNT, packWounds } from '../body';
 import { enemyFlags, updateEnemies } from './ai';
-import { doFire, doGrenade, doMelee, killEnemy, updateProjectiles } from './combat';
-import type { SimEnemy, SimPlayer, SimPowerup, SimProjectile } from './types';
+import { doFire, doGrenade, doMelee, killEnemy, updateClouds, updateProjectiles } from './combat';
+import type { SimCloud, SimEnemy, SimPlayer, SimPowerup, SimProjectile } from './types';
 import { DANCE_LEASH, NO_DANCE, STOPS_DANCE, validDance } from '../dances';
 
 const PREGAME_TIME = 8;
@@ -40,6 +40,8 @@ export class Simulation {
   players = new Map<number, SimPlayer>();
   enemies: SimEnemy[] = [];
   projectiles: SimProjectile[] = [];
+  /** paint clouds of the Lança-Tinta */
+  clouds: SimCloud[] = [];
   powerups: SimPowerup[] = [];
   fields = new Map<number, FlowField>();
   fieldTimer = 0;
@@ -306,6 +308,10 @@ export class Simulation {
           owned.reserve = full;
           this.events.push({ e: 'buy', p: p.id, what: 'ammo', item: wb.weapon });
         } else {
+          if (def.wallRound && this.round < def.wallRound) {
+            this.events.push({ e: 'deny', p: p.id, why: `Disponível a partir da rodada ${def.wallRound}` });
+            return;
+          }
           if (!this.spend(p, def.wallCost ?? 1500)) return;
           this.giveWeapon(p, wb.weapon);
           this.events.push({ e: 'buy', p: p.id, what: 'weapon', item: wb.weapon });
@@ -494,6 +500,7 @@ export class Simulation {
     this.updateFields(dt);
     updateEnemies(this, dt);
     updateProjectiles(this, dt);
+    updateClouds(this, dt);
     this.updatePowerups(dt);
     this.updateMachines(dt);
     if (this.buffs.double > 0) this.buffs.double = Math.max(0, this.buffs.double - dt);
@@ -819,6 +826,7 @@ export class Simulation {
       left: this.toSpawn + this.enemies.length, team: this.teamPoints, eco: this.settings.economy,
       players, enemies,
       proj: this.projectiles.map((q) => [q.id, q.kind, r3(q.x), r3(q.y), r3(q.z)]),
+      clouds: this.clouds.map((c) => [c.id, r3(c.x), r3(c.y), r3(c.z), r3(c.r), r3(c.ttl), c.color]),
       doors: [...this.world.doorOpen].flatMap((v, i) => (v ? [i] : [])),
       secrets: [...this.world.secretOpen].flatMap((v, i) => (v ? [i] : [])),
       destroyed: this.destroyed,

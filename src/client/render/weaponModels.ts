@@ -11,6 +11,7 @@ import { deadwood, ferryman, trench, vanguard } from './shotgunModels';
 import { ak47, garrison, parafal, scar, talon } from './rifleModels';
 import { frontier, goldcrest, pilgrim } from './repeaterModels';
 import { hush, tempest, thompson, viper } from './smgModels';
+import { junk, nailer, sling } from './scrapModels';
 export { camoTime } from './gunMaterials';
 
 /**
@@ -26,7 +27,65 @@ export { camoTime } from './gunMaterials';
  */
 
 export type AnimKind = 'pistol' | 'revolver' | 'smg' | 'rifle' | 'bullpup' | 'pump' | 'autoShotgun' | 'bolt' | 'lmg' | 'launcher' | 'energy'
-  | 'lever' | 'break' | 'tubeAuto' | 'rocket';
+  | 'lever' | 'break' | 'tubeAuto' | 'rocket' | 'scrap';
+
+/** What a scrap-line weapon's own choreography is asked to pose this frame (see Viewmodel). */
+export interface ScrapCtx {
+  dt: number;
+  time: number;
+  /** after-shot action 0..1 (-1: none running) */
+  cycle: number;
+  /** reload 0..1 (-1: not reloading), whether it started on an empty gun, rounds going in */
+  reload: number;
+  empty: boolean;
+  rounds: number;
+  /** inspection 0..1 (-1: none) */
+  inspect: number;
+  /** rounds in the gun now */
+  ammo: number;
+  /** seconds since the last shot / since the last dry pull (large when none) */
+  fire: number;
+  dry: number;
+  ads: number;
+  /** draw / holster 0..1 (1 = settled in the hands) */
+  draw: number;
+}
+/** The pose a scrap choreography returns: gun offset, where each hand goes, what the hands hold. */
+export interface ScrapPose {
+  p: [number, number, number];
+  r: [number, number, number];
+  /** support hand: target (weapon space, in `leftPart`'s frame when given) or the pocket; amount 0..1 */
+  left: THREE.Vector3 | 'pocket' | null;
+  leftPart: THREE.Object3D | null;
+  leftFrom: 'pocket' | null;
+  leftAmt: number;
+  /** shooting hand off the grip (charging lever, pouch, ramrod...) */
+  right: THREE.Vector3 | 'pocket' | null;
+  rightPart: THREE.Object3D | null;
+  rightAmt: number;
+  lPose: 'support' | 'open' | 'grab' | 'pinch' | null;
+  rPose: 'grip' | 'fire' | 'grab' | null;
+  /** parts carried in the support / shooting hand this frame (moved there by the viewmodel) */
+  held: THREE.Object3D | null;
+  heldR: THREE.Object3D | null;
+  /** extra glow of emissive parts */
+  glow: number;
+}
+/**
+ * Choreography of a scrap-line weapon: each of the twelve improvised guns works its own parts (pouch and
+ * bands, hopper lid, harpoon bands, breech cap...) for the shot, the reload and the inspection.
+ */
+export interface ScrapScript {
+  /** inspection / draw style and how the gun is carried (one hand, two hands, a heavy piece) */
+  style: 'pistol' | 'long' | 'heavy' | 'shotgun';
+  /** hand-worked action after each shot (base seconds; shortened to the fire interval), with its foley */
+  cycle?: number;
+  cycleMarks?: [number, string][];
+  /** foley of the reload at normalised times; 'case' throws a spent piece from the eject point */
+  reloadMarks(empty: boolean, rounds: number): [number, string][];
+  /** binds to one built copy of the model (parts looked up by name) and returns its per-frame animator */
+  bind(find: (name: string) => THREE.Object3D | null): (c: ScrapCtx, out: ScrapPose) => void;
+}
 
 /** Per-weapon override of its family's recoil feel (see Viewmodel HANDLING). */
 export interface HandlingTweak { kick?: number; rise?: number; roll?: number; side?: number; shake?: number; spring?: number; damp?: number; flash?: number; slide?: number }
@@ -147,6 +206,8 @@ export interface WeaponModel {
   long: LongRig | null;
   /** where the loading hand puts rounds in (gate, tube mouth, open action, port), weapon space */
   loadPoint: THREE.Vector3 | null;
+  /** scrap line: the weapon's own choreography */
+  script: ScrapScript | null;
 }
 
 // --------------------------------------------------------------------------------- materials
@@ -374,6 +435,7 @@ export interface GunOut {
   glow?: THREE.Object3D[];
   revolver?: RevolverRig; pistol?: PistolRig; handling?: HandlingTweak;
   lever?: THREE.Object3D | null; breech?: THREE.Object3D | null; long?: LongRig; loadPoint?: THREE.Vector3;
+  script?: ScrapScript;
 }
 type Out = GunOut;
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -1074,6 +1136,9 @@ function construct(id: string, tier: number, low = false): WeaponModel {
     case 'thumper': o = thumper(k); break;
     case 'plasma': o = plasmaGun(k, tier); break;
     case 'arc': o = arcGun(k, tier); break;
+    case 'junk': o = junk(k); break;
+    case 'sling': o = sling(k); break;
+    case 'nailer': o = nailer(k); break;
     default: o = ranger(k);
   }
   const glow = o.glow ?? [];
@@ -1096,6 +1161,7 @@ function construct(id: string, tier: number, low = false): WeaponModel {
     sight: o.sight, sightY: o.sight.y, hip: o.hip, length: o.length, glow, tris: k.tris,
     revolver: o.revolver ?? null, pistol: o.pistol ?? null, handling: o.handling ?? null,
     lever: o.lever ?? null, breech: o.breech ?? null, long: o.long ?? null, loadPoint: o.loadPoint ?? null,
+    script: o.script ?? null,
   };
 }
 
@@ -1132,6 +1198,7 @@ export function buildWeapon(id: string, _M: Materials | null, tier = 0, low = fa
     chargeKnob: t.chargeKnob?.clone() ?? null, boltKnob: t.boltKnob?.clone() ?? null, sight: { ...t.sight }, glow,
     revolver: rebindRig(t.revolver, g), pistol: t.pistol ? { ...t.pistol } : null, handling: t.handling ? { ...t.handling } : null,
     lever: find(t.lever), breech: find(t.breech), long: t.long ? { ...t.long } : null, loadPoint: t.loadPoint?.clone() ?? null,
+    script: t.script,
   };
 }
 

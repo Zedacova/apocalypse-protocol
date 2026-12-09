@@ -3,7 +3,7 @@ import { GAITS, SPEED, aggression, lateDamageMult } from '../balance';
 import { ENEMY_DEFS, EnemyType } from '../enemies';
 import { armsLost, feetLost, handsLost, legsLost, ARM_L, ARM_R } from '../body';
 import {
-  EF_CRAWLING, EF_LIMP, EF_NOARM_L, EF_NOARM_R, EF_RUNNER, EF_WOUNDED,
+  EF_CRAWLING, EF_LIMP, EF_NOARM_L, EF_NOARM_R, EF_PAINT, EF_PAINT_SHIFT, EF_RUNNER, EF_SHOCK, EF_WOUNDED,
   ES_ATTACK, ES_CHARGE, ES_CHASE, ES_FALL, ES_IDLE, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER, ES_THROW, ES_VENT,
   PROJ_KINDS, PS_ALIVE,
 } from '../protocol';
@@ -18,13 +18,15 @@ const G = 22;
  * they are derived from the integrity of every limb rather than stored as exclusive states.
  */
 export function enemyFlags(e: SimEnemy): number {
-  let f = e.flags & ~(EF_RUNNER | EF_CRAWLING | EF_NOARM_L | EF_NOARM_R | EF_LIMP | EF_WOUNDED);
+  let f = e.flags & ~(EF_RUNNER | EF_CRAWLING | EF_NOARM_L | EF_NOARM_R | EF_LIMP | EF_WOUNDED | EF_SHOCK | EF_PAINT | (3 << EF_PAINT_SHIFT));
   if (e.runner) f |= EF_RUNNER;
   if (e.crawling) f |= EF_CRAWLING;
   if (e.severed & ARM_L) f |= EF_NOARM_L;
   if (e.severed & ARM_R) f |= EF_NOARM_R;
   if (!e.crawling && (legsLost(e.severed) === 1 || feetLost(e.severed) > 0)) f |= EF_LIMP;
   if (e.hp < e.maxHp * 0.5) f |= EF_WOUNDED;
+  if (e.slow && e.slow > 0) f |= EF_SHOCK;
+  if (e.blind && e.blind > 0) f |= EF_PAINT | (((e.paint ?? 0) & 3) << EF_PAINT_SHIFT);
   return f;
 }
 
@@ -321,6 +323,13 @@ export function updateEnemies(sim: Simulation, dt: number) {
         const dist = Math.hypot(dx, dz);
         const dy = tAlive.y - e.y;
         speed = injuredSpeed(e, e.speed);
+        // blinded by paint: it lost its prey and gropes around, striking only what it bumps into
+        if (e.blind && e.blind > 0 && dist > 1.7) {
+          const a = sim.time * 1.3 + e.id * 2.1;
+          desiredX = Math.sin(a) + dx / dist * 0.25; desiredZ = Math.cos(a * 0.8) + dz / dist * 0.25;
+          speed = Math.min(speed, 0.9) * 0.7;
+          break;
+        }
         const mobile = legsLost(e.severed) === 0 && feetLost(e.severed) === 0 && !e.crawling;
         // attack
         const reach = def.reach * attackProfile(e).reach + PLAYER_RADIUS;
@@ -396,6 +405,8 @@ export function updateEnemies(sim: Simulation, dt: number) {
       }
     }
 
+    // electrified: legs seize up
+    if (e.slow && e.slow > 0) speed *= e.slowMult ?? 0.5;
     // ---- locomotion
     const dl = Math.hypot(desiredX, desiredZ);
     let tvx = 0, tvz = 0;

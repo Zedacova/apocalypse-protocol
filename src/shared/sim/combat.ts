@@ -4,10 +4,11 @@ import {
   Build, PARTS, PART_CORE, bodyBuild, PART_COUNT, POSE_PRONE, POSE_QUAD, POSE_STAND, Part, SEVER_MASK, bit, legsLost, localCapsules, partResist, rayCapsule, raySphere, severable,
 } from '../body';
 import { EF_PHASE2, EF_PHASE3, ES_FALL, ES_ROAR, ES_SPAWN, ES_VENT, FALL_CRAWL, FALL_GETUP, PROJ_KINDS, PS_ALIVE, PS_DOWNED, type ClientMsg } from '../protocol';
+import type { ProjectileSpec } from '../weapons';
 import { GRENADE_DAMAGE, GRENADE_FUSE, GRENADE_RADIUS, MELEE_COOLDOWN, MELEE_DAMAGE, MELEE_RANGE, TIER_MULT, WEAPONS, fireInterval, rampMult } from '../weapons';
 import { HIT_FLOOR, HIT_NONE, HIT_SECRET, type RayHit } from '../world';
 import type { Simulation } from './Simulation';
-import type { SimEnemy, SimPlayer } from './types';
+import type { SimEnemy, SimPlayer, SimProjectile } from './types';
 
 export const R_BODY = 0, R_HEAD = 1, R_LEGS = 2, R_CORE = 4;
 
@@ -266,7 +267,7 @@ export function killEnemy(sim: Simulation, e: SimEnemy, p: SimPlayer | null, reg
   }
 }
 
-function perturb(sim: Simulation, dx: number, dy: number, dz: number, spread: number): [number, number, number] {
+function perturb(sim: Simulation, dx: number, dy: number, dz: number, spread: number, aspect = 1): [number, number, number] {
   if (spread <= 0) return [dx, dy, dz];
   // random point in cone (uniform-ish in disc)
   const a = sim.rng.next() * Math.PI * 2;
@@ -279,7 +280,8 @@ function perturb(sim: Simulation, dx: number, dy: number, dz: number, spread: nu
   const rl = Math.hypot(rx, ry, rz); rx /= rl; ry /= rl; rz /= rl;
   // up2 = right x d
   const vx = ry * dz - rz * dy, vy = rz * dx - rx * dz, vz = rx * dy - ry * dx;
-  const ca = Math.cos(a) * r, sa = Math.sin(a) * r;
+  // aspect > 1 stretches the cone sideways (keeping its area): a wide, flat pattern
+  const ca = Math.cos(a) * r * Math.sqrt(aspect), sa = Math.sin(a) * r / Math.sqrt(aspect);
   const ox = dx + rx * ca + vx * sa, oy = dy + ry * ca + vy * sa, oz = dz + rz * ca + vz * sa;
   const l = Math.hypot(ox, oy, oz);
   return [ox / l, oy / l, oz / l];
@@ -327,12 +329,18 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
   if (def.projectile) {
     const pr = def.projectile;
     const kind = PROJ_KINDS.indexOf(pr.kind);
-    sim.projectiles.push({
-      // straight-flying bolts start exactly on the aim ray; lobbed grenades from the launcher's bore below it
-      id: sim.nextId++, kind, owner: p.id, x: m.ox + dx * 0.6, y: m.oy + dy * 0.6 - (pr.gravity > 0 ? 0.1 : 0), z: m.oz + dz * 0.6,
-      vx: dx * pr.speed, vy: dy * pr.speed, vz: dz * pr.speed, fuse: pr.fuse ?? 6, damage: def.damage * dmgMult,
-      splash: pr.splash * dmgMult, radius: pr.radius * (1 + 0.12 * w.tier), gravity: pr.gravity, age: 0, weapon: w.id,
-    });
+    for (let k = 0; k < def.pellets; k++) {
+      // a fistful of scrap leaves in a cone; single rounds follow the (spread-perturbed) aim ray
+      const [px, py, pz] = pr.impact ? perturb(sim, dx, dy, dz, spread, def.spreadAspect) : [dx, dy, dz];
+      const sp = pr.speed * (def.pellets > 1 ? sim.rng.range(0.85, 1.1) : 1);
+      sim.projectiles.push({
+        // straight-flying bolts start exactly on the aim ray; lobbed grenades from the launcher's bore below it
+        id: sim.nextId++, kind, owner: p.id, x: m.ox + px * 0.6, y: m.oy + py * 0.6 - (pr.gravity > 0 ? 0.1 : 0), z: m.oz + pz * 0.6,
+        vx: px * sp, vy: py * sp, vz: pz * sp, fuse: pr.fuse ?? 6, damage: def.damage * dmgMult,
+        splash: pr.splash * dmgMult, radius: pr.radius * (1 + 0.12 * w.tier), gravity: pr.gravity, age: 0, weapon: w.id,
+        bounces: pr.bounces ?? 0, variant: pr.kind === 'junk' || pr.kind === 'paint' ? sim.rng.int(0, 3) : pr.kind === 'stone' ? sim.rng.int(0, 1) : 0,
+      });
+    }
     sim.events.push({ e: 'shot', p: p.id, w: w.id, tier: w.tier, o: [m.ox, m.oy, m.oz], ends: [] });
     return;
   }
@@ -342,7 +350,7 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
   const hitEnemies = new Map<SimEnemy, { dmg: number; region: number; part: number; x: number; y: number; z: number; fatal: boolean }>();
   let anyHit = false;
   for (let k = 0; k < def.pellets; k++) {
-    const [px, py, pz] = perturb(sim, dx, dy, dz, spread);
+    const [px, py, pz] = perturb(sim, dx, dy, dz, spread, def.spreadAspect);
     const wh = sim.world.raycast(m.ox, m.oy, m.oz, px, py, pz, def.maxRange, tmpHit);
     const wallT = wh.t;
     const hits = rayEnemies(sim, m.ox, m.oy, m.oz, px, py, pz, wallT);
@@ -376,8 +384,9 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
 
   for (const [e, h] of hitEnemies) {
     const killed = damageEnemy(sim, e, h.dmg, p, h.region, 'bullet', dx, dy, dz, h.x, h.y, h.z, true, h.part, h.fatal);
+    if (def.shock) electrify(sim, e, def.shock.dur * (1 + 0.25 * w.tier), def.shock.mult, h.x, h.y, h.z, killed);
     if (def.chain) {
-      chainArc(sim, p, e, h.x, h.y, h.z, def.chain.targets + w.tier, def.chain.radius, h.dmg * def.chain.falloff, def.chain.falloff, [m.ox, m.oy - 0.15, m.oz]);
+      chainArc(sim, p, e, h.x, h.y, h.z, def.chain.targets + w.tier, def.chain.radius, h.dmg * def.chain.falloff, def.chain.falloff, [m.ox, m.oy - 0.15, m.oz], def.shock);
     } else if (!killed && p.upgrades.static && sim.rng.chance(0.12 * p.upgrades.static)) {
       chainArc(sim, p, e, h.x, h.y, h.z, 2, 6, Math.max(120, h.dmg * 0.3), 1, null);
     } else if (killed && w.tier === 3 && sim.rng.chance(0.15)) {
@@ -386,7 +395,8 @@ export function doFire(sim: Simulation, p: SimPlayer, m: Extract<ClientMsg, { t:
   }
 }
 
-function chainArc(sim: Simulation, p: SimPlayer, first: SimEnemy, x: number, y: number, z: number, count: number, radius: number, dmg: number, falloff: number, origin: number[] | null) {
+function chainArc(sim: Simulation, p: SimPlayer, first: SimEnemy, x: number, y: number, z: number, count: number, radius: number, dmg: number, falloff: number, origin: number[] | null,
+  shock?: { dur: number; mult: number }) {
   const pts: number[] = origin ? [...origin.map((v) => +v.toFixed(2)), +x.toFixed(2), +y.toFixed(2), +z.toFixed(2)] : [+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)];
   const hit = new Set<SimEnemy>([first]);
   let cx = x, cy = y, cz = z;
@@ -402,11 +412,65 @@ function chainArc(sim: Simulation, p: SimPlayer, first: SimEnemy, x: number, y: 
     hit.add(best);
     const ny = best.y + Math.min(1.2, ENEMY_DEFS[best.type].height * 0.6);
     pts.push(+best.x.toFixed(2), +ny.toFixed(2), +best.z.toFixed(2));
-    damageEnemy(sim, best, d, p, R_BODY, 'electric', best.x - cx, 0, best.z - cz, best.x, ny, best.z, true, Part.Chest);
+    const dead = damageEnemy(sim, best, d, p, R_BODY, 'electric', best.x - cx, 0, best.z - cz, best.x, ny, best.z, true, Part.Chest);
+    if (shock) electrify(sim, best, shock.dur * 0.6, shock.mult, best.x, ny, best.z, dead);
     cx = best.x; cy = ny; cz = best.z;
     d *= falloff;
   }
   if (pts.length > 3) sim.events.push({ e: 'arc', pts });
+}
+
+/** Pocket stun gun: the creature is slowed down for a while (the boss shrugs most of it off). */
+export function electrify(sim: Simulation, e: SimEnemy, dur: number, mult: number, x: number, y: number, z: number, dead: boolean) {
+  if (!dead) {
+    const boss = e.type === EnemyType.Boss;
+    e.slow = Math.max(e.slow ?? 0, boss ? dur * 0.3 : e.type === EnemyType.Brute ? dur * 0.6 : dur);
+    e.slowMult = boss ? Math.max(mult, 0.8) : mult;
+  }
+  sim.events.push({ e: 'zap', id: e.id, x: +x.toFixed(2), y: +y.toFixed(2), z: +z.toFixed(2) });
+}
+
+export const MAX_CLOUDS = 10;
+
+/** A paint capsule bursts: a new cloud, or the nearby one grows and lasts longer. */
+export function addCloud(sim: Simulation, x: number, y: number, z: number, r: number, dur: number, color: number, owner: number) {
+  for (const c of sim.clouds) {
+    if (Math.hypot(c.x - x, c.y - y, c.z - z) < c.r * 0.7) {
+      c.ttl = Math.max(c.ttl, dur);
+      c.r = Math.min(r * 1.45, c.r + 0.12);
+      c.x += (x - c.x) * 0.15; c.y += (y - c.y) * 0.15; c.z += (z - c.z) * 0.15;
+      return c;
+    }
+  }
+  if (sim.clouds.length >= MAX_CLOUDS) sim.clouds.sort((a, b) => b.ttl - a.ttl).pop();
+  const c = { id: sim.nextId++, x, y, z, r, ttl: dur, color, owner };
+  sim.clouds.push(c);
+  return c;
+}
+
+function paintEnemy(e: SimEnemy, dur: number, color: number) {
+  if (e.type === EnemyType.Boss) return;
+  e.blind = Math.max(e.blind ?? 0, e.type === EnemyType.Brute ? dur * 0.5 : dur);
+  e.paint = color;
+}
+
+/** Clouds fade; the creatures inside them can't see who they were chasing. */
+export function updateClouds(sim: Simulation, dt: number) {
+  for (let i = sim.clouds.length - 1; i >= 0; i--) {
+    const c = sim.clouds[i];
+    c.ttl -= dt;
+    if (c.ttl <= 0) { sim.clouds.splice(i, 1); continue; }
+    // the colour sinks and spreads a little as it settles
+    c.r = Math.min(c.r + dt * 0.08, 4);
+    for (const e of sim.enemies) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - c.x, e.y + 1 - c.y, e.z - c.z) < c.r + ENEMY_DEFS[e.type].radius) paintEnemy(e, 0.9, c.color);
+    }
+  }
+  for (const e of sim.enemies) {
+    if (e.slow && e.slow > 0) e.slow = Math.max(0, e.slow - dt);
+    if (e.blind && e.blind > 0) e.blind = Math.max(0, e.blind - dt);
+  }
 }
 
 export function damageSecret(sim: Simulation, id: number, dmg: number, p: SimPlayer | null) {
@@ -525,7 +589,16 @@ export function updateProjectiles(sim: Simulation, dt: number) {
     q.age += dt;
     const kind = PROJ_KINDS[q.kind];
     const owner = sim.players.get(q.owner) ?? null;
+    const spec = WEAPONS[q.weapon]?.projectile;
     let done = false;
+    // home-made rockets swerve (deterministic, so every client sees the same flight from the snapshots)
+    if (spec?.wobble) {
+      const a = Math.sin(q.age * 11 + q.id * 1.7) * spec.wobble * dt + Math.sin(q.age * 4.3 + q.id) * spec.wobble * 0.4 * dt;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const vx = q.vx * ca - q.vz * sa, vz = q.vx * sa + q.vz * ca;
+      q.vx = vx; q.vz = vz;
+      q.vy += Math.cos(q.age * 9.3 + q.id * 0.7) * spec.wobble * 1.6 * dt;
+    }
     const steps = Math.max(1, Math.ceil((Math.hypot(q.vx, q.vy, q.vz) * dt) / 0.35));
     const h = dt / steps;
     for (let s = 0; s < steps && !done; s++) {
@@ -543,6 +616,17 @@ export function updateProjectiles(sim: Simulation, dt: number) {
             done = true; break;
           }
         }
+      } else if (spec?.impact) {
+        if (q.damage > 0) {
+          const eh = rayEnemies(sim, q.x, q.y, q.z, dx, dy, dz, Math.min(dist + 0.12, wh.t));
+          if (eh.length) {
+            const hit = eh[0];
+            q.x += dx * hit.t; q.y += dy * hit.t; q.z += dz * hit.t;
+            done = impactEnemy(sim, q, spec, kind, hit, owner, dx, dy, dz);
+            if (done) break;
+            continue;
+          }
+        }
       } else if (kind !== 'frag') {
         const eh = rayEnemies(sim, q.x, q.y, q.z, dx, dy, dz, Math.min(dist + 0.2, wh.t));
         if (eh.length) {
@@ -557,7 +641,9 @@ export function updateProjectiles(sim: Simulation, dt: number) {
       }
       if (done) break;
       if (wh.kind !== HIT_NONE) {
-        if (kind === 'frag') {
+        if (spec?.impact) {
+          done = impactWorld(sim, q, spec, kind, wh, owner, dx, dy, dz);
+        } else if (kind === 'frag') {
           // bounce
           q.x = wh.x + wh.nx * 0.06; q.y = wh.y + wh.ny * 0.06; q.z = wh.z + wh.nz * 0.06;
           const vn = q.vx * wh.nx + q.vy * wh.ny + q.vz * wh.nz;
@@ -573,6 +659,18 @@ export function updateProjectiles(sim: Simulation, dt: number) {
         q.x += dx * dist; q.y += dy * dist; q.z += dz * dist;
       }
     }
+    if (spec?.impact && !done) {
+      if (q.gravity === 0 && (kind === 'coconut' || kind === 'stone' || kind === 'junk')) {
+        // rolling to a stop on the floor
+        q.vx *= Math.pow(0.08, dt); q.vz *= Math.pow(0.08, dt);
+        q.y = Math.max(q.y, sim.world.floorAt(q.x, q.z) + 0.1);
+        if (Math.hypot(q.vx, q.vz) < 0.4) done = true;
+      }
+      if (kind === 'bottle') {
+        q.fuse -= dt;
+        if (q.fuse <= 0) { explode(sim, q.x, q.y, q.z, q.radius, q.splash, owner, 'bottle', false); done = true; }
+      }
+    }
     if (kind === 'frag' && !done) {
       if (q.gravity === 0) {
         q.vx *= Math.pow(0.05, dt); q.vz *= Math.pow(0.05, dt);
@@ -583,6 +681,76 @@ export function updateProjectiles(sim: Simulation, dt: number) {
     }
     if (done || q.age > 8) sim.projectiles.splice(i, 1);
   }
+}
+
+/** Kinetic round strikes a creature. Returns true when the round is spent. */
+function impactEnemy(sim: Simulation, q: SimProjectile, spec: ProjectileSpec, kind: string, hit: EnemyRayHit, owner: SimPlayer | null,
+  dx: number, dy: number, dz: number): boolean {
+  const def = WEAPONS[q.weapon];
+  const e = hit.e;
+  const fatal = woundPart(sim, e, hit.part, q.damage, 'bullet', q.x, q.y, q.z, dx, dy, dz);
+  const dmg = q.damage * partMult(e, hit.part, def?.headMult ?? 1.5);
+  const killed = damageEnemy(sim, e, dmg, owner, hit.region, 'bullet', dx, dy, dz, q.x, q.y, q.z, true, hit.part, fatal);
+  pimpact(sim, q, 1, -dx, -dy, -dz, dx, dy, dz);
+  if (!killed && spec.knock && e.state !== ES_FALL) knockDown(sim, e, spec.knock);
+  else if (!killed && kind === 'harpoon' && ENEMY_DEFS[e.type].knockbackResist < 0.5) e.stagger = Math.max(e.stagger, 0.55);
+  if (spec.cloud) {
+    if (!killed) paintEnemy(e, 2.2, q.variant ?? 0);
+    addCloud(sim, q.x, q.y, q.z, spec.cloud.radius * 0.8, spec.cloud.dur, q.variant ?? 0, q.owner);
+  }
+  if (spec.splash > 0) {
+    explode(sim, q.x - dx * 0.2, q.y - dy * 0.2, q.z - dz * 0.2, q.radius, q.splash, owner, kind === 'bottle' ? 'bottle' : 'explosive', false);
+    return true;
+  }
+  if (kind === 'coconut') {
+    // the coconut glances off and keeps rolling, spent
+    q.damage = 0;
+    q.vx *= -0.22; q.vz *= -0.22; q.vy = 2.6; q.gravity = spec.gravity;
+    q.x -= dx * 0.25; q.y -= dy * 0.25; q.z -= dz * 0.25;
+    return false;
+  }
+  return true;
+}
+
+/** Kinetic round strikes a wall / the floor: it bounces, sticks, bursts or shatters. */
+function impactWorld(sim: Simulation, q: SimProjectile, spec: ProjectileSpec, kind: string, wh: RayHit, owner: SimPlayer | null,
+  dx: number, dy: number, dz: number): boolean {
+  const floor = wh.kind === HIT_FLOOR || wh.ny > 0.7;
+  q.x = wh.x + wh.nx * 0.06; q.y = wh.y + wh.ny * 0.06; q.z = wh.z + wh.nz * 0.06;
+  const speed = Math.hypot(q.vx, q.vy, q.vz);
+  if (speed > 3) pimpact(sim, q, floor ? 2 : 0, wh.nx, wh.ny, wh.nz, dx, dy, dz);
+  if (wh.kind === HIT_SECRET && wh.id >= 0 && q.damage > 0) damageSecret(sim, wh.id, q.damage, owner);
+  if (spec.cloud) {
+    addCloud(sim, q.x + wh.nx * 0.6, q.y + wh.ny * 0.4 + 0.3, q.z + wh.nz * 0.6, spec.cloud.radius, spec.cloud.dur, q.variant ?? 0, q.owner);
+    return true;
+  }
+  if (spec.splash > 0) {
+    explode(sim, wh.x + wh.nx * 0.15, wh.y + wh.ny * 0.15, wh.z + wh.nz * 0.15, q.radius, q.splash, owner, kind === 'bottle' ? 'bottle' : 'explosive', false);
+    return true;
+  }
+  if ((q.bounces ?? 0) > 0 && speed > 2.5) {
+    q.bounces = (q.bounces ?? 0) - 1;
+    const e = spec.bounce ?? 0.4;
+    const vn = q.vx * wh.nx + q.vy * wh.ny + q.vz * wh.nz;
+    q.vx -= (1 + e) * vn * wh.nx; q.vy -= (1 + e) * vn * wh.ny; q.vz -= (1 + e) * vn * wh.nz;
+    q.vx *= 0.7; q.vz *= 0.7;
+    q.damage *= 0.5;
+    if (floor && Math.abs(q.vy) < 1.5) { q.vy = 0; q.gravity = 0; }
+    return false;
+  }
+  if (floor && kind === 'coconut' && speed > 0.5) {
+    // out of bounces: settles and rolls
+    q.vy = 0; q.gravity = 0; q.damage = 0;
+    return false;
+  }
+  return true;
+}
+
+function pimpact(sim: Simulation, q: SimProjectile, hit: number, nx: number, ny: number, nz: number, dx: number, dy: number, dz: number) {
+  sim.events.push({
+    e: 'pimpact', k: q.kind, x: +q.x.toFixed(2), y: +q.y.toFixed(2), z: +q.z.toFixed(2), nx: +nx.toFixed(2), ny: +ny.toFixed(2), nz: +nz.toFixed(2),
+    hit, v: q.variant ?? 0, id: q.id, dx: +dx.toFixed(2), dy: +dy.toFixed(2), dz: +dz.toFixed(2),
+  });
 }
 
 // downed players can still be targeted by nothing; utility for AI

@@ -5,7 +5,7 @@ import type { Materials } from './materials';
 import { rbox } from './rig';
 import { Facets } from './lowpoly';
 import { SURVIVOR_LOOKS, survivorHand } from './survivorModel';
-import { buildWeapon, type AnimKind, type WeaponModel } from './weaponModels';
+import { buildWeapon, type AnimKind, type ScrapCtx, type ScrapPose, type WeaponModel } from './weaponModels';
 import { FINISH_MAX_BEHIND, FINISH_CATCH_UP, RevolverAnim, partPoint, type PropKind } from './revolverAnim';
 import { Glide, VmMotion, type Carry } from './vmMotion';
 
@@ -70,7 +70,18 @@ const HANDLING: Record<AnimKind, Handling> = {
   tubeAuto: { kick: 0.46, rise: 1.25, roll: 0.42, side: 0.3, shake: 0.003, spring: 185, damp: 17, slide: 0, flash: 0.18, sprint: [-0.08, -0.05, 0.03, -0.4, 0.8, 0.3] },
   rocket: { kick: 0.55, rise: 0.8, roll: 0.25, side: 0.2, shake: 0, spring: 120, damp: 13, slide: 0, flash: 0.32, sprint: [-0.1, -0.08, 0.04, -0.45, 0.9, 0.3] },
   revolver: { kick: 0.6, rise: 2.4, roll: 0.45, side: 0.28, shake: 0, spring: 220, damp: 19, slide: 0, flash: 0.1, sprint: [-0.05, -0.01, 0.08, 0.34, 0.5, 0.42] },
+  // scrap line: every one of the twelve tunes this with its own handling (weaponModels handling)
+  scrap: { kick: 0.3, rise: 0.8, roll: 0.3, side: 0.2, shake: 0, spring: 220, damp: 19, slide: 0, flash: 0.06, sprint: [-0.07, -0.045, 0.03, -0.38, 0.8, 0.28] },
 };
+/** The family a scrap-line gun is carried, drawn and inspected like (its script's style). */
+function carryKind(m: WeaponModel): AnimKind {
+  if (m.kind !== 'scrap' || !m.script) return m.kind;
+  return m.script.style === 'pistol' ? 'pistol' : m.script.style === 'heavy' ? 'launcher' : m.script.style === 'shotgun' ? 'break' : 'smg';
+}
+const newScrapPose = (): ScrapPose => ({
+  p: [0, 0, 0], r: [0, 0, 0], left: null, leftPart: null, leftFrom: null, leftAmt: 0, right: null, rightPart: null, rightAmt: 0,
+  lPose: null, rPose: null, held: null, heldR: null, glow: 0,
+});
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const seg = (t: number, a: number, b: number) => clamp01((t - a) / (b - a));
@@ -259,6 +270,12 @@ export class Viewmodel {
   /** handling of the current weapon (family defaults + per-model tweaks) */
   private H: Handling = HANDLING.rifle;
   private rev: RevolverAnim | null = null;
+  /** scrap line: the weapon's own animator, its pose this frame, time since the last shot / dry pull */
+  private scrap: ((c: ScrapCtx, out: ScrapPose) => void) | null = null;
+  private scrapPose = newScrapPose();
+  private scrapCtx: ScrapCtx = { dt: 0, time: 0, cycle: -1, reload: -1, empty: false, rounds: 0, inspect: -1, ammo: 1, fire: 99, dry: 99, ads: 0, draw: 1 };
+  private fireAge = 99;
+  private dryAge = 99;
   private props: Record<PropKind, THREE.Group> | null = null;
   private gapFlash: THREE.Group;
   private revEjectDir = new THREE.Vector3(1, 1, 0.3);
@@ -400,16 +417,17 @@ export class Viewmodel {
       this.inner.remove(g);
       g.traverse((o) => { const mm = o as THREE.Mesh; if (mm.isMesh) { mm.geometry.dispose(); (mm.material as THREE.Material).dispose(); } });
     }
-    this.model = null; this.rev = null; this.props = null;
+    this.model = null; this.rev = null; this.props = null; this.scrap = null;
     this.locked = false; this.cycleT = -1; this.inspectT = -1; this.slideZ = 0; this.cylAngle = this.cylTarget = 0;
     if (!id) return;
     const m = buildWeapon(id, this.M, tier);
     this.model = m;
     const def = WEAPONS[id];
-    const base = m.kind === 'bolt' ? 0.82 : m.kind === 'lever' ? 0.56 : 0.5;
+    const base = m.script ? m.script.cycle ?? 0.5 : m.kind === 'bolt' ? 0.82 : m.kind === 'lever' ? 0.56 : 0.5;
     this.cycleDur = def ? actionCycle(def, tier, base) : base;
     this.H = { ...HANDLING[m.kind], ...(m.handling ?? {}) };
-    this.motion.setWeapon(m.kind, this.H.sprint as Carry);
+    this.motion.setWeapon(carryKind(m), this.H.sprint as Carry);
+    if (m.script) { const g = m.group; this.scrap = m.script.bind((n) => g.getObjectByName(n) ?? null); this.fireAge = this.dryAge = 99; }
     this.auto = !!def?.auto;
     this.climb = this.drift = 0;
     this.setLayers(m.group);
@@ -491,13 +509,15 @@ export class Viewmodel {
     this.ammo = ammoAfter;
     if (ammoAfter <= 0 && m.kind === 'pistol') this.locked = true;
     if (m.long?.load === 'enbloc' && ammoAfter <= 0) { this.locked = true; this.cue('ping'); } // the empty clip is thrown out with the last case
-    if (m.kind === 'pump' || m.kind === 'bolt' || m.kind === 'lever') this.cycleT = 0;
-    // break-open guns keep their cases in the chambers until opened; the rocket leaves nothing behind
-    else if (m.kind !== 'launcher' && m.kind !== 'energy' && m.kind !== 'break' && m.kind !== 'rocket') this.ejects++;
+    this.fireAge = 0;
+    if (m.kind === 'pump' || m.kind === 'bolt' || m.kind === 'lever' || (m.script?.cycle && ammoAfter > 0)) this.cycleT = 0;
+    // break-open guns keep their cases in the chambers until opened; the rocket leaves nothing behind; the scrap
+    // line throws out what it throws out from its own reload (nails, darts, stones and paint leave no case)
+    else if (m.kind !== 'launcher' && m.kind !== 'energy' && m.kind !== 'break' && m.kind !== 'rocket' && m.kind !== 'scrap') this.ejects++;
   }
 
   /** Trigger pulled on an empty chamber. */
-  dryFire() { this.dryT = 0; this.triggerPull = 0.7; this.rev?.dryFire(); }
+  dryFire() { this.dryT = 0; this.dryAge = 0; this.triggerPull = 0.7; this.rev?.dryFire(); }
 
   /** `rounds`: cartridges going in (single-loading revolvers animate each one). */
   reload(duration: number, shell: boolean, rounds = 0) {
@@ -631,11 +651,11 @@ export class Viewmodel {
     const kick = this.kickV.set(0, 0, r.z * recT + this.shake.z);
     const kr = [(r.rx + this.climb) * recR, (r.ry + this.drift) * recR, r.rz * recR];
     // heavy kick (shotguns, rifles on a bolt, launchers): the shoulder takes it, the whole gun rides up and back
-    if (m && HEAVY_KICK.has(m.kind)) { kick.y += r.rx * 0.05 * recT; kick.z += Math.max(0, r.rx) * 0.02 * recT; }
+    if (m && HEAVY_KICK.has(carryKind(m))) { kick.y += r.rx * 0.05 * recT; kick.z += Math.max(0, r.rx) * 0.02 * recT; }
     // ---------------------------------------------------------------- draw / holster
     let support = 0; // support hand off the gun (0 = on it)
     if (this.switchT < 1 && m) {
-      const S = switchPose(m.kind);
+      const S = switchPose(carryKind(m));
       if (this.switchT < 0.5) {
         // lowering: the support hand lets go first, the gun drops away (accelerating) turning its muzzle down
         const a = seg(this.switchT, 0.06, 0.5), k = a * a;
@@ -650,7 +670,7 @@ export class Viewmodel {
       }
     } else if (this.switchT < 1) { pos.y -= Math.sin(this.switchT * Math.PI) * 0.35; rx -= Math.sin(this.switchT * Math.PI) * 1.2; }
     // one-handed guns at a sprint: the support hand lets go (and pumps with the stride, below)
-    const pumpArm = m && ONE_HAND.has(m.kind) && !reloadingNow && this.inspectT < 0 ? ease(clamp01((mo.sprint - 0.15) / 0.6)) : 0;
+    const pumpArm = m && ONE_HAND.has(carryKind(m)) && !reloadingNow && this.inspectT < 0 ? ease(clamp01((mo.sprint - 0.15) / 0.6)) : 0;
     support = Math.max(support, pumpArm);
     // ---------------------------------------------------------------- dry fire
     if (this.dryT >= 0) { this.dryT += dt / 0.18; rx += bell(this.dryT, 0, 1) * 0.012; if (this.dryT >= 1) this.dryT = -1; }
@@ -687,11 +707,12 @@ export class Viewmodel {
       this.cycleT += dt / dur;
       const t = Math.min(1, this.cycleT);
       // frame-exact foley of the hand-worked action (Audio: foleyMap.cycleScript has the same fractions)
-      const marks: [number, string][] = m.kind === 'pump' ? [[0.3, 'pumpBack'], [0.6, 'pumpFwd']]
+      const marks: [number, string][] = m.script ? m.script.cycleMarks ?? [] : m.kind === 'pump' ? [[0.3, 'pumpBack'], [0.6, 'pumpFwd']]
         : m.kind === 'lever' ? [[0.1, 'leverOpen'], [0.5, 'leverClose']]
           : [[0.2, 'boltLift'], [0.36, 'boltPull'], [0.62, 'boltPush'], [0.84, 'boltLock']];
       for (const [at, c] of marks) if (prev < at && t >= at) this.cue(c);
-      if (m.kind === 'pump') {
+      if (m.script) { /* the scrap animator works its own parts below */ }
+      else if (m.kind === 'pump') {
         const back = t < 0.3 ? 0 : t < 0.55 ? ease(seg(t, 0.3, 0.55)) : 1 - ease(seg(t, 0.6, 0.85));
         pumpZ = back * 0.075;
         rz += bell(t, 0.25, 0.9) * 0.05; rx -= bell(t, 0.3, 0.9) * 0.03;
@@ -716,7 +737,7 @@ export class Viewmodel {
       const prevI = this.inspectT;
       this.inspectT += dt / 2.8;
       const it = Math.min(1, this.inspectT);
-      const style = inspectStyle(m.kind);
+      const style = inspectStyle(carryKind(m));
       const press = style === 'pistol' && !!m.slide;
       const pumpCheck = style === 'shotgun' && m.kind === 'pump' && !!m.pump;
       const beats: [number, string][] = [[0.02, 'handle'], [0.34, 'handle'], [0.665, press || pumpCheck ? 'handle' : m.mag ? 'magTap' : 'handle'], [0.88, 'handle']];
@@ -754,6 +775,23 @@ export class Viewmodel {
       rx += RP.r[0] * k; ry += RP.r[1] * k; rz += RP.r[2] * k;
       if (RP.ejects > 0) { this.ejects += RP.ejects; this.revEjectDir.copy(RP.ejectDir); }
       for (const c of RP.cues) this.cue(c);
+    }
+    // ---------------------------------------------------------------- scrap line: the gun's own choreography
+    this.fireAge += dt; this.dryAge += dt;
+    const SP = this.scrapPose;
+    if (m && this.scrap) {
+      const c = this.scrapCtx;
+      c.dt = dt; c.time = this.time; c.cycle = this.cycleT >= 0 ? Math.min(1, this.cycleT) : -1;
+      c.reload = this.reloadT >= 0 ? Math.min(1, this.reloadT) : -1; c.empty = this.emptyReload; c.rounds = Math.max(1, this.reloadRounds);
+      c.inspect = this.inspectT >= 0 ? Math.min(1, this.inspectT) : -1; c.ammo = this.ammo; c.fire = this.fireAge; c.dry = this.dryAge; c.ads = ads;
+      c.draw = this.switchT < 1 ? (this.switchT < 0.5 ? 1 - this.switchT * 2 : (this.switchT - 0.5) * 2) : 1;
+      Object.assign(SP, newScrapPose());
+      SP.p = [0, 0, 0]; SP.r = [0, 0, 0];
+      this.scrap(c, SP);
+      const k = 1 - ads * 0.8;
+      pos.x += SP.p[0] * k; pos.y += SP.p[1] * k; pos.z += SP.p[2] * k;
+      rx += SP.r[0] * k; ry += SP.r[1] * k; rz += SP.r[2] * k;
+      if (SP.glow > 0) this.glowBoost = Math.max(this.glowBoost, SP.glow);
     }
     // an interrupted action (reload / inspect cut, switch mid-reload, melee) glides out instead of snapping
     if (this.blendT > 0 && this.hasLast) {
@@ -837,7 +875,7 @@ export class Viewmodel {
     };
     const gripW = m ? toRoot(m.grip) : pos.clone();
     let foreW = m ? toRoot(m.fore, m.pump) : pos.clone();
-    const cupGrip = !!m && (inp.downed || ((m.kind === 'pistol' || m.kind === 'revolver') && !m.pistol?.foregrip));
+    const cupGrip = !!m && (inp.downed || ((carryKind(m) === 'pistol' || m.kind === 'revolver') && !m.pistol?.foregrip));
     if (cupGrip) foreW = toRoot(m!.grip).add(new THREE.Vector3(-0.03, 0, 0)); // two-handed pistol grip
     const home = foreW.clone();
     if (m && leftAmt > 0) {
@@ -871,6 +909,23 @@ export class Viewmodel {
       const ph = inp.gaitPhase ?? this.bob, sw = Math.sin(ph), fwd = Math.pow(Math.max(0, sw), 1.5), back = Math.max(0, -sw);
       foreW.add(this.tmpV.set(0.06 * fwd, 0.3 * fwd - 0.02 * back, -0.31 * fwd + 0.06 * back + 0.03).multiplyScalar(pumpArm));
     }
+    let gripTarget: THREE.Vector3 | null = null;
+    if (m && this.scrap) {
+      if (SP.leftAmt > 0 && SP.left) {
+        const target = SP.left === 'pocket' ? POCKET.clone() : toRoot(SP.left, SP.leftPart);
+        const from = SP.leftFrom === 'pocket' ? POCKET.clone() : foreW;
+        const k = Math.min(1, SP.leftAmt);
+        foreW = from.clone().lerp(target, k);
+        if (k < 1) foreW.add(this.tmpV.set(-0.03, -0.03, 0.035).multiplyScalar(Math.sin(k * Math.PI)));
+        leftAmt = Math.max(leftAmt, k);
+      }
+      if (SP.rightAmt > 0 && SP.right) {
+        const target = SP.right === 'pocket' ? new THREE.Vector3(0.14, -0.42, -0.1) : toRoot(SP.right, SP.rightPart);
+        const k = Math.min(1, SP.rightAmt);
+        gripTarget = gripW.clone().lerp(target, k);
+        if (k < 1) gripTarget.add(this.tmpV.set(0.03, -0.025, 0.03).multiplyScalar(Math.sin(k * Math.PI)));
+      }
+    }
     let propHand: THREE.Vector3 | null = null;
     if (m && RP && RP.left && RP.leftAmt > 0) {
       const target = RP.left === 'pocket' ? POCKET.clone()
@@ -881,7 +936,7 @@ export class Viewmodel {
       leftAmt = Math.max(leftAmt, RP.leftAmt);
     }
     if (RP) propHand = foreW.clone().add(new THREE.Vector3(0.022, 0.012, -0.012));
-    let gripHand = gripW;
+    let gripHand = gripTarget ?? gripW;
     if (m && RP && RP.twirl !== 0 && m.trigger) gripHand = gripW.clone().lerp(toRoot(m.trigger.position).add(new THREE.Vector3(0.012, -0.012, 0.03)), Math.min(1, Math.abs(Math.sin(RP.twirl / 2)) * 3));
     if (m && boltHand > 0 && m.boltKnob) gripHand = gripW.clone().lerp(toRoot(m.boltKnob, m.bolt).add(new THREE.Vector3(0.01, -0.02, 0.035)), boltHand);
     // lever guns: the shooting hand rides the lever loop down and back up
@@ -899,6 +954,12 @@ export class Viewmodel {
       g[0] = gripHand.x; g[1] = gripHand.y; g[2] = gripHand.z; this.gR.step(g, dt); gripHand = gripHand.clone().set(g[0], g[1], g[2]);
     }
     this.lastL.copy(foreW); this.lastR.copy(gripHand); this.hasLast = true;
+    // scrap line: what the hands carry (a coconut, a harpoon, a fistful of scrap, a fresh cell...)
+    if (m && this.scrap) {
+      const inv = this.tmpInv.copy(W).invert();
+      if (SP.held) SP.held.position.copy(foreW).add(this.tmpV.set(0.018, 0.012, -0.02)).applyMatrix4(inv);
+      if (SP.heldR) SP.heldR.position.copy(gripHand).add(this.tmpV.set(-0.014, 0.014, -0.02)).applyMatrix4(inv);
+    }
     this.handR.position.copy(gripHand);
     this.handR.rotation.copy(this.pivot.rotation);
     this.handL.position.copy(foreW);
@@ -926,7 +987,7 @@ export class Viewmodel {
     else if ((leftTo === 'charge' || leftTo === 'cover') && leftAmt > 0.75) lPose = 'pinch';
     else if ((leftAmt > 0.06 && leftAmt < 0.94 && leftTo !== 'pump' && leftTo !== 'fore') || support > 0.15 || (RP && RP.leftAmt > 0.06 && RP.leftAmt < 0.9)) lPose = 'open';
     else if (RP && RP.left && RP.left !== 'pocket' && RP.leftAmt >= 0.9) lPose = 'pinch';
-    this.showPoses(rPose, cup ? null : lPose);
+    this.showPoses(this.scrap && SP.rPose ? SP.rPose : rPose, cup && !(this.scrap && SP.leftAmt > 0.3) ? null : this.scrap && SP.lPose ? SP.lPose : lPose);
     // ---------------------------------------------------------------- arms (two-bone IK, elbows down and out)
     this.placeArm(this.armR, this.upperR, gripHand.clone().add(this.tmpV.set(0, -0.02, 0.04)), SHOULDER_R, POLE_R);
     this.placeArm(this.armL, this.upperL, foreW.clone().add(this.tmpV.set(0, -0.02, 0.03)), SHOULDER_L, POLE_L);
@@ -1263,6 +1324,9 @@ export class Viewmodel {
         o.cylSpin = (Math.PI / 3) * Math.max(0, Math.min(6, Math.floor(u + 0.45)));
         break;
       }
+      case 'scrap':
+        if (m.script) o.marks = m.script.reloadMarks(empty, n);
+        break;
       case 'energy': {
         tilt(1, 0.32, 0.12, 0.03, 0.01);
         o.marks.push([0.12, 'cellOut'], [0.53, 'cellIn'], [0.72, 'chargeUp']);

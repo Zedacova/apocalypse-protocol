@@ -93,6 +93,12 @@ export interface SimEnemy {
   fallDur: number;
   /** last part that was hit (death reaction) */
   lastPart: number;
+  /** electrified by the pocket stun gun: seconds left and speed multiplier */
+  slow?: number;
+  slowMult?: number;
+  /** blinded by paint: seconds left, and the paint colour on it */
+  blind?: number;
+  paint?: number;
 }
 
 export interface SimProjectile {
@@ -108,6 +114,18 @@ export interface SimProjectile {
   gravity: number;
   age: number;
   weapon: string;
+  /** scrap line: bounces left, piece / colour variant, swerve phase */
+  bounces?: number;
+  variant?: number;
+}
+
+export interface SimCloud {
+  id: number;
+  x: number; y: number; z: number;
+  r: number;
+  ttl: number;
+  color: number;
+  owner: number;
 }
 
 export interface SimPowerup {

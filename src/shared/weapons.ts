@@ -8,8 +8,22 @@ export interface ProjectileSpec {
   gravity: number;
   radius: number; // splash radius
   splash: number; // splash damage
-  kind: 'plasma' | 'grenade' | 'rocket';
+  kind: 'plasma' | 'grenade' | 'rocket' | 'junk' | 'stone' | 'coconut' | 'bottle' | 'harpoon' | 'paint';
   fuse?: number;
+  /**
+   * Kinetic round: a direct hit wounds the body part it strikes (headshots count, with the weapon's
+   * headMult) and the round stops there; it only bursts when `splash` > 0.
+   */
+  impact?: boolean;
+  /** Knocks a struck creature off its feet for this long (not brutes / the boss). */
+  knock?: number;
+  /** Bounces off walls and the floor this many times (restitution `bounce`) before it comes to rest. */
+  bounces?: number;
+  bounce?: number;
+  /** Unstable flight: lateral wobble (rad/s of swerve) of a home-made rocket. */
+  wobble?: number;
+  /** Bursts into a coloured cloud that blinds the creatures inside it. */
+  cloud?: { radius: number; dur: number };
 }
 
 export interface WeaponDef {
@@ -61,13 +75,20 @@ export interface WeaponDef {
   variant?: string;
   /** Fed by an en-bloc clip that is thrown out with a ping on the last round (presentation only). */
   enbloc?: boolean;
+  /** Wall buys of the scrap line only unlock from this round on (the chalk board says so). */
+  wallRound?: number;
+  /** Horizontal / vertical ratio of the pellet cone (a sawed-off side-by-side throws a wide, flat pattern). */
+  spreadAspect?: number;
+  /** Electric round: the creature hit is slowed (speed × `mult`) for `dur` seconds. */
+  shock?: { dur: number; mult: number };
 }
 
 /** Design families of the arsenal expansion. */
-export type WeaponFamily = 'bazooka' | 'hmg' | 'sniper' | 'shotgun' | 'rifle' | 'repeater' | 'ak' | 'parafal' | 'smg' | 'scar' | 'thompson';
+export type WeaponFamily = 'bazooka' | 'hmg' | 'sniper' | 'shotgun' | 'rifle' | 'repeater' | 'ak' | 'parafal' | 'smg' | 'scar' | 'thompson' | 'scrap';
 export const FAMILY_LABEL: Record<WeaponFamily, string> = {
   bazooka: 'Bazuca', hmg: 'Metralhadoras pesadas', sniper: 'Rifles de precisão', shotgun: 'Shotguns', rifle: 'Rifles',
   repeater: 'Repetidores', ak: 'AK-47', parafal: 'Parafal', smg: 'Submetralhadoras', scar: 'SCAR', thompson: 'Thompson',
+  scrap: 'Sucata (comuns de parede)',
 };
 
 export const RARITY_COLOR: Record<Rarity, string> = {
@@ -435,6 +456,127 @@ export const WEAPONS: Record<string, WeaponDef> = {
     headMult: 2.8, pierce: 0, moveMult: 0.97, adsFov: 0.84, ramp: { per: 0.05, max: 0.8, reset: 0.25 },
     tierNames: ['Thompson Mk I', 'Thompson Mk II', 'Máquina de Escrever de Chicago'],
   },
+  // ------------------------------------------------------------------ scrap line (common wall buys)
+  // Twelve improvised weapons built from junk: cheap, sold only on walls (some from a given round on),
+  // useful through the first rounds and always weaker than the rare / epic guns they lead up to.
+
+  // Gas-can hopper over a rusty pipe, a fuel nozzle for a grip: throws a fistful of scrap (bolts,
+  // bottle necks, nuts) that flies and drops like thrown junk. Moderate damage, very wide pattern.
+  junk: {
+    id: 'junk', name: 'Atirador de Lixo', category: 'special', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 650,
+    caliber: 'Sucata a granel', variant: 'Cano de ferro sobre galão de combustível, bico de bomba como empunhadura e câmara de pressão',
+    damage: 30, pellets: 5, rpm: 95, auto: false, spread: 0.1, adsSpread: 0.075,
+    recoil: 4.2, recoilH: 1.4, mag: 6, reserve: 36, reload: 2.7, range: 9, maxRange: 26,
+    headMult: 1.8, pierce: 0, moveMult: 0.93, adsFov: 0.9,
+    projectile: { speed: 36, gravity: 7, radius: 0, splash: 0, kind: 'junk', impact: true },
+    tierNames: ['Atirador de Lixo Mk I', 'Atirador de Lixo Mk II', 'Caçamba do Fim do Mundo'],
+  },
+  // Braced slingshot with surgical tubing: one stone or steel ball per pull, accurate, rewards headshots.
+  sling: {
+    id: 'sling', name: 'Estilingue Reforçado', category: 'special', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 350,
+    caliber: 'Pedras e esferas de aço', variant: 'Forquilha de madeira reforçada com tubo cirúrgico, apoio de pulso e bolsa de couro',
+    damage: 62, pellets: 1, rpm: 80, auto: false, spread: 0.012, adsSpread: 0.003,
+    recoil: 0.8, recoilH: 0.3, mag: 8, reserve: 64, reload: 2.1, range: 22, maxRange: 50,
+    headMult: 3.6, pierce: 0, moveMult: 1.0, adsFov: 0.86,
+    projectile: { speed: 44, gravity: 8, radius: 0, splash: 0, kind: 'stone', impact: true },
+    tierNames: ['Estilingue Mk I', 'Estilingue Mk II', 'Davi'],
+  },
+  // CO2 framing nailer with the safety tip removed: fast, accurate, nails punch through a first body.
+  nailer: {
+    id: 'nailer', name: 'Pistola de Pregos', category: 'pistol', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 450,
+    caliber: 'Pregos de 3"', variant: 'Pregadeira pneumática a cilindro de CO2, pente de pregos em fita e guia de nariz',
+    damage: 32, pellets: 1, rpm: 380, auto: false, spread: 0.018, adsSpread: 0.005,
+    recoil: 0.9, recoilH: 0.35, mag: 24, reserve: 144, reload: 2.0, range: 16, maxRange: 40,
+    headMult: 3.5, pierce: 1, moveMult: 1.0, adsFov: 0.86,
+    tierNames: ['Pregadeira Mk I', 'Pregadeira Mk II', 'Crucificadora'],
+  },
+  // Bell-mouthed blunderbuss with a wooden stock: lobs a whole coconut that bowls creatures over.
+  coconut: {
+    id: 'coconut', name: 'Lança-Coco', category: 'special', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 850, wallRound: 3,
+    caliber: 'Cocos inteiros', variant: 'Bacamarte de boca de sino com coronha de madeira, culatra basculante e mola de compressão',
+    damage: 150, pellets: 1, rpm: 70, auto: false, spread: 0.01, adsSpread: 0.004,
+    recoil: 5.5, recoilH: 1.2, mag: 1, reserve: 18, reload: 1.7, range: 30, maxRange: 30,
+    headMult: 2.0, pierce: 0, moveMult: 0.92, adsFov: 0.88,
+    projectile: { speed: 24, gravity: 11, radius: 0, splash: 0, kind: 'coconut', impact: true, knock: 1.5, bounces: 2, bounce: 0.42 },
+    tierNames: ['Lança-Coco Mk I', 'Lança-Coco Mk II', 'Queda de Coqueiro'],
+  },
+  // Welded pipe with a gas valve and a striker: one charge of bolts and nails, brutal up close,
+  // then a slow muzzle-up reload.
+  pipecannon: {
+    id: 'pipecannon', name: 'Canhão de Cano', category: 'shotgun', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 750, wallRound: 2,
+    caliber: 'Carga de parafusos', variant: 'Cano soldado com registro de gás, percussor de mola e culatra rosqueada',
+    damage: 56, pellets: 8, rpm: 60, auto: false, spread: 0.11, adsSpread: 0.09,
+    recoil: 8, recoilH: 2.2, mag: 1, reserve: 16, reload: 2.6, range: 5, maxRange: 16,
+    headMult: 1.8, pierce: 0, moveMult: 0.95, adsFov: 0.92,
+    tierNames: ['Canhão de Cano Mk I', 'Canhão de Cano Mk II', 'Bocarra de Ferro'],
+  },
+  // Rack of four bottle rockets lit by a lighter: wobbly little rockets with small blasts.
+  bottlerocket: {
+    id: 'bottlerocket', name: 'Lança-Foguetes de Garrafa', category: 'special', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 1000, wallRound: 3,
+    caliber: 'Foguetes de vareta', variant: 'Feixe de quatro tubos de papelão e lata, isqueiro de pederneira e pavio de ignição',
+    damage: 55, pellets: 1, rpm: 110, auto: false, spread: 0.03, adsSpread: 0.018,
+    recoil: 1.8, recoilH: 0.8, mag: 4, reserve: 24, reload: 3.0, range: 40, maxRange: 40,
+    headMult: 1.5, pierce: 0, moveMult: 0.95, adsFov: 0.88,
+    projectile: { speed: 22, gravity: 1.5, radius: 2.6, splash: 130, kind: 'bottle', impact: true, wobble: 1.5, fuse: 2.4 },
+    tierNames: ['Garrafa Mk I', 'Garrafa Mk II', 'Réveillon dos Mortos'],
+  },
+  // Industrial dart pistol fed from a stick of steel darts: very fast, accurate, light hits.
+  dartgun: {
+    id: 'dartgun', name: 'Zarabatana Industrial', category: 'smg', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 600,
+    caliber: 'Dardos de aço', variant: 'Pistola de dardos a ar comprimido, pente reto de dardos e acumulador sob o cano',
+    damage: 22, pellets: 1, rpm: 660, auto: true, spread: 0.022, adsSpread: 0.007,
+    recoil: 0.5, recoilH: 0.35, mag: 30, reserve: 180, reload: 1.9, range: 15, maxRange: 40,
+    headMult: 3.0, pierce: 0, moveMult: 1.0, adsFov: 0.86,
+    tierNames: ['Zarabatana Mk I', 'Zarabatana Mk II', 'Enxame de Agulhas'],
+  },
+  // Pocket stun gun overvolted with a scavenged capacitor bank: short sparks that slow what they hit.
+  shock: {
+    id: 'shock', name: 'Choque de Bolso', category: 'pistol', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 750, wallRound: 2,
+    caliber: 'Célula de capacitor', variant: 'Atordoador de bolso com banco de capacitores, eletrodos expostos e bobina de ignição',
+    damage: 40, pellets: 1, rpm: 260, auto: true, spread: 0.02, adsSpread: 0.01,
+    recoil: 0.6, recoilH: 0.4, mag: 16, reserve: 96, reload: 2.2, range: 10, maxRange: 14,
+    headMult: 1.6, pierce: 0, moveMult: 1.0, adsFov: 0.9,
+    chain: { targets: 1, radius: 3.2, falloff: 0.5 }, shock: { dur: 2.2, mult: 0.5 },
+    tierNames: ['Choque Mk I', 'Choque Mk II', 'Tempestade de Bolso'],
+  },
+  // Spring speargun with an air tank: one heavy harpoon, huge single-target damage, slow to reload.
+  harpoon: {
+    id: 'harpoon', name: 'Arpão Improvisado', category: 'special', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 1100, wallRound: 3,
+    caliber: 'Arpão de aço', variant: 'Arbalete de pesca com elásticos duplos, tanque de ar e carretel de cabo',
+    damage: 420, pellets: 1, rpm: 50, auto: false, spread: 0.008, adsSpread: 0.002,
+    recoil: 3.4, recoilH: 0.8, mag: 1, reserve: 14, reload: 2.4, range: 40, maxRange: 40,
+    headMult: 2.2, pierce: 0, moveMult: 0.93, adsFov: 0.8,
+    projectile: { speed: 58, gravity: 3.5, radius: 0, splash: 0, kind: 'harpoon', impact: true },
+    tierNames: ['Arpão Mk I', 'Arpão Mk II', 'Baleeiro'],
+  },
+  // Paintball marker with a gravity hopper: capsules burst into clouds that leave creatures groping blind.
+  paint: {
+    id: 'paint', name: 'Lança-Tinta', category: 'smg', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 700, wallRound: 2,
+    caliber: 'Cápsulas de tinta', variant: 'Marcador de paintball com reservatório por gravidade, cilindro de CO2 e cano longo',
+    damage: 18, pellets: 1, rpm: 420, auto: true, spread: 0.026, adsSpread: 0.012,
+    recoil: 0.5, recoilH: 0.3, mag: 40, reserve: 160, reload: 2.3, range: 30, maxRange: 30,
+    headMult: 2.0, pierce: 0, moveMult: 1.0, adsFov: 0.88,
+    projectile: { speed: 40, gravity: 5, radius: 0, splash: 0, kind: 'paint', impact: true, cloud: { radius: 2.6, dur: 5 } },
+    tierNames: ['Lança-Tinta Mk I', 'Lança-Tinta Mk II', 'Arco-Íris Cego'],
+  },
+  // Taped-grip revolver with a drilled barrel shroud: five heavy rounds through a loading gate.
+  scraprevolver: {
+    id: 'scraprevolver', name: 'Revólver de Sucata', category: 'pistol', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 800,
+    caliber: '.38 recarregado', variant: 'Revólver de cinco tiros com camisa de cano furada, cabo enfaixado e ejetor de vareta',
+    damage: 96, pellets: 1, rpm: 150, auto: false, spread: 0.017, adsSpread: 0.004,
+    recoil: 4.2, recoilH: 1.0, mag: 5, reserve: 40, reload: 0.5, shellReload: 0.5, range: 20, maxRange: 55,
+    headMult: 3.5, pierce: 0, moveMult: 1.0, adsFov: 0.82,
+    tierNames: ['Revólver de Sucata Mk I', 'Revólver de Sucata Mk II', 'Ferro-Velho'],
+  },
+  // Sawed-off side-by-side with exposed hammers and a rope-wrapped grip: two shots, wide flat pattern.
+  doublebarrel: {
+    id: 'doublebarrel', name: 'Dupla de Cano', category: 'shotgun', rarity: 'common', boxWeight: 0, family: 'scrap', wallCost: 900, wallRound: 2,
+    caliber: '12 ga chumbo grosso', variant: 'Paralela serrada com cães externos, empunhadura enrolada em corda e abertura basculante',
+    damage: 40, pellets: 8, rpm: 260, auto: false, spread: 0.12, adsSpread: 0.1, spreadAspect: 1.7,
+    recoil: 7, recoilH: 2.0, mag: 2, reserve: 30, reload: 2.4, range: 5, maxRange: 16,
+    headMult: 1.8, pierce: 0, moveMult: 0.97, adsFov: 0.92,
+    tierNames: ['Dupla de Cano Mk I', 'Dupla de Cano Mk II', 'Gêmeas do Ferro-Velho'],
+  },
 };
 
 export const WEAPON_IDS = Object.keys(WEAPONS);
@@ -449,6 +591,11 @@ export const PISTOL_IDS = ['marshal', 'wraith', 'lancet'] as const;
 export const EXPANSION_IDS = [
   'bazooka', 'bulwark', 'ravager', 'huntsman', 'bastion', 'requiem', 'trench', 'ferryman', 'vanguard', 'deadwood',
   'garrison', 'talon', 'frontier', 'pilgrim', 'goldcrest', 'ak47', 'parafal', 'viper', 'hush', 'tempest', 'scar', 'thompson',
+] as const;
+
+/** The scrap line: twelve improvised commons sold only on walls (shared/mapgen places them per map). */
+export const SCRAP_IDS = [
+  'junk', 'sling', 'nailer', 'coconut', 'pipecannon', 'bottlerocket', 'dartgun', 'shock', 'harpoon', 'paint', 'scraprevolver', 'doublebarrel',
 ] as const;
 
 /** Sidearm each survivor starts (and respawns) with. */

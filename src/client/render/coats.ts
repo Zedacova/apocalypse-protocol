@@ -22,34 +22,34 @@ const NOISE = /* glsl */ `
                mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
   }`;
 
-function paintMaterial(color: number): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color(color) } },
-    vertexShader: /* glsl */ `
-      varying vec3 vObj; varying vec3 vN; varying vec3 vW;
-      void main() {
-        vObj = position;
-        vN = normalize(normalMatrix * normal);
-        vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz;
-        float gate = smoothstep(0.02, 0.2, length(modelMatrix[0].xyz));
-        gl_Position = projectionMatrix * viewMatrix * vec4(w.xyz + normalize(mat3(modelMatrix) * normal) * 0.006 * gate, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor; varying vec3 vObj; varying vec3 vN; varying vec3 vW;
-      ${NOISE}
-      void main() {
-        // big splats, their ragged edges, and runs dripping down the body (stretched along world Y)
-        float s = n3(vObj * 7.0) * 0.65 + n3(vObj * 19.0) * 0.35;
-        float run = n3(vec3(vW.x * 26.0, vW.y * 3.0, vW.z * 26.0));
-        float a = smoothstep(0.5, 0.56, s) + smoothstep(0.72, 0.78, run) * 0.8;
-        if (a < 0.5) discard;
-        // wet: a soft highlight towards the viewer, the paint darker where it pools
-        float lit = 0.55 + 0.45 * clamp(vN.z, 0.0, 1.0);
-        vec3 c = uColor * lit * (0.85 + 0.3 * s) + vec3(pow(clamp(vN.z, 0.0, 1.0), 14.0) * 0.35);
-        gl_FragColor = vec4(c, 1.0);
-      }`,
+/**
+ * Paint is matter, not light: a lit standard material (wet and glossy, so it catches the same lamps and
+ * muzzle flashes as the skin under it), with the splotch / drip pattern cut in by discard.
+ */
+function paintMaterial(color: number): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({
+    color, roughness: 0.32, metalness: 0, flatShading: true,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vObjP; varying vec3 vWP;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vObjP = position;
+        vWP = (modelMatrix * vec4(position, 1.0)).xyz;
+        float sc = max(length(modelMatrix[0].xyz), 1e-3);
+        transformed += normal * 0.006 * smoothstep(0.02, 0.2, sc) / sc;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vObjP; varying vec3 vWP;\n${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        // big splats, their ragged edges, and runs dripping down the body (stretched along world Y)
+        float s = n3(vObjP * 7.0) * 0.65 + n3(vObjP * 19.0) * 0.35;
+        float run = n3(vec3(vWP.x * 26.0, vWP.y * 3.0, vWP.z * 26.0));
+        if (smoothstep(0.5, 0.56, s) + smoothstep(0.72, 0.78, run) * 0.8 < 0.5) discard;
+        diffuseColor.rgb *= 0.8 + 0.3 * s; // thicker where it pooled`);
+  };
+  m.customProgramCacheKey = () => 'scrap-paint-coat';
+  return m;
 }
 
 function shockMaterial(): THREE.ShaderMaterial {

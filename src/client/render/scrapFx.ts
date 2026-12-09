@@ -392,7 +392,8 @@ export class ScrapFx {
     for (const c of this.clouds.values()) c.seen = false;
     for (const [id, x, y, z, r, ttl, col] of list ?? []) {
       let c = this.clouds.get(id);
-      if (!c) { c = { x, y, z, r, ttl, c: new THREE.Color(PAINT_COLORS[col & 3]), seen: true }; this.clouds.set(id, c); this.onCloud?.(x, y, z); this.burst(c); }
+      // pigment dust, not light: the sprites are unlit, so the colour is kept dim enough to read as matter in the dark
+      if (!c) { c = { x, y, z, r, ttl, c: new THREE.Color(PAINT_COLORS[col & 3]).multiplyScalar(0.55), seen: true }; this.clouds.set(id, c); this.onCloud?.(x, y, z); this.burst(c); }
       c.x = x; c.y = y; c.z = z; c.r = r; c.ttl = ttl; c.seen = true;
     }
     for (const [id, c] of this.clouds) if (!c.seen) this.clouds.delete(id);
@@ -411,7 +412,7 @@ export class ScrapFx {
       const rate = (3 + c.r * 3) * Math.min(1, c.ttl / 1.5);
       if (Math.random() < dt * rate) {
         const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * c.r * 0.75;
-        this.fx.alpha.spawn({ x: c.x + Math.cos(a) * d, y: c.y + (Math.random() - 0.5) * c.r * 0.6, z: c.z + Math.sin(a) * d, vx: (Math.random() - 0.5) * 0.3, vy: 0.05, vz: (Math.random() - 0.5) * 0.3, max: 2.2, size: c.r * 0.5, grow: c.r * 0.35, r: c.c.r, g: c.c.g, b: c.c.b, a: 0.4, drag: 1, spin: (Math.random() - 0.5) * 0.4 });
+        this.fx.alpha.spawn({ x: c.x + Math.cos(a) * d, y: c.y + (Math.random() - 0.5) * c.r * 0.6, z: c.z + Math.sin(a) * d, vx: (Math.random() - 0.5) * 0.3, vy: 0.05, vz: (Math.random() - 0.5) * 0.3, max: 2.2, size: c.r * 0.5, grow: c.r * 0.35, r: c.c.r, g: c.c.g, b: c.c.b, a: 0.32, drag: 1, spin: (Math.random() - 0.5) * 0.4 });
       }
     }
   }

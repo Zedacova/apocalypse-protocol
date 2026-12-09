@@ -25,6 +25,7 @@ import { buildMap, type BuiltMap } from '../render/MapBuilder';
 import { Materials } from '../render/materials';
 import { Pickups } from '../render/pickups';
 import { ScrapFx } from '../render/scrapFx';
+import { LabFx } from '../render/labFx';
 import { loadDance, preloadDances } from '../render/dance';
 import { PlayerViews } from '../render/playerViews';
 import { DanceWheel } from '../ui/DanceWheel';
@@ -61,6 +62,11 @@ const SCRAP_FLASH: Record<string, [number, number]> = {
   junk: [0, 0], sling: [0, 0], nailer: [0, 0], coconut: [0, 0], harpoon: [0, 0], dartgun: [0, 0], paint: [0, 0],
   pipecannon: [0xff9a40, 9], bottlerocket: [0xffa040, 4], shock: [0x80b0ff, 5], doublebarrel: [0xffa850, 9], scraprevolver: [0xffb060, 6],
 };
+/** muzzle light of the experimental line (the flame lights itself, the railgun's path its own flash) */
+const LAB_FLASH: Record<string, [number, number]> = {
+  acid: [0, 0], nailgun: [0xffd090, 2.5], incinerator: [0, 0], railgun: [0x80e8ff, 10], gaslauncher: [0, 0], ricochet: [0x40ffe0, 5], sonic: [0, 0], sawlauncher: [0xffc080, 2],
+};
+const tmpC = new THREE.Vector3();
 /** what a scrap projectile sounds like when it lands (bottle rockets explode instead) */
 const PIMPACT_SOUND: Record<string, string> = { junk: 'impJunk', stone: 'impStone', coconut: 'impCoconut', harpoon: 'impHarpoon', paint: 'impPaint', acid: 'impAcid', ricochet: 'impRicochet' };
 /** a projectile impact's sound, by kind and by what it hit (0 wall, 1 body, 2 floor, 3 the gas canister blowing) */
@@ -88,6 +94,7 @@ export class Game {
   private pickups: Pickups;
   /** the scrap line's own effects (muzzles, stuck nails, paint, clouds, fireworks) */
   private scrapFx: ScrapFx;
+  private labFx: LabFx;
   private lights: LightPool;
   private vm: Viewmodel;
   readonly hud: Hud;
@@ -224,6 +231,13 @@ export class Game {
     this.scrapFx.onCloud = (x, y, z) => audio.impact('paintCloud', { x, y, z }, false);
     scene.add(this.pickups.group);
     this.lights = new LightPool(scene, [4, 7, 10][o.prefs.quality] ?? 7, this.built.fixtures, this.built.fixtureMesh);
+    // the experimental line's effects: its projectiles' leftovers, statuses on the creatures, room light of the flame
+    this.labFx = new LabFx(this.fx, this.world);
+    scene.add(this.labFx.group);
+    this.labFx.flash = (x, y, z, c, i, r, l) => this.lights.flash(x, y, z, c, i, r, l);
+    this.pickups.onGone = (k, x, y, z, dx, dz) => this.labFx.gone(k, x, y, z, dx, dz);
+    const camPos = this.renderer.camera.position;
+    this.enemyViews.statusFx = (f, p, h, dt) => this.labFx.status(f, p, h, dt, p.distanceToSquared(camPos) < 32 * 32);
     if (this.map.rooms.some((r) => r.ceil === 0)) this.renderer.addSky(this.M.sprites.sky, new THREE.Vector3(this.map.w, 0, this.map.h));
 
     const me = o.players.find((p) => p.id === o.you);
@@ -390,6 +404,7 @@ export class Game {
     this.handleEvents(s.ev, s);
     this.pickups.sync(s.powerups, s.proj);
     this.scrapFx.syncClouds(s.clouds);
+    this.labFx.syncAreas(s.clouds);
     if (s.stats && s.phase === PHASE_OVER && !this.overSent) {
       this.overSent = true;
       audio.gameOver();
@@ -482,18 +497,27 @@ export class Game {
             audio.shot(ev.w, ev.tier, { x: ox, y: oy, z: oz }, dir, 'p' + ev.p);
             const scrap = def?.family === 'scrap';
             if (scrap) { const d = dir ?? { x: 0, y: 0, z: -1 }; this.scrapFx.muzzle(ev.w, ox, oy, oz, d.x, d.y, d.z, false); }
+            else if (def?.family === 'lab') {
+              if (!def.cone) { const d = dir ?? { x: 0, y: 0, z: -1 }; this.labFx.muzzle(ev.w, ox, oy, oz, d.x, d.y, d.z, false); }
+              if (def.charge) this.labFx.setCharging(ev.p, false, () => null); // the shot spends the charge
+            }
             else if (!def?.suppressed) this.fx.muzzle(ox, oy, oz);
             if (shooter && def?.projectile?.kind === 'rocket') {
               const bx = Math.sin(shooter.yaw), bz = Math.cos(shooter.yaw);
               this.fx.backBlast(ox + bx * 1.5, oy, oz + bz * 1.5, bx, 0, bz);
             }
-            const fl = SCRAP_FLASH[ev.w];
+            const fl = SCRAP_FLASH[ev.w] ?? LAB_FLASH[ev.w];
             if (!fl) this.lights.flash(ox, oy, oz, 0xffb060, def?.suppressed ? 1.2 : 6, 7, 0.06);
             else if (fl[1] > 0) this.lights.flash(ox, oy, oz, fl[0], fl[1], 6, 0.06);
           }
           // nails, darts and slugs strike their own sound where they land
           const hs = HITSCAN_IMPACT[ev.w];
           if (hs) for (let k = 0; k + 3 < ev.ends.length; k += 4) if (ev.ends[k + 3] === 0) audio.impact(hs, { x: ev.ends[k], y: ev.ends[k + 1], z: ev.ends[k + 2] }, true);
+          if (def?.family === 'lab') {
+            // the experimental machines draw their own paths (nail streaks, the slug's field); nothing else leaves a tracer
+            this.labFx.hitscan(ev.w, ox, oy, oz, ev.ends);
+            break;
+          }
           if (def?.family === 'scrap') {
             this.scrapFx.hitscan(ev.w, ox, oy, oz, ev.ends);
             // the shocker draws its own arc instead of a tracer; the air guns leave no streak of fire
@@ -511,6 +535,7 @@ export class Game {
           break;
         case 'pimpact': {
           this.scrapFx.impact(ev.k, ev.x, ev.y, ev.z, ev.nx, ev.ny, ev.nz, ev.hit, ev.v, ev.dx, ev.dy, ev.dz);
+          this.labFx.impact(ev.k, ev.x, ev.y, ev.z, ev.nx, ev.ny, ev.nz, ev.hit, ev.dx, ev.dy, ev.dz);
           const snd = pimpactSound(PROJ_KINDS[ev.k], ev.hit);
           if (snd) audio.impact(snd, { x: ev.x, y: ev.y, z: ev.z }, ev.hit === 0 || ev.hit === 2);
           break;
@@ -522,7 +547,10 @@ export class Game {
           break;
         case 'hit': {
           const src = ev.p >= 0 ? s.players.find((p) => p.id === ev.p) : null;
-          this.enemyViews.onHit(ev.id, ev.r, ev.pt ?? -1, ev.dmg, ev.x, ev.z, src ? src.x : ev.x, src ? src.z : ev.z);
+          // damage over time (burning, corrosion, gas: pt -2) twitches the body; no blood spray, no hitmarker, no thud
+          const dot = ev.pt === -2;
+          this.enemyViews.onHit(ev.id, ev.r, ev.pt ?? -1, dot ? 0 : ev.dmg, ev.x, ev.z, src ? src.x : ev.x, src ? src.z : ev.z);
+          if (dot) break;
           if (ev.p === me) { this.hud.hitmarker(ev.r === 1 || ev.crit, false); audio.hitmarker(ev.r === 1, false); }
           audio.flesh({ x: ev.x, y: ev.y, z: ev.z }, ev.dmg > 600);
           break;
@@ -609,16 +637,39 @@ export class Game {
           break;
         case 'explode': {
           if (ev.k === 'bottle') this.scrapFx.fireworks(ev.x, ev.y, ev.z, ev.r);
+          else if (ev.k === 'ricochet') this.labFx.burst(ev.x, ev.y, ev.z, ev.r);
           else this.fx.explosion(ev.x, ev.y, ev.z, ev.r, ev.k);
           audio.explosion({ x: ev.x, y: ev.y, z: ev.z }, ev.r, ev.k);
-          this.lights.flash(ev.x, ev.y + 0.5, ev.z, ev.k === 'plasma' ? 0x40ff90 : ev.k === 'bottle' ? 0xffc8a0 : 0xff8a3a, ev.k === 'bottle' ? 14 : 30, ev.r * 3, ev.k === 'bottle' ? 0.2 : 0.35);
-          this.addShake((0.15 + ev.r * 0.06) * (ev.k === 'bottle' ? 0.4 : 1), ev.x, ev.z);
+          if (ev.k !== 'ricochet') this.lights.flash(ev.x, ev.y + 0.5, ev.z, ev.k === 'plasma' ? 0x40ff90 : ev.k === 'bottle' ? 0xffc8a0 : 0xff8a3a, ev.k === 'bottle' ? 14 : 30, ev.r * 3, ev.k === 'bottle' ? 0.2 : 0.35);
+          this.addShake((0.15 + ev.r * 0.06) * (ev.k === 'bottle' || ev.k === 'ricochet' ? 0.4 : 1), ev.x, ev.z);
           break;
         }
         case 'charge':
-          // another player's coils charging (the local player hears their own through labHold)
-          if (ev.p !== me) audio.labCharge('p' + ev.p, ev.on, WEAPONS.railgun.charge?.time ?? 0.7);
+          // another player's coils charging (the local player hears and sees their own through labHold / the viewmodel)
+          if (ev.p !== me) {
+            audio.labCharge('p' + ev.p, ev.on, WEAPONS.railgun.charge?.time ?? 0.7);
+            const pid = ev.p;
+            this.labFx.setCharging(pid, ev.on, () => {
+              const q = this.latest?.players.find((pp) => pp.id === pid);
+              return q ? tmpC.set(q.x - Math.sin(q.yaw) * 0.55, q.y + 1.35, q.z - Math.cos(q.yaw) * 0.55) : null;
+            });
+          }
           break;
+        case 'cone': case 'wave': {
+          // the flame stream and the pressure fronts of other players (the local player's own are drawn as they fire)
+          if (ev.p !== me) {
+            const shooter = s.players.find((p) => p.id === ev.p);
+            let ox = ev.o[0], oy = ev.o[1] - 0.15, oz = ev.o[2];
+            if (shooter) { ox += -Math.sin(shooter.yaw) * 0.6; oz += -Math.cos(shooter.yaw) * 0.6; }
+            if (ev.e === 'cone') this.labFx.flame(ox, oy, oz, ev.d[0], ev.d[1], ev.d[2], ev.r, false, ev.p);
+            else this.labFx.wave(ox, oy, oz, ev.d[0], ev.d[1], ev.d[2], ev.r, ev.a, false);
+          }
+          if (ev.e === 'wave') for (const id of ev.ids) {
+            const e = s.enemies.find((q) => q[0] === id);
+            if (e) this.labFx.waveHit(e[2], e[3], e[4], ev.d[0], ev.d[2]);
+          }
+          break;
+        }
         case 'arc':
           this.fx.arc(ev.pts);
           if (ev.pts.length >= 3) audio.zap({ x: ev.pts[0], y: ev.pts[1], z: ev.pts[2] }, 0.7);
@@ -984,6 +1035,7 @@ export class Game {
     this.pickups.update(dt);
     this.fx.update(dt);
     this.scrapFx.update(dt);
+    this.labFx.update(dt);
     camoTime.value = this.time;
 
     // ---------------- camera
@@ -1315,6 +1367,13 @@ export class Game {
     const streaming = !!def.stream && held && this.time - this.lastFireTime < 0.25;
     this.vm.setTrigger(held, charge, this.spin, streaming);
     if (def.family === 'lab') audio.labHold(w.id, held, charge, this.spin, streaming);
+    // the coils drawing sparks in at the muzzle while they charge
+    this.labFx.setCharging(-1, charge > 0, () => this.vm.muzzleWorld);
+    // the flame stream stays on the nozzle as the gun sways and the player turns between pulses
+    if (def.cone) {
+      const mw = this.vm.muzzleWorld, fd = tmpV.set(0, 0, -1).applyQuaternion(this.renderer.camera.quaternion);
+      this.labFx.steerFlame(-1, mw.x, mw.y, mw.z, fd.x, fd.y, fd.z);
+    }
     let trigger = false;
     if (def.burst) {
       if (inp.firePressed && this.burstLeft <= 0) this.burstLeft = def.burst;
@@ -1369,7 +1428,8 @@ export class Game {
     const mp = this.vm.muzzleWorld;
     const tc = w.tier > 0 ? new THREE.Color(TIER_COLOR[w.tier]) : null;
     const energyGun = !!def.chain || (!!def.projectile && !(def.projectile.gravity > 0));
-    if (def.family === 'scrap') {
+    if (def.family === 'lab') this.labFx.muzzle(w.id, mp.x, mp.y, mp.z, dir.x, dir.y, dir.z, true);
+    else if (def.family === 'scrap') {
       this.scrapFx.muzzle(w.id, mp.x, mp.y, mp.z, dir.x, dir.y, dir.z, true);
       if (def.pellets > 1 || w.id === 'pipecannon' || w.id === 'scraprevolver') this.barrelHeat = Math.min(1.5, this.barrelHeat + 0.3);
     } else if (!energyGun) {
@@ -1382,7 +1442,7 @@ export class Game {
       this.fx.backBlast(this.ctrl.x + bx * 0.9, this.ctrl.y + this.ctrl.eye - 0.1 + by * 0.9, this.ctrl.z + bz * 0.9, bx, by, bz);
       this.lights.flash(this.ctrl.x + bx * 1.2, this.ctrl.y + this.ctrl.eye, this.ctrl.z + bz * 1.2, 0xff9040, 10, 7, 0.09);
     }
-    const fl = SCRAP_FLASH[w.id];
+    const fl = SCRAP_FLASH[w.id] ?? LAB_FLASH[w.id];
     if (!fl) this.lights.flash(mp.x, mp.y, mp.z, def.chain ? 0x80b0ff : energyGun ? 0x50ff90 : tc ? TIER_COLOR[w.tier] : 0xffb060, def.suppressed ? 1.5 : 8, 8, 0.05);
     else if (fl[1] > 0) this.lights.flash(mp.x, mp.y, mp.z, tc ? TIER_COLOR[w.tier] : fl[0], fl[1], 7, 0.05);
   }

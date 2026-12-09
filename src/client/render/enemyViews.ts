@@ -5,7 +5,7 @@ import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
 import { zombieDance } from '../../shared/dances';
 import type { MapData } from '../../shared/mapgen';
 import {
-  EF_CRAWLING, EF_LIMP, EF_MARKED, EF_PAINT, EF_PAINT_SHIFT, EF_SHOCK, PAINT_COLORS, EF_PHASE2, EF_PHASE3, EF_RUNNER, ES_ATTACK, ES_CHARGE, ES_FALL, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER,
+  EF_ACID, EF_ACID_SHIFT, EF_BURN, EF_GAS, EF_STUN, EF_CRAWLING, EF_LIMP, EF_MARKED, EF_PAINT, EF_PAINT_SHIFT, EF_SHOCK, PAINT_COLORS, EF_PHASE2, EF_PHASE3, EF_RUNNER, ES_ATTACK, ES_CHARGE, ES_FALL, ES_LEAP, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_STAGGER,
   ES_THROW, ES_VENT, FALL_CRAWL,
 } from '../../shared/protocol';
 import { Rng } from '../../shared/rng';
@@ -15,6 +15,9 @@ import { BoneDecals, GoreMeshes, LimbPieces, W_GASH, W_HOLE, W_SOAK, W_WOUND, pr
 import type { Materials } from './materials';
 import { Ragdoll, joint, partLayout, resetPose, rigFromClone, type JointName, type PartLayout, type Rig, type RigDims } from './rig';
 import { CreatureCoats } from './coats';
+
+/** statuses of the experimental line that have particles of their own */
+const STATUS_MASK = EF_BURN | EF_ACID | (2 << EF_ACID_SHIFT) | EF_GAS | EF_STUN;
 import { MarkOutlines } from './outline';
 import { danceClip, poseDance } from './dance';
 import { buildZombie, type ZombieSpec } from './zombieModel';
@@ -88,6 +91,8 @@ export class EnemyViews {
   readonly marks = new MarkOutlines();
   /** paint and stun-gun shells of the scrap line */
   readonly coats = new CreatureCoats();
+  /** particles of the experimental line's statuses (burning, corroding, choking, stunned): Game hooks LabFx in */
+  statusFx: ((flags: number, pos: THREE.Vector3, height: number, dt: number) => void) | null = null;
   private coatTime = 0;
   private splatBudget = 0;
   onGrowl: ((v: { id: number; type: number; x: number; y: number; z: number }) => void) | null = null;
@@ -329,6 +334,7 @@ export class EnemyViews {
         const p = v.root.position;
         this.fx.sparks(p.x + (Math.random() - 0.5) * 0.5, p.y + 0.4 + Math.random() * 1.2, p.z + (Math.random() - 0.5) * 0.5, 2 + Math.floor(Math.random() * 3), [0.45, 0.7, 1.4], 3.5);
       }
+      if ((v.flags & STATUS_MASK) !== 0 && v.root.visible && this.statusFx) this.statusFx(v.flags, v.root.position, ENEMY_DEFS[v.type].height, dt);
       // fresh paint drips off
       if ((v.flags & EF_PAINT) !== 0 && v.root.visible && Math.random() < dt * 4) {
         const c = new THREE.Color(PAINT_COLORS[(v.flags >> EF_PAINT_SHIFT) & 3]);

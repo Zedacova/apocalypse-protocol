@@ -137,7 +137,7 @@ export function scrapTrail(fx: Effects, kind: string, x: number, y: number, z: n
 
 // ----------------------------------------------------------------------------------------------- stuck items, paint decals, clouds
 interface Stuck { i: number; life: number; max: number; m: THREE.Matrix4 }
-class StuckPool {
+export class StuckPool {
   readonly mesh: THREE.InstancedMesh;
   private items: Stuck[] = [];
   private next = 0;
@@ -387,10 +387,11 @@ export class ScrapFx {
   }
 
   // ------------------------------------------------------------------------------------------- paint clouds
-  /** The snapshot's paint clouds: [id, x, y, z, radius, ttl, colour]. */
+  /** The snapshot's paint clouds: [id, x, y, z, radius, ttl, colour, kind] (kind 0 only). */
   syncClouds(list: number[][] | undefined) {
     for (const c of this.clouds.values()) c.seen = false;
-    for (const [id, x, y, z, r, ttl, col] of list ?? []) {
+    for (const [id, x, y, z, r, ttl, col, kind] of list ?? []) {
+      if (kind) continue; // gas clouds and acid puddles are the experimental line's (labFx)
       let c = this.clouds.get(id);
       // pigment dust, not light: the sprites are unlit, so the colour is kept dim enough to read as matter in the dark
       if (!c) { c = { x, y, z, r, ttl, c: new THREE.Color(PAINT_COLORS[col & 3]).multiplyScalar(0.55), seen: true }; this.clouds.set(id, c); this.onCloud?.(x, y, z); this.burst(c); }

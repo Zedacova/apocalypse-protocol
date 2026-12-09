@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { POWERUP_KINDS, PROJ_KINDS } from '../../shared/protocol';
 import { buildScrapProj, scrapTrail } from './scrapFx';
+import { type ProjTick, buildLabProj, labTrail } from './labFx';
 
 /** tumble rate (rad/s) of the scrap line's loose projectiles */
 const SCRAP_SPIN: Record<string, number> = { junk: 14, stone: 10, coconut: 6, paint: 0 };
+/** the experimental line's projectiles (own motion and trails, labFx) */
+const LAB_TRAIL = new Set(['acid', 'gas', 'ricochet', 'saw']);
 import type { Effects } from './effects';
 import type { DynLight } from './LightPool';
 import type { Materials } from './materials';
@@ -16,7 +19,9 @@ export class Pickups {
   readonly group = new THREE.Group();
   readonly lights: DynLight[] = [];
   private power = new Map<number, { g: THREE.Group; light: DynLight; kind: string; born: number }>();
-  private proj = new Map<number, { g: THREE.Object3D; kind: string; light: DynLight | null; px: number; py: number; pz: number; tx: number; ty: number; tz: number; aligned: boolean; variant: number }>();
+  private proj = new Map<number, { g: THREE.Object3D; kind: string; light: DynLight | null; px: number; py: number; pz: number; tx: number; ty: number; tz: number; aligned: boolean; variant: number; dx: number; dz: number }>();
+  /** a projectile left the snapshot (where it was, the way it was heading): blades and canisters stay behind */
+  onGone: ((kind: string, x: number, y: number, z: number, dx: number, dz: number) => void) | null = null;
   private time = 0;
   private glowMat: (c: number) => THREE.MeshBasicMaterial;
   private aim = new THREE.Vector3();
@@ -114,7 +119,7 @@ export class Pickups {
   }
 
   private buildProj(kind: string, variant = 0, id = 0): { g: THREE.Object3D; light: DynLight | null; aligned?: boolean } {
-    const scrap = buildScrapProj(kind, variant, id);
+    const scrap = buildScrapProj(kind, variant, id) ?? buildLabProj(kind, variant, id);
     if (scrap) return { g: scrap.g, aligned: scrap.aligned, light: scrap.light ? { x: 0, y: 0, z: 0, color: new THREE.Color(scrap.light.color), intensity: scrap.light.intensity, range: scrap.light.range } : null };
     if (kind === 'plasma') {
       const g = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8), this.glowMat(0x46ff9a));
@@ -206,13 +211,17 @@ export class Pickups {
         const b = this.buildProj(kind, variant ?? 0, id);
         b.g.position.set(x, y, z);
         this.group.add(b.g);
-        v = { g: b.g, kind, light: b.light, px: x, py: y, pz: z, tx: x, ty: y, tz: z, aligned: !!b.aligned, variant: variant ?? 0 };
+        v = { g: b.g, kind, light: b.light, px: x, py: y, pz: z, tx: x, ty: y, tz: z, aligned: !!b.aligned, variant: variant ?? 0, dx: 0, dz: 0 };
         this.proj.set(id, v);
       }
       v.px = v.g.position.x; v.py = v.g.position.y; v.pz = v.g.position.z;
+      if (Math.hypot(x - v.tx, z - v.tz) > 1e-3) { v.dx = x - v.tx; v.dz = z - v.tz; }
       v.tx = x; v.ty = y; v.tz = z;
     }
-    for (const [id, v] of this.proj) if (!seenQ.has(id)) { v.g.removeFromParent(); this.proj.delete(id); }
+    for (const [id, v] of this.proj) if (!seenQ.has(id)) {
+      v.g.removeFromParent(); this.proj.delete(id);
+      this.onGone?.(v.kind, v.tx, v.ty, v.tz, v.dx, v.dz);
+    }
   }
 
   update(dt: number) {
@@ -243,6 +252,16 @@ export class Pickups {
         const back = new THREE.Vector3(0, 0, 0.42).applyQuaternion(v.g.quaternion);
         this.fx.alpha.spawn({ x: p.x + back.x, y: p.y + back.y, z: p.z + back.z, vx: (Math.random() - 0.5) * 0.4, vy: 0.3, vz: (Math.random() - 0.5) * 0.4, max: 1.4 + Math.random() * 0.8, size: 0.18, grow: 1.4, r: 0.42, g: 0.4, b: 0.38, a: 0.45, drag: 1.5 });
         if (Math.random() < 0.6) this.fx.add.spawn({ x: p.x + back.x, y: p.y + back.y, z: p.z + back.z, max: 0.12, size: 0.14, grow: -0.5, r: 1.6, g: 0.8, b: 0.3, a: 1 });
+        continue;
+      }
+      const tick = v.g.userData.tick as ProjTick | undefined;
+      if (tick || LAB_TRAIL.has(v.kind)) {
+        // the experimental line: aligned globs, tumbling canisters, spinning blades, glowing spheres
+        const dx = v.tx - v.px, dy = v.ty - v.py, dz = v.tz - v.pz, L = Math.hypot(dx, dy, dz);
+        if (v.aligned && L > 1e-3) { this.aim.set(p.x - dx, p.y - dy, p.z - dz); v.g.lookAt(this.aim); }
+        tick?.(v.g, dt);
+        if (v.light) { v.light.x = p.x; v.light.y = p.y; v.light.z = p.z; v.light.intensity = 2 + Math.random(); this.lights.push(v.light); }
+        if (L > 1e-4) labTrail(this.fx, v.kind, p.x, p.y, p.z, -dx / L, -dy / L, -dz / L, dt);
         continue;
       }
       if (v.aligned || SCRAP_SPIN[v.kind] !== undefined) {

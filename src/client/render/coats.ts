@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { EF_PAINT, EF_PAINT_SHIFT, EF_SHOCK, PAINT_COLORS } from '../../shared/protocol';
+import { EF_ACID, EF_ACID_SHIFT, EF_BURN, EF_PAINT, EF_PAINT_SHIFT, EF_SHOCK, PAINT_COLORS } from '../../shared/protocol';
 
 /**
  * What the scrap line leaves on a creature, drawn as a thin shell over its body parts (the same twin-mesh
@@ -8,7 +8,12 @@ import { EF_PAINT, EF_PAINT_SHIFT, EF_SHOCK, PAINT_COLORS } from '../../shared/p
  *
  *   paint  — splotches of the capsule's colour, blotchy and wet, fixed to the body (object-space noise), with
  *            runs dripping down;
- *   shock  — a flickering blue sheen crawling over the skin while the stun gun's charge slows it down.
+ *   shock  — a flickering blue sheen crawling over the skin while the stun gun's charge slows it down;
+ *   acid   — the experimental sprayer's sludge: a glossy yellow-green coat that bubbles and creeps down the body
+ *            and eats in as it stays on, four stages: wet patches, then raw pits opening under it with a glowing
+ *            rim, spreading until most of the creature is eaten through; once the coat is gone the scars stay;
+ *   burn   — the incinerator's fire: tongues of flame crawling up the body (world-space noise rising), brighter
+ *            at the silhouette, a few patches at a time.
  *
  * One material per paint colour plus one for the shock: a handful of draw calls at most, and only for the
  * creatures carrying it.
@@ -52,6 +57,93 @@ function paintMaterial(color: number): THREE.MeshStandardMaterial {
   return m;
 }
 
+/** shared clock of the animated coats (acid bubbling and creeping) */
+const COAT_TIME = { value: 0 };
+
+/**
+ * Corrosion, stage `level` (0..3); `wet` while the coat is still on (glossy, bubbling, running), dry scars after.
+ * Lit, like the paint: it is matter on the body, only its eaten rims glow.
+ */
+function acidMaterial(level: number, wet: boolean): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: wet ? 0.22 : 0.85, metalness: 0, flatShading: true,
+    emissive: new THREE.Color(0x8fd60a), emissiveIntensity: wet ? 1 : 0.55,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = COAT_TIME;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vObjP; varying vec3 vWP;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vObjP = position;
+        vWP = (modelMatrix * vec4(position, 1.0)).xyz;
+        float sc = max(length(modelMatrix[0].xyz), 1e-3);
+        transformed += normal * 0.007 * smoothstep(0.02, 0.2, sc) / sc;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform float uTime; varying vec3 vObjP; varying vec3 vWP;\n${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float L = ${level.toFixed(1)};
+        float s = n3(vObjP * 5.0) * 0.6 + n3(vObjP * 14.0) * 0.4;
+        // the coat spreads with the stage; drips creep down the body while it is wet
+        float cover = 0.6 - 0.07 * L;
+        float coat = smoothstep(cover, cover + 0.04, s);
+        ${wet ? 'float run = n3(vec3(vWP.x * 24.0, vWP.y * 2.6 + uTime * 0.25, vWP.z * 24.0)); coat += smoothstep(0.74, 0.8, run) * 0.8;' : 'coat *= 0.0;'}
+        // eaten through where it sat thickest: raw dark pits, wider and more of them at every stage
+        float pitT = 0.9 - 0.085 * L;
+        float pit = smoothstep(pitT, pitT + 0.03, s + 0.07 * n3(vObjP * 38.0));
+        if (coat + pit < 0.5) discard;
+        float rim = pit * (1.0 - pit) * 4.0 + smoothstep(pitT - 0.05, pitT, s) * (1.0 - pit) * 0.6;
+        // eaten down to the bone in the deepest pits, once it has had time to work
+        float bone = L >= 2.0 ? smoothstep(pitT + 0.07, pitT + 0.1, s + 0.05 * n3(vObjP * 50.0)) : 0.0;
+        ${wet ? 'float bub = smoothstep(0.8, 0.88, n3(vObjP * 32.0 + vec3(0.0, uTime * 1.7, uTime * 0.6)));' : 'float bub = 0.0;'}
+        // a toxic yellow-lime film, not the skin's green: it has to read as something on the creature
+        vec3 slime = vec3(0.86, 0.95, 0.1) * (0.7 + 0.4 * s);
+        vec3 raw = mix(vec3(0.16, 0.05, 0.035), vec3(0.05, 0.03, 0.02), smoothstep(0.0, 1.0, s - pitT));
+        diffuseColor.rgb = mix(mix(slime, raw, pit), vec3(0.78, 0.72, 0.6), bone) + bub * 0.35;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        // only the slime's thin film and the eaten rims glow, faintly; the pits are dark
+        totalEmissiveRadiance *= (rim * 1.2 + bub * 0.7 + (1.0 - pit) * ${wet ? '0.22' : '0.0'}) * (1.0 - bone);`);
+  };
+  m.customProgramCacheKey = () => `lab-acid-coat-${level}-${wet ? 1 : 0}`;
+  return m;
+}
+
+/** Fire: tongues of flame rising through world space over the body, brighter at the silhouette, additive. */
+function burnMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: COAT_TIME },
+    vertexShader: /* glsl */ `
+      uniform float uTime; varying vec3 vObj; varying vec3 vWP; varying vec3 vN;
+      ${NOISE}
+      void main() {
+        vObj = position; vN = normalize(normalMatrix * normal);
+        float gate = smoothstep(0.02, 0.2, length(modelMatrix[0].xyz));
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        // the flames stand off the skin and lick upwards
+        float lick = n3(vec3(w.x * 5.0, w.y * 3.0 - uTime * 5.0, w.z * 5.0));
+        w.xyz += normalize(mat3(modelMatrix) * normal) * (0.025 + 0.05 * lick) * gate + vec3(0.0, 0.06 * lick * gate, 0.0);
+        vWP = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uTime; varying vec3 vObj; varying vec3 vWP; varying vec3 vN;
+      ${NOISE}
+      void main() {
+        // tall tongues: the noise is stretched up and scrolls up, a finer layer tears their edges
+        vec3 q = vec3(vWP.x * 7.0, vWP.y * 2.4 - uTime * 5.0, vWP.z * 7.0);
+        float n = n3(q) * 0.65 + n3(q * 2.3 + 3.0) * 0.35;
+        float tongue = smoothstep(0.4, 0.68, n);
+        float f = pow(1.0 - clamp(abs(vN.z), 0.0, 1.0), 1.5);
+        // a few patches blaze at a time, the rest burns lower
+        float zone = 0.45 + 0.55 * smoothstep(0.35, 0.6, n3(vObj * 2.5 + vec3(0.0, -uTime * 0.9, 0.0)));
+        float a = tongue * (0.5 + 0.5 * f) * zone * 0.8;
+        vec3 c = mix(vec3(1.45, 0.3, 0.03), vec3(1.9, 1.05, 0.32), tongue * tongue);
+        gl_FragColor = vec4(c * a, 1.0);
+      }`,
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false,
+  });
+}
+
 function shockMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 } },
@@ -92,10 +184,17 @@ export class CreatureCoats {
   /** id → paint coat (kind = colour index) / shock coat */
   private painted = new Map<number, Coat>();
   private shocked = new Map<number, Coat>();
+  /** acid coats / scars (kind = stage + 4 while wet), burning */
+  private acid = new Map<number, Coat>();
+  private burning = new Map<number, Coat>();
+  private acidMats: THREE.Material[] = [];
+  private burn = burnMaterial();
 
   constructor() { this.group.name = 'creature-coats'; }
 
-  tick(time: number) { this.shock.uniforms.uTime.value = time; }
+  tick(time: number) { this.shock.uniforms.uTime.value = time; COAT_TIME.value = time; }
+
+  private acidMat(kind: number) { return (this.acidMats[kind] ??= acidMaterial(kind & 3, kind >= 4)); }
 
   /** Call once per frame per creature, after its world matrices are current. */
   update(id: number, meshes: THREE.Mesh[], root: THREE.Object3D, flags: number) {
@@ -103,13 +202,20 @@ export class CreatureCoats {
     this.sync(this.painted, id, meshes, root, paint, paint >= 0 ? this.paint[paint] : null);
     const shock = (flags & EF_SHOCK) !== 0 ? 0 : -1;
     this.sync(this.shocked, id, meshes, root, shock, shock >= 0 ? this.shock : null);
+    const stage = (flags >> EF_ACID_SHIFT) & 3, wet = (flags & EF_ACID) !== 0;
+    const acid = wet ? 4 + stage : stage > 0 ? stage : -1;
+    this.sync(this.acid, id, meshes, root, acid, acid >= 0 ? this.acidMat(acid) : null, 14);
+    const burn = (flags & EF_BURN) !== 0 ? 0 : -1;
+    this.sync(this.burning, id, meshes, root, burn, burn >= 0 ? this.burn : null, 12);
   }
 
-  private sync(map: Map<number, Coat>, id: number, meshes: THREE.Mesh[], root: THREE.Object3D, kind: number, mat: THREE.Material | null) {
+  /** `cap`: most creatures carrying this coat at once (the rest still get their particles) */
+  private sync(map: Map<number, Coat>, id: number, meshes: THREE.Mesh[], root: THREE.Object3D, kind: number, mat: THREE.Material | null, cap = 64) {
     let c = map.get(id);
     if (c && c.kind !== kind) { this.drop(map, id); c = undefined; }
     if (!mat) return;
     if (!c) {
+      if (map.size >= cap) return;
       c = { kind, pairs: [] };
       for (const src of coatParts(meshes)) {
         const twin = new THREE.Mesh(src.geometry, mat);
@@ -138,9 +244,9 @@ export class CreatureCoats {
   }
 
   /** a creature view went away */
-  remove(id: number) { this.drop(this.painted, id); this.drop(this.shocked, id); }
-  clear() { for (const id of [...this.painted.keys(), ...this.shocked.keys()]) this.remove(id); }
-  get count() { return this.painted.size + this.shocked.size; }
+  remove(id: number) { this.drop(this.painted, id); this.drop(this.shocked, id); this.drop(this.acid, id); this.drop(this.burning, id); }
+  clear() { for (const id of [...this.painted.keys(), ...this.shocked.keys(), ...this.acid.keys(), ...this.burning.keys()]) this.remove(id); }
+  get count() { return this.painted.size + this.shocked.size + this.acid.size + this.burning.size; }
 }
 
 /**

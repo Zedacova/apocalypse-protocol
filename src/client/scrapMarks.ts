@@ -58,4 +58,33 @@ export const SCRAP_MARKS: Record<string, ScrapMarks> = {
   doublebarrel: {
     reload: (empty) => [[0.07, 'leverOpen'], [0.16, 'breechOpen'], [0.24, 'case'], ...(empty ? [[0.27, 'case']] as Marks : []), [0.42, 'grab'], [0.58, 'shellIn'], ...(empty ? [[0.64, 'shellIn']] as Marks : []), [0.76, 'breechClose'], [0.86, 'hammerCock'], ...(empty ? [[0.93, 'hammerCock']] as Marks : [])],
   },
+  // ---- experimental line (uncommons): render/labModels.ts animates to these
+  acid: {
+    reload: () => [[0.08, 'latch'], [0.2, 'tankOut'], [0.4, 'grab'], [0.54, 'tankIn'], [0.66, 'latch'], [0.8, 'pumpBack'], [0.85, 'pumpFwd'], [0.89, 'pumpBack'], [0.94, 'pumpFwd'], [0.97, 'hiss']],
+  },
+  nailgun: {
+    reload: () => [[0.1, 'lidOpen'], [0.24, 'coilOut'], [0.46, 'grab'], [0.6, 'coilIn'], [0.8, 'lidClose'], [0.9, 'motor']],
+  },
+  incinerator: {
+    reload: () => [[0.1, 'valve'], [0.24, 'strap'], [0.3, 'cylOut'], [0.44, 'grab'], [0.52, 'cylIn'], [0.57, 'strap'], [0.68, 'valve'], [0.74, 'gasFlow'], [0.86, 'toggle'], [0.89, 'ignite']],
+  },
+  railgun: {
+    reload: () => [[0.14, 'magOut'], [0.44, 'grab'], [0.58, 'magIn'], [0.62, 'magSlap'], [0.8, 'breaker'], [0.86, 'charge']],
+  },
+  gaslauncher: {
+    cycle: 0.45, cycleMarks: [[0.15, 'index'], [0.66, 'indexLock']],
+    reload: (empty, rounds) => {
+      const n = Math.max(1, Math.min(4, empty ? 4 : rounds));
+      return [[0.08, 'gateOpen'], ...marksLoop(0.14, 0.72, n, 'grab', 'canIn', 0.82), [0.78, 'gateClose'], [0.88, 'pumpBack'], [0.92, 'pumpFwd'], [0.96, 'hiss']];
+    },
+  },
+  ricochet: {
+    reload: () => [[0.1, 'capOpen'], ...marksLoop(0.16, 0.7, 2, 'grab', 'pour', 0.7), [0.78, 'capClose'], [0.88, 'spinUp']],
+  },
+  sonic: {
+    reload: () => [[0.14, 'magOut'], [0.44, 'grab'], [0.58, 'magIn'], [0.62, 'magSlap'], [0.78, 'dial'], [0.84, 'dial'], [0.9, 'hum']],
+  },
+  sawlauncher: {
+    reload: (empty) => [[0.14, 'cartOut'], [0.44, 'grab'], [0.58, 'cartIn'], [0.64, 'cartSeat'], ...(empty ? [[0.82, 'bladeDrop']] as Marks : []), [0.88, 'motorRev']],
+  },
 };

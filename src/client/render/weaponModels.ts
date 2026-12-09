@@ -11,6 +11,7 @@ import { deadwood, ferryman, trench, vanguard } from './shotgunModels';
 import { ak47, garrison, parafal, scar, talon } from './rifleModels';
 import { frontier, goldcrest, pilgrim } from './repeaterModels';
 import { hush, tempest, thompson, viper } from './smgModels';
+import { acid, gaslauncher, incinerator, nailgun, railgun, ricochet, sawlauncher, sonic } from './labModels';
 import { bottlerocket, coconut, dartgun, doublebarrel, harpoon, junk, nailer, paint, pipecannon, scraprevolver, shock, sling } from './scrapModels';
 export { camoTime } from './gunMaterials';
 
@@ -49,6 +50,11 @@ export interface ScrapCtx {
   ads: number;
   /** draw / holster 0..1 (1 = settled in the hands) */
   draw: number;
+  /** experimental line: trigger held, coil charge 0..1, barrel spin 0..1, a continuous stream running */
+  held: boolean;
+  charge: number;
+  spin: number;
+  stream: boolean;
 }
 /** The pose a scrap choreography returns: gun offset, where each hand goes, what the hands hold. */
 export interface ScrapPose {
@@ -1148,6 +1154,14 @@ function construct(id: string, tier: number, low = false): WeaponModel {
     case 'paint': o = paint(k); break;
     case 'scraprevolver': o = scraprevolver(k); break;
     case 'doublebarrel': o = doublebarrel(k); break;
+    case 'acid': o = acid(k); break;
+    case 'nailgun': o = nailgun(k); break;
+    case 'incinerator': o = incinerator(k); break;
+    case 'railgun': o = railgun(k); break;
+    case 'gaslauncher': o = gaslauncher(k); break;
+    case 'ricochet': o = ricochet(k); break;
+    case 'sonic': o = sonic(k); break;
+    case 'sawlauncher': o = sawlauncher(k); break;
     default: o = ranger(k);
   }
   const glow = o.glow ?? [];

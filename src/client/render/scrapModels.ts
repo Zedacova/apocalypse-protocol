@@ -19,41 +19,41 @@ import {
  */
 
 // ------------------------------------------------------------------------------- timing helpers
-const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
-const seg = (t: number, a: number, b: number) => clamp01((t - a) / (b - a));
-const ease = (x: number) => x * x * (3 - 2 * x);
-const bell = (t: number, a: number, b: number) => (t <= a || t >= b ? 0 : Math.sin(((t - a) / (b - a)) * Math.PI));
-const hold = (t: number, a: number, b: number, c: number, d: number) => ease(seg(t, a, b)) * (1 - ease(seg(t, c, d)));
+export const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+export const seg = (t: number, a: number, b: number) => clamp01((t - a) / (b - a));
+export const ease = (x: number) => x * x * (3 - 2 * x);
+export const bell = (t: number, a: number, b: number) => (t <= a || t >= b ? 0 : Math.sin(((t - a) / (b - a)) * Math.PI));
+export const hold = (t: number, a: number, b: number, c: number, d: number) => ease(seg(t, a, b)) * (1 - ease(seg(t, c, d)));
 /** Gun brought up and canted for a reload (eased in / out over the whole reload). */
-function present(o: ScrapPose, t: number, px: number, py: number, pz: number, rx: number, ry: number, rz: number) {
+export function present(o: ScrapPose, t: number, px: number, py: number, pz: number, rx: number, ry: number, rz: number) {
   const k = hold(t, 0, 0.14, 0.86, 1) + bell(t, 0.08, 0.3) * 0.06;
   o.p[0] += px * k; o.p[1] += py * k; o.p[2] += pz * k; o.r[0] += rx * k; o.r[1] += ry * k; o.r[2] += rz * k;
 }
 /** One-by-one loading loop: phase 0..1 of round `i` of `n` over [t0, t1]. */
-function loopPhase(t: number, t0: number, t1: number, n: number) {
+export function loopPhase(t: number, t0: number, t1: number, n: number) {
   const u = seg(t, t0, t1) * n;
   const i = Math.min(n - 1, Math.floor(u));
   return { i, ph: u >= n ? 1 : u - i, on: t > t0 && t < t1 };
 }
 const Q = new THREE.Quaternion();
 const ZA = new THREE.Vector3(0, 0, 1);
-const TV = new THREE.Vector3();
+export const TV = new THREE.Vector3();
 /** Points a unit-length (+Z) part from where it sits to `to` (weapon space), stretching it. */
-function stretch(part: THREE.Object3D, to: THREE.Vector3, thin = 1, base = 1) {
+export function stretch(part: THREE.Object3D, to: THREE.Vector3, thin = 1, base = 1) {
   TV.copy(to).sub(part.position);
   const len = Math.max(1e-4, TV.length());
   part.quaternion.copy(Q.setFromUnitVectors(ZA, TV.divideScalar(len)));
   part.scale.set(thin, thin, len / base);
 }
 /** Coil spring along Z from z0 to z1 (wire `w`, coil radius `r`, `turns`). */
-function coil(r: number, w: number, z0: number, z1: number, turns: number, y = 0, x = 0) {
+export function coil(r: number, w: number, z0: number, z1: number, turns: number, y = 0, x = 0) {
   const pts: THREE.Vector3[] = [];
   const n = Math.round(turns * 14);
   for (let i = 0; i <= n; i++) { const u = i / n, a = u * turns * Math.PI * 2; pts.push(V(x + Math.cos(a) * r, y + Math.sin(a) * r, z0 + (z1 - z0) * u)); }
   return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n * 2, w, 6, false);
 }
 /** A Y-axis cylinder (grips, posts) tilted by `rake` about X (top forward for a positive rake). */
-const upright = (r: number, h: number, x: number, y: number, z: number, rake = 0, seg = 14, r2 = r) =>
+export const upright = (r: number, h: number, x: number, y: number, z: number, rake = 0, seg = 14, r2 = r) =>
   new THREE.CylinderGeometry(r2, r, h, seg).rotateX(-rake).translate(x, y, z);
 /** Tape turns round an upright (raked) handle centred at (x, y, z). */
 function tapeUpright(k: K, fin: string, r: number, h: number, x: number, y: number, z: number, rake = 0, width = 0.012) {
@@ -87,14 +87,14 @@ function nutGeo(k: K, r: number, x: number, y: number, z: number, into?: THREE.O
   }
 }
 /** Inspection sway (turned to one flank, then the other) for guns that do not choreograph their own. */
-function inspectSway(o: ScrapPose, t: number, heavy = 1) {
+export function inspectSway(o: ScrapPose, t: number, heavy = 1) {
   const a = hold(t, 0.02, 0.18, 0.4, 0.55), b = hold(t, 0.45, 0.6, 0.85, 1);
   o.r[1] += (-0.62 * a + 0.45 * b) * heavy; o.r[2] += (0.28 * a - 0.42 * b) * heavy; o.r[0] += 0.1 * (a + b);
   o.p[0] -= 0.045 * (a + b) * heavy; o.p[1] += 0.04 * (a + b); o.p[2] += 0.04 * (a + b);
 }
 
 // ---------------------------------------------------------------------------------- finishes
-function finishes(k: K) {
+export function finishes(k: K) {
   k.define('rust', 'scrap:rust', { color: 0x5e3622, metalness: 0.5, roughness: 0.86, wearColor: 0x9a7356, wear: 0.65, grime: 0.8, scratches: 0.3, grain: 1, scale: 9 });
   k.define('rustDark', 'scrap:rustDark', { color: 0x3a2a22, metalness: 0.6, roughness: 0.78, wearColor: 0x8c5a3a, wear: 0.7, grime: 0.7, scratches: 0.4, grain: 1, scale: 11 });
   k.define('galv', 'scrap:galv', { color: 0x7d8286, metalness: 0.85, roughness: 0.5, wearColor: 0xb4b8bb, wear: 0.4, grime: 0.6, scratches: 0.5, grain: 0.9, scale: 12 });
@@ -109,7 +109,7 @@ function finishes(k: K) {
 
 // ------------------------------------------------------------------------------ build helpers
 /** Weld bead: overlapping flattened blobs laid along a seam from a to b. */
-function weld(k: K, a: THREE.Vector3, b: THREE.Vector3, r = 0.0032, fin = 'weld') {
+export function weld(k: K, a: THREE.Vector3, b: THREE.Vector3, r = 0.0032, fin = 'weld') {
   const n = Math.max(3, Math.round(a.distanceTo(b) / (r * 1.1)));
   const geos: THREE.BufferGeometry[] = [];
   for (let i = 0; i <= n; i++) {
@@ -120,7 +120,7 @@ function weld(k: K, a: THREE.Vector3, b: THREE.Vector3, r = 0.0032, fin = 'weld'
   k.add(fin, geos);
 }
 /** Weld ring around a pipe joint (bead running round the pipe at z). */
-function weldRing(k: K, r: number, y: number, z: number, x = 0, bead = 0.003) {
+export function weldRing(k: K, r: number, y: number, z: number, x = 0, bead = 0.003) {
   const geos: THREE.BufferGeometry[] = [];
   const n = Math.round((Math.PI * 2 * r) / (bead * 1.15));
   for (let i = 0; i < n; i++) {
@@ -131,7 +131,7 @@ function weldRing(k: K, r: number, y: number, z: number, x = 0, bead = 0.003) {
   k.add('weld', geos);
 }
 /** Tape wrapped turn by turn round a tube along Z (each turn a slightly proud, overlapping band). */
-function tapeWrap(k: K, fin: string, r: number, z0: number, z1: number, y: number, x = 0, width = 0.012, into?: THREE.Object3D) {
+export function tapeWrap(k: K, fin: string, r: number, z0: number, z1: number, y: number, x = 0, width = 0.012, into?: THREE.Object3D) {
   const n = Math.max(1, Math.round(Math.abs(z1 - z0) / (width * 0.8)));
   for (let i = 0; i < n; i++) {
     const za = z0 + ((z1 - z0) * i) / n, zb = za + (z1 - z0) / n * 1.15;
@@ -142,7 +142,7 @@ function tapeWrap(k: K, fin: string, r: number, z0: number, z1: number, y: numbe
   k.add(fin, box(0.0008, 0.012, 0.016, x + r + 0.0012, y - 0.004, z1 - 0.004, 0.0003).rotateZ(0.1), into);
 }
 /** Rope binding: thick turns round a tube along Z. */
-function ropeWrap(k: K, r: number, z0: number, z1: number, y: number, x = 0, cord = 0.0032) {
+export function ropeWrap(k: K, r: number, z0: number, z1: number, y: number, x = 0, cord = 0.0032) {
   const n = Math.max(2, Math.round(Math.abs(z1 - z0) / (cord * 2.05)));
   const geos: THREE.BufferGeometry[] = [];
   for (let i = 0; i < n; i++) {
@@ -152,24 +152,24 @@ function ropeWrap(k: K, r: number, z0: number, z1: number, y: number, x = 0, cor
   k.add('rope', geos);
 }
 /** Hose clamp: steel band with its worm-screw housing. */
-function hoseClamp(k: K, r: number, y: number, z: number, x = 0, screwSide = 1) {
+export function hoseClamp(k: K, r: number, y: number, z: number, x = 0, screwSide = 1) {
   k.add('galv', hollow(r + 0.0012, r, z - 0.0045, z + 0.0045, y, x, 22));
   k.add('galv', box(0.008, 0.007, 0.011, x + screwSide * (r + 0.003), y + 0.002, z, 0.001));
   k.add('galv', rod(0.0022, z - 0.006, z + 0.006, y + 0.006, x + screwSide * (r + 0.004), 8));
 }
 /** Hex nut / bolt head on a face, its axis along X (s = side) or Z. */
-function hexNut(k: K, fin: string, x: number, y: number, z: number, r: number, h: number, axis: 'x' | 'z' | 'y' = 'x') {
+export function hexNut(k: K, fin: string, x: number, y: number, z: number, r: number, h: number, axis: 'x' | 'z' | 'y' = 'x') {
   const g = section(ngon(0, 0, r, 6, Math.PI / 6), -h / 2, h / 2, { holes: [ngon(0, 0, r * 0.45, 10)], bevel: 0.0004 });
   if (axis === 'x') g.rotateY(Math.PI / 2);
   else if (axis === 'y') g.rotateX(Math.PI / 2);
   k.add(fin, g.translate(x, y, z));
 }
 /** A sphere (stones, balls, paint pods, coconuts). */
-const ball = (r: number, x: number, y: number, z: number, ws = 12, hs = 9) => new THREE.SphereGeometry(r, ws, hs).translate(x, y, z);
+export const ball = (r: number, x: number, y: number, z: number, ws = 12, hs = 9) => new THREE.SphereGeometry(r, ws, hs).translate(x, y, z);
 /** Unit-length band along +Z from its part origin (stretched each frame toward its anchor). */
 const unitBand = (r: number, origin: THREE.Vector3) => rod(r, origin.z, origin.z + 1, origin.y, origin.x, 8);
 /** Small gauge: bezel, dial face, needle part (rotates about the dial axis, +Z facing back toward the eye). */
-function gauge(k: K, x: number, y: number, z: number, r: number, name: string, facing: 'back' | 'up' = 'back') {
+export function gauge(k: K, x: number, y: number, z: number, r: number, name: string, facing: 'back' | 'up' = 'back') {
   const bez = hollow(r + 0.002, r * 0.86, -0.006, 0.003, 0, 0, 18);
   const face = new THREE.CircleGeometry(r * 0.9, 18).translate(0, 0, 0.0005);
   const needleGeo = box(0.0012, r * 0.8, 0.0008, 0, r * 0.38, 0.0012, 0.0002);
@@ -184,14 +184,14 @@ function gauge(k: K, x: number, y: number, z: number, r: number, name: string, f
 }
 
 /** Pose scratch object reused by the binders. */
-function setL(o: ScrapPose, target: THREE.Vector3 | 'pocket' | null, amt: number, part: THREE.Object3D | null = null, from: 'pocket' | null = null) {
+export function setL(o: ScrapPose, target: THREE.Vector3 | 'pocket' | null, amt: number, part: THREE.Object3D | null = null, from: 'pocket' | null = null) {
   o.left = target; o.leftAmt = amt; o.leftPart = part; o.leftFrom = from;
 }
-function setR(o: ScrapPose, target: THREE.Vector3 | 'pocket' | null, amt: number, part: THREE.Object3D | null = null) {
+export function setR(o: ScrapPose, target: THREE.Vector3 | 'pocket' | null, amt: number, part: THREE.Object3D | null = null) {
   o.right = target; o.rightAmt = amt; o.rightPart = part;
 }
-const vis = (o: THREE.Object3D | null, v: boolean) => { if (o) o.visible = v; };
-const rest = (o: THREE.Object3D) => o.userData.rest as THREE.Vector3;
+export const vis = (o: THREE.Object3D | null, v: boolean) => { if (o) o.visible = v; };
+export const rest = (o: THREE.Object3D) => o.userData.rest as THREE.Vector3;
 
 // =============================================================================== ATIRADOR DE LIXO
 /**

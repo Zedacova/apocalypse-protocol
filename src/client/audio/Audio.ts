@@ -544,6 +544,9 @@ export class Audio {
   cancelOwner(owner: string) { this.sched = this.sched.filter((p) => p.owner !== owner); }
 
   /** Dry fire: hammer, striker or bolt on an empty chamber. */
+  /** Experimental line, called every frame while one is held: trigger, coil charge, drum spin, stream (loops). */
+  labHold(_weapon: string, _held: boolean, _charge: number, _spin: number, _stream: boolean) { /* see labLoops */ }
+
   empty(weapon = '') {
     if (!this.ctx || !this.bank) return;
     const ev = dryEvent(weapon);

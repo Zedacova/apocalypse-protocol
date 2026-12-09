@@ -114,6 +114,9 @@ export class Game {
   private lastFireTime = -10;
   /** consecutive shots of the current automatic burst (progressive recoil, mirrors the server) */
   private sprayN = 0;
+  /** experimental line: coil charge time (-1: not charging), barrel spin 0..1 */
+  private chargeT = -1;
+  private spin = 0;
   private barrelHeat = 0;
   private pendingSlot = -1;
   private pendingSlotT = 0;
@@ -1237,7 +1240,11 @@ export class Game {
       if (this.vm.currentKey === '') this.vm.setWeapon(cur?.id ?? null, cur?.tier ?? 0);
       else this.vm.switchTo(cur?.id ?? null, cur?.tier ?? 0);
     }
-    if (!active || (!alive && !downed)) { this.burstLeft = 0; return; }
+    if (!active || (!alive && !downed)) {
+      this.burstLeft = 0;
+      if (this.chargeT >= 0) { this.chargeT = -1; this.t.send({ t: 'charge', on: false }); }
+      return;
+    }
     const choosing = !!me.choice;
 
     // switching
@@ -1252,6 +1259,7 @@ export class Game {
       this.vm.switchTo(nw.id, nw.tier);
       this.burstLeft = 0;
       this.localMagKey = '';
+      this.chargeT = -1; this.spin = 0;
     }
 
     // inspect
@@ -1280,11 +1288,26 @@ export class Game {
 
     // firing
     const reloading = this.prevRl > 0;
+    // experimental line: hold to charge (magnetic cannon), spin-up (nail gun), a continuous stream (acid, flame)
+    const ready = !this.vm.busy && !this.ctrl.sprinting && !(reloading && !def.shellReload) && mag > 0 && !(downed && def.category !== 'pistol');
+    const held = inp.lmb && ready;
+    this.spin = def.spinup ? (held ? Math.min(1, this.spin + dt / def.spinup.time) : Math.max(0, this.spin - dt / (def.spinup.time * 1.6))) : 0;
+    if (def.charge) {
+      if (held && this.time >= this.nextFire) {
+        if (this.chargeT < 0) { this.chargeT = 0; this.t.send({ t: 'charge', on: true }); }
+        this.chargeT += dt;
+      } else if (this.chargeT >= 0) { this.chargeT = -1; this.t.send({ t: 'charge', on: false }); }
+    } else this.chargeT = -1;
+    const charge = def.charge ? Math.min(1, Math.max(0, this.chargeT) / def.charge.time) : 0;
+    const streaming = !!def.stream && held && this.time - this.lastFireTime < 0.25;
+    this.vm.setTrigger(held, charge, this.spin, streaming);
+    if (def.family === 'lab') audio.labHold(w.id, held, charge, this.spin, streaming);
     let trigger = false;
     if (def.burst) {
       if (inp.firePressed && this.burstLeft <= 0) this.burstLeft = def.burst;
       trigger = this.burstLeft > 0;
-    } else trigger = def.auto ? inp.lmb : inp.firePressed;
+    } else if (def.charge) trigger = this.chargeT >= def.charge.time; // released by itself once the coils are full
+    else trigger = def.auto ? inp.lmb : inp.firePressed;
     if (!trigger) return;
     if (downed && def.category !== 'pistol') return;
     if (this.vm.busy) return;
@@ -1297,8 +1320,11 @@ export class Game {
       else if (inp.firePressed) { audio.empty(w.id); this.vm.dryFire(); }
       return;
     }
-    const interval = fireInterval(def, w.tier) / (1 + 0.1 * (me.up.firerate ?? 0));
+    let interval = fireInterval(def, w.tier) / (1 + 0.1 * (me.up.firerate ?? 0));
+    // the drum turns up to speed: slow first nails, full rate once spun up
+    if (def.spinup) interval /= def.spinup.from + (1 - def.spinup.from) * this.spin;
     this.nextFire = this.time + interval;
+    this.chargeT = -1; // the shot spends the charge (the server drops it too)
     if (def.burst) {
       this.burstLeft--;
       if (this.burstLeft <= 0) this.nextFire = this.time + interval * 3;

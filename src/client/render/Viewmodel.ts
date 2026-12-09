@@ -273,7 +273,7 @@ export class Viewmodel {
   /** scrap line: the weapon's own animator, its pose this frame, time since the last shot / dry pull */
   private scrap: ((c: ScrapCtx, out: ScrapPose) => void) | null = null;
   private scrapPose = newScrapPose();
-  private scrapCtx: ScrapCtx = { dt: 0, time: 0, cycle: -1, reload: -1, empty: false, rounds: 0, inspect: -1, ammo: 1, fire: 99, dry: 99, ads: 0, draw: 1 };
+  private scrapCtx: ScrapCtx = { dt: 0, time: 0, cycle: -1, reload: -1, empty: false, rounds: 0, inspect: -1, ammo: 1, fire: 99, dry: 99, ads: 0, draw: 1, held: false, charge: 0, spin: 0, stream: false };
   private fireAge = 99;
   private dryAge = 99;
   private props: Record<PropKind, THREE.Group> | null = null;
@@ -517,6 +517,12 @@ export class Viewmodel {
   }
 
   /** Trigger pulled on an empty chamber. */
+  /** Trigger state of the experimental guns (held, coil charge, barrel spin, stream), read by their choreography. */
+  setTrigger(held: boolean, charge: number, spin: number, stream: boolean) {
+    const c = this.scrapCtx;
+    c.held = held; c.charge = charge; c.spin = spin; c.stream = stream;
+  }
+
   dryFire() { this.dryT = 0; this.dryAge = 0; this.triggerPull = 0.7; this.rev?.dryFire(); }
 
   /** `rounds`: cartridges going in (single-loading revolvers animate each one). */

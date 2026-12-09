@@ -111,13 +111,13 @@ export class CreatureCoats {
     if (!mat) return;
     if (!c) {
       c = { kind, pairs: [] };
-      for (const src of meshes) {
+      for (const src of coatParts(meshes)) {
         const twin = new THREE.Mesh(src.geometry, mat);
         twin.matrixAutoUpdate = false;
         twin.matrixWorldAutoUpdate = false;
         twin.castShadow = false;
         twin.receiveShadow = false;
-        twin.frustumCulled = false;
+        twin.frustumCulled = src.frustumCulled; // culled with the copied world matrix, like its source
         this.group.add(twin);
         c.pairs.push({ src, twin });
       }
@@ -141,6 +141,22 @@ export class CreatureCoats {
   remove(id: number) { this.drop(this.painted, id); this.drop(this.shocked, id); }
   clear() { for (const id of [...this.painted.keys(), ...this.shocked.keys()]) this.remove(id); }
   get count() { return this.painted.size + this.shocked.size; }
+}
+
+/**
+ * Only the biggest pieces carry a coat (torso, head, upper limbs...): the coat reads the same, and a crowd of
+ * painted / shocked creatures costs a fixed handful of draw calls each instead of one per finger and tooth.
+ */
+const COAT_PARTS = 9;
+const SV = new THREE.Vector3();
+function coatParts(meshes: THREE.Mesh[]): THREE.Mesh[] {
+  if (meshes.length <= COAT_PARTS) return meshes;
+  const size = (m: THREE.Mesh) => {
+    const g = m.geometry;
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    return (g.boundingSphere?.radius ?? 0) * m.getWorldScale(SV).x;
+  };
+  return meshes.map((m) => [size(m), m] as const).sort((a, b) => b[0] - a[0]).slice(0, COAT_PARTS).map((x) => x[1]);
 }
 
 function shown(o: THREE.Object3D, root: THREE.Object3D): boolean {

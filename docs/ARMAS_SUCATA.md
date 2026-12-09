@@ -37,7 +37,8 @@ que as raras, épicas e lendárias.
 | Dupla de Cano | `doublebarrel` | 900 | 2 | 40 × 8 | 2 / 30 | dois tiros, padrão largo e achatado (`spreadAspect 1.7`) |
 
 Cada mapa pendura 6 das 12. Pelo menos 2 delas são vendidas desde a rodada 1 e ficam na sala inicial ou
-perto dela. As demais se espalham pelo mapa, e o quadro de giz da parede mostra a rodada mínima.
+perto dela. As demais se espalham pelo mapa. Nas armas liberadas mais tarde, o quadro de giz da parede
+mostra "RODADA N+".
 
 ### Efeitos especiais (todos decididos na simulação compartilhada)
 
@@ -116,7 +117,10 @@ ao reconectar.
 
 - Os projéteis são malhas pequenas e mescladas.
 - Pregos, dardos e arpões cravados usam um `InstancedMesh` com limite fixo.
-- As nuvens são poucas esferas de partícula (`MAX_CLOUDS`).
-- Os revestimentos de tinta e choque reaproveitam a geometria da criatura com um *shader* simples.
+- As nuvens têm limite de `MAX_CLOUDS = 10`. Cada uma mantém cerca de 13 baforadas vivas, o que limita
+  o *overdraw* em GPUs fracas.
+- Os revestimentos de tinta e choque reaproveitam a geometria da criatura e cobrem só as 9 maiores partes
+  de cada uma (`COAT_PARTS`). Medição em renderizador por software, 800×450: 12 criaturas, 6 com tinta,
+  6 com choque e 6 nuvens somam cerca de 70 chamadas de desenho a mais. Antes do limite eram mais de 400.
 - Nenhum som é sintetizado na hora do tiro: tudo vem do banco pré-renderizado na troca de arma
   (`prepareWeapon`).

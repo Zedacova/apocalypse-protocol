@@ -409,10 +409,10 @@ export class ScrapFx {
     this.nails.update(dt); this.darts.update(dt); this.dartFins.update(dt); this.spears.update(dt);
     // the clouds keep billowing: a few big soft puffs each, thinning as they run out
     for (const c of this.clouds.values()) {
-      const rate = (3 + c.r * 3) * Math.min(1, c.ttl / 1.5);
+      const rate = (2 + c.r * 1.5) * Math.min(1, c.ttl / 1.5); // ~13 live puffs a cloud: overdraw stays cheap on weak GPUs
       if (Math.random() < dt * rate) {
         const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * c.r * 0.75;
-        this.fx.alpha.spawn({ x: c.x + Math.cos(a) * d, y: c.y + (Math.random() - 0.5) * c.r * 0.6, z: c.z + Math.sin(a) * d, vx: (Math.random() - 0.5) * 0.3, vy: 0.05, vz: (Math.random() - 0.5) * 0.3, max: 2.2, size: c.r * 0.5, grow: c.r * 0.35, r: c.c.r, g: c.c.g, b: c.c.b, a: 0.32, drag: 1, spin: (Math.random() - 0.5) * 0.4 });
+        this.fx.alpha.spawn({ x: c.x + Math.cos(a) * d, y: c.y + (Math.random() - 0.5) * c.r * 0.6, z: c.z + Math.sin(a) * d, vx: (Math.random() - 0.5) * 0.3, vy: 0.05, vz: (Math.random() - 0.5) * 0.3, max: 2.2, size: c.r * 0.6, grow: c.r * 0.4, r: c.c.r, g: c.c.g, b: c.c.b, a: 0.32, drag: 1, spin: (Math.random() - 0.5) * 0.4 });
       }
     }
   }

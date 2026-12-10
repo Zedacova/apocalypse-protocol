@@ -599,12 +599,18 @@ function grassMat() {
 export interface PropView {
   group: THREE.Group;
   hide(id: number): THREE.Vector3 | null;
-  /** Shows only the chunks of props within `radius` (m) of the camera. */
-  update(x: number, z: number, radius: number): void;
+  /**
+   * Shows only the chunks of props within `radius` (m) of the camera; the decoration without collision within
+   * `decor`, the small floor clutter within `litter`.
+   */
+  update(x: number, z: number, radius: number, litter?: number, decor?: number): void;
 }
 
 /** Side of a prop chunk, in cells: props are instanced per chunk so whole chunks can be culled. */
 const CHUNK = 16;
+
+/** Small floor clutter (no collision, no gameplay): the first thing a weak machine stops drawing at range. */
+const LITTER = new Set(['papers', 'debris', 'leaves', 'deadgrass', 'puddle', 'glass_shards', 'blood', 'books', 'tray', 'towel', 'ball', 'scorch', 'oil', 'box_small', 'chain_pile', 'drain', 'tire', 'cable_reel', 'chair_fallen', 'locker_door']);
 
 /**
  * Builds instanced meshes for all props of the map, grouped by kind and material, and split into
@@ -622,6 +628,8 @@ export function buildProps(map: MapData, M: Materials): PropView {
     chunks.push(g);
     group.add(g);
   }
+  const litter: THREE.InstancedMesh[][] = chunks.map(() => []);
+  const decor: THREE.InstancedMesh[][] = chunks.map(() => []);
   const byKind = new Map<string, Map<number, number[]>>();
   for (const p of map.props) {
     const ch = Math.min(chh - 1, Math.floor(p.z / CELL / CHUNK)) * cw + Math.min(cw - 1, Math.floor(p.x / CELL / CHUNK));
@@ -675,6 +683,8 @@ export function buildProps(map: MapData, M: Materials): PropView {
         im.computeBoundingSphere();
         meshes.push(im);
         chunks[ch].add(im);
+        if (LITTER.has(kind) && !solid) litter[ch].push(im);
+        else if (!solid) decor[ch].push(im);
       }
     }
   }
@@ -689,14 +699,19 @@ export function buildProps(map: MapData, M: Materials): PropView {
       const p = map.props[id];
       return new THREE.Vector3(p.x, p.y + p.h / 2, p.z);
     },
-    update(x: number, z: number, radius: number) {
+    update(x: number, z: number, radius: number, litterR = radius, decorR = radius) {
       for (let k = 0; k < chunks.length; k++) {
         const g = chunks[k];
         if (!g.children.length) continue;
         // distance from the camera to the chunk's square
         const ccx = ((k % cw) * CHUNK) * CELL + half, ccz = (Math.floor(k / cw) * CHUNK) * CELL + half;
         const dx = Math.max(0, Math.abs(x - ccx) - half), dz = Math.max(0, Math.abs(z - ccz) - half);
-        g.visible = dx * dx + dz * dz < radius * radius;
+        const d2 = dx * dx + dz * dz;
+        g.visible = d2 < radius * radius;
+        if (!g.visible) continue;
+        const showLitter = d2 < litterR * litterR, showDecor = d2 < decorR * decorR;
+        for (const m of litter[k]) m.visible = showLitter;
+        for (const m of decor[k]) m.visible = showDecor;
       }
     },
   };

@@ -12,6 +12,7 @@ import type { Materials } from './materials';
 import { rbox } from './rig';
 import { chalkTex, labelTex, perkSignTex } from './textures';
 import { buildWorldWeapon } from './weaponModels';
+import { bakeStatic } from './bake';
 
 interface DoorView { group: THREE.Group; panel: THREE.Group; open: boolean; t: number; style: number; height: number }
 
@@ -50,7 +51,8 @@ export class Machines {
     const key = id + ':' + tier;
     let g = this.weaponCache.get(key);
     if (!g) {
-      g = buildWorldWeapon(id, this.M, tier).group;
+      // on display the weapon never moves its parts: one mesh per material
+      g = bakeStatic(buildWorldWeapon(id, this.M, tier).group);
       this.weaponCache.set(key, g);
     }
     return g.clone();

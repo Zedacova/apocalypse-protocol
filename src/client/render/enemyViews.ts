@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { GfxProfile } from './gfx';
 import { BARRICADE, aggression } from '../../shared/balance';
 import { Build, PART_COUNT, Part, bodyBuild, enemyDims, SEVER_MASK, bit, legsLost, woundLevel } from '../../shared/body';
 import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
@@ -110,6 +111,12 @@ export class EnemyViews {
   onGrowl: ((v: { id: number; type: number; x: number; y: number; z: number }) => void) | null = null;
   /** a special infected changed state (its tells are heard: inhale, creak, hiss...) */
   onState: ((v: { id: number; type: number; state: number; prev: number; x: number; y: number; z: number }) => void) | null = null;
+
+  /** level of detail from the graphics profile: animation rates by distance, bleeding range, corpses kept */
+  private lod = { near: 30, mid: 60, midHz: 30, farHz: 0, bleed: 40, ragdolls: 14, ragdollLife: 14 };
+  setProfile(P: GfxProfile) {
+    this.lod = { near: P.animNear, mid: P.animMid, midHz: P.animMidHz, farHz: P.animFarHz, bleed: Math.min(40, P.animMid), ragdolls: P.ragdolls, ragdollLife: P.ragdollLife };
+  }
 
   constructor(private M: Materials, private world: World, private fx: Effects, private map: MapData) {
     this.eyeMats = {
@@ -326,14 +333,16 @@ export class EnemyViews {
       v.stateT += dt;
       v.sinceFall += dt;
       v.root.visible = state !== ES_VENT || v.stateT < 0.3;
-      // animation LOD: full rate nearby, half rate at mid range, frozen far away
+      // animation LOD: full rate nearby, a lower rate at mid range, slower or frozen far away (the body always stands
+      // where the server puts it: only how often the limbs are posed changes)
       v.animAcc += dt;
-      if (dist < 30 || (dist < 60 && v.animAcc >= 1 / 30)) { this.animate(v, v.animAcc); v.animAcc = 0; }
+      const L = this.lod;
+      if (dist < L.near || (dist < L.mid ? v.animAcc >= 1 / L.midHz : L.farHz > 0 && v.animAcc >= 1 / L.farHz)) { this.animate(v, v.animAcc); v.animAcc = 0; }
       const det = dist < 22;
       if (det !== v.detailOn) { v.detailOn = det; for (const m of v.meshes) m.castShadow = det; }
       v.shadow.position.set(x, this.world.floorAt(x, z) + 0.02, z);
       v.shadow.visible = v.root.visible;
-      if (dist < 40) this.bleed(v, dt);
+      if (dist < L.bleed) this.bleed(v, dt);
       // ambient growls
       v.growl -= dt;
       if (v.growl <= 0) {
@@ -348,8 +357,9 @@ export class EnemyViews {
     for (let i = this.ragdolls.length - 1; i >= 0; i--) {
       const { r, id } = this.ragdolls[i];
       r.update(dt);
-      if (r.age > 11) r.group.position.y -= dt * 0.25;
-      if (r.age > 14 || (this.ragdolls.length > 14 && i === 0)) { r.dispose(); this.decals.removeOwner(id); this.ragdolls.splice(i, 1); }
+      const life = this.lod.ragdollLife;
+      if (r.age > life - 3) r.group.position.y -= dt * 0.25;
+      if (r.age > life || (this.ragdolls.length > this.lod.ragdolls && i === 0)) { r.dispose(); this.decals.removeOwner(id); this.ragdolls.splice(i, 1); }
     }
     this.pieces.update(dt);
     // wounds follow the bones: world matrices must be current before the decals read them

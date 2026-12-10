@@ -15,6 +15,8 @@ import { WALLBUY_SCRAP_EARLY, WALLBUY_SCRAP_SLOTS } from '../shared/mapgen';
 import type { WeaponPreview } from './render/weaponPreview';
 import { DEFAULT_MAP, MAP_INFO, isMapId, mapIdOf, type MapId } from '../shared/maps';
 import { bindMapCards, mapCards } from './mapPreview';
+import { QUALITY_LABELS } from './render/gfx';
+import { Benchmark, benchModes } from './game/benchmark';
 
 const MAP_KEY = 'ap.map';
 const savedMap = (): MapId => { try { const v = localStorage.getItem(MAP_KEY); return isMapId(v) ? v : DEFAULT_MAP; } catch { return DEFAULT_MAP; } };
@@ -72,7 +74,9 @@ class App {
     if (ars && WEAPONS[ars]) this.arsenalPick = ars;
     this.show(this.pendingJoin ? 'join' : ars ? 'arsenal' : 'main');
     // automation hook for tests: ?autostart=SEED starts a solo match immediately
-    const auto = params.get('autostart');
+    // ?bench=1: graphics benchmark in a solo match (see game/benchmark.ts)
+    if (params.get('bench')) this.bench = { modes: benchModes(params.get('benchModes'), this.prefs.quality), slice: Math.max(1, Math.min(30, Number(params.get('benchSlice')) || 2.5)) };
+    const auto = params.get('autostart') ?? (this.bench ? 'BENCH' : null);
     const autoMap = params.get('map');
     if (isMapId(autoMap)) this.soloSettings.map = autoMap;
     if (auto) {
@@ -83,6 +87,8 @@ class App {
   }
 
   get currentGame() { return this.game; }
+  private bench: { modes: number[]; slice: number; run?: Benchmark } | null = null;
+  get benchmark() { return this.bench?.run ?? null; }
   /** the music director (used by the automated browser checks) */
   get music() { return music; }
 
@@ -406,10 +412,12 @@ class App {
         <label class="field"><span>Trilha sonora <b id="v-ost">${Math.round(p.soundtrack * 100)}%</b></span><input type="range" id="ost" min="0" max="1" step="0.05" value="${p.soundtrack}" ${p.soundtrackMuted ? 'disabled' : ''}></label>
         <div class="row between"><label class="check"><input type="checkbox" id="ost-mute" ${p.soundtrackMuted ? 'checked' : ''}> Silenciar trilha sonora</label><button class="btn small" id="ost-reset" type="button">Restaurar volume padrão</button></div>
         <label class="field"><span>Ambiente e vinhetas <b id="v-mus">${Math.round(p.music * 100)}%</b></span><input type="range" id="mus" min="0" max="1" step="0.05" value="${p.music}"></label>
-        <label class="field"><span>Qualidade gráfica ${this.game ? '<small>(aplica na próxima partida)</small>' : ''}</span><select id="q">
+        <label class="field"><span>Qualidade gráfica</span><select id="q">
+          <option value="-1" ${p.quality === -1 ? 'selected' : ''}>Ultra Desempenho — Chromebooks e GPUs integradas</option>
           <option value="0" ${p.quality === 0 ? 'selected' : ''}>Baixa — máximo desempenho</option>
           <option value="1" ${p.quality === 1 ? 'selected' : ''}>Média — bloom e volumétricos</option>
-          <option value="2" ${p.quality === 2 ? 'selected' : ''}>Alta — sombras, MSAA, mais luzes</option></select></label>
+          <option value="2" ${p.quality === 2 ? 'selected' : ''}>Alta — sombras, MSAA, mais luzes</option></select>
+          <small class="field-desc" id="q-desc">${QUALITY_LABELS[p.quality]?.desc ?? ''}</small></label>
         <label class="check"><input type="checkbox" id="inv" ${p.invertY ? 'checked' : ''}> Inverter eixo Y</label>
         <label class="check"><input type="checkbox" id="tads" ${p.toggleAds ? 'checked' : ''}> Mirar alterna (em vez de segurar)</label>
         <label class="check"><input type="checkbox" id="fps" ${p.showFps ? 'checked' : ''}> Mostrar FPS e latência</label>
@@ -432,7 +440,11 @@ class App {
       $('#v-ost', this.ui).textContent = Math.round(p.soundtrack * 100) + '%';
       this.applyPrefs();
     };
-    $<HTMLSelectElement>('#q', this.ui).onchange = (e) => { p.quality = parseInt((e.target as HTMLSelectElement).value, 10); this.applyPrefs(); };
+    $<HTMLSelectElement>('#q', this.ui).onchange = (e) => {
+      p.quality = parseInt((e.target as HTMLSelectElement).value, 10);
+      $('#q-desc', this.ui).textContent = QUALITY_LABELS[p.quality]?.desc ?? '';
+      this.applyPrefs();
+    };
     $<HTMLInputElement>('#inv', this.ui).onchange = (e) => { p.invertY = (e.target as HTMLInputElement).checked; this.applyPrefs(); };
     $<HTMLInputElement>('#tads', this.ui).onchange = (e) => { p.toggleAds = (e.target as HTMLInputElement).checked; this.applyPrefs(); };
     $<HTMLInputElement>('#fps', this.ui).onchange = (e) => { p.showFps = (e.target as HTMLInputElement).checked; this.applyPrefs(); };
@@ -615,6 +627,13 @@ class App {
         this.ui.innerHTML = `<div class="click-to-play">Clique para jogar</div>`;
         this.ui.className = 'ui hint';
         this.game.start();
+        if (this.bench && !this.bench.run && this.transport instanceof LocalTransport) {
+          const b = new Benchmark(this.game, this.transport.sim, this.bench.modes, this.gameRoot, this.bench.slice);
+          this.bench.run = b;
+          (window as unknown as { __bench: Benchmark }).__bench = b;
+          // a couple of seconds for the first frames (shader compilation) before measuring
+          setTimeout(() => { void b.run(); }, 2500);
+        }
       } catch (err) {
         console.error(err);
         this.toast('Falha ao iniciar a partida: ' + (err as Error).message);

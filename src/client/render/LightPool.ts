@@ -16,14 +16,27 @@ export class LightPool {
   dynamic: DynLight[] = [];
   fixtureBrightness: Float32Array;
 
-  constructor(scene: THREE.Scene, count: number, private fixtures: LightFixture[], private fixtureMesh: THREE.InstancedMesh) {
-    for (let i = 0; i < count; i++) {
+  constructor(private scene: THREE.Scene, count: number, private fixtures: LightFixture[], private fixtureMesh: THREE.InstancedMesh) {
+    this.setCount(count);
+    this.fixtureBrightness = new Float32Array(fixtures.length).fill(1);
+  }
+
+  /**
+   * Number of real lights (graphics level). Every lit material pays for each one per pixel, so a weak GPU keeps only
+   * the few nearest; the fixtures' glow is drawn either way. A change recompiles the lit shaders once.
+   */
+  setCount(count: number) {
+    while (this.lights.length < count) {
       const l = new THREE.PointLight(0xffffff, 0, 12, 2);
       l.layers.enableAll();
-      scene.add(l);
+      this.scene.add(l);
       this.lights.push(l);
     }
-    this.fixtureBrightness = new Float32Array(fixtures.length).fill(1);
+    while (this.lights.length > count) {
+      const l = this.lights.pop()!;
+      this.scene.remove(l);
+      l.dispose();
+    }
   }
 
   flash(x: number, y: number, z: number, color: THREE.Color | number, intensity: number, range: number, life: number) {

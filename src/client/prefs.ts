@@ -9,7 +9,7 @@ export interface UserPrefs {
   music: number; // 0..1 (ambience and music stingers)
   soundtrack: number; // 0..1 music tracks (menu and rounds)
   soundtrackMuted: boolean;
-  quality: number; // 0 low, 1 medium, 2 high
+  quality: number; // -1 ultra performance, 0 low, 1 medium, 2 high
   invertY: boolean;
   toggleAds: boolean;
   showFps: boolean;
@@ -39,7 +39,7 @@ export function sanitizePrefs(raw: Partial<UserPrefs> | null | undefined): UserP
     music: clamp(r.music, 0, 1, 0.6),
     soundtrack: clamp(r.soundtrack, 0, 1, DEFAULT_PREFS.soundtrack),
     soundtrackMuted: !!r.soundtrackMuted,
-    quality: Math.round(clamp(r.quality, 0, 2, 1)),
+    quality: Math.round(clamp(r.quality, -1, 2, 1)),
     invertY: !!r.invertY,
     toggleAds: !!r.toggleAds,
     showFps: !!r.showFps,

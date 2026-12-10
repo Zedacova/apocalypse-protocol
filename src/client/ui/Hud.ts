@@ -46,6 +46,8 @@ export interface HudLocal {
   scoped: boolean;
   spectating: string | null;
   fps: number;
+  /** measured frame statistics (FPS panel): average and 1% low over ~10 s, frame and CPU time (ms), resolution scale */
+  perf?: { avg: number; low: number; ms: number; cpu: number; scale: number; frames: number } | null;
   showFps: boolean;
   ping: number;
   /** players the server is still waiting for before the match clock starts */
@@ -85,6 +87,7 @@ export class Hud {
   private choices: HTMLElement;
   private scope: HTMLElement;
   private fpsEl: HTMLElement;
+  private fpsText = '';
   private bossBar: HTMLElement;
   private bossFill: HTMLElement;
   private hitT = 0;
@@ -278,7 +281,11 @@ export class Hud {
     if (this.buffs.innerHTML !== bh) this.buffs.innerHTML = bh;
 
     this.fpsEl.style.display = L.showFps ? '' : 'none';
-    if (L.showFps) this.fpsEl.textContent = `${L.fps.toFixed(0)} FPS${L.ping ? ` · ${L.ping.toFixed(0)} ms` : ''}`;
+    if (L.showFps) {
+      const p = L.perf;
+      const txt = `${L.fps.toFixed(0)} FPS` + (p ? ` · média ${p.avg.toFixed(0)} · 1% low ${p.low.toFixed(0)} · ${p.ms.toFixed(1)} ms (CPU ${p.cpu.toFixed(1)}) · res ${Math.round(p.scale * 100)}%` : '') + (L.ping ? ` · ping ${L.ping.toFixed(0)} ms` : '');
+      if (txt !== this.fpsText) { this.fpsText = txt; this.fpsEl.textContent = txt; }
+    }
 
     if (this.bannerT > 0) { this.bannerT -= dt; if (this.bannerT <= 0) this.banner.classList.remove('on'); }
     if (this.hitT > 0) { this.hitT -= dt; if (this.hitT <= 0) this.hit.className = 'hud-hit'; }

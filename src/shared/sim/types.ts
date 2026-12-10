@@ -93,6 +93,13 @@ export interface SimEnemy {
   queue: number;
   /** player it swings at through the gaps during this ES_TEAR (-1: the swing goes into the planks) */
   tearPlayer: number;
+  /**
+   * Window maps (Escola): the window it is walking to across the campus (-1: hunting its prey directly), the time it
+   * has been waiting at a full one, and how often it got stuck on the way (re-routed, then moved out of sight).
+   */
+  goal?: number;
+  goalWait?: number;
+  stuck?: number;
   // ---- special infected
   /** Aracnídeo: 0 floor, 1 climbing a wall, 2 on the ceiling */
   surf: number;

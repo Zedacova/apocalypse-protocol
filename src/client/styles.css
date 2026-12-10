@@ -287,3 +287,27 @@ kbd { font: inherit; background: #1a1b1e; border: 1px solid #3a3a3a; border-bott
 /* dancing: no aiming clutter; game over: only the banner over the dancing horde */
 .hud.dancing .hud-cross, .hud.dancing .hud-prompt, .hud.dancing .hud-hold { opacity: 0 !important; }
 .hud.cine > :not(.hud-banner) { opacity: 0 !important; transition: opacity 0.8s; }
+
+/* ------------------------------------------------------------------ map choice */
+.map-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-bottom: 14px; }
+.map-card { position: relative; display: flex; flex-direction: column; gap: 8px; text-align: left; font: inherit; color: var(--ink); background: linear-gradient(180deg, #17191c, #101113); border: 1px solid var(--line); padding: 12px; cursor: pointer; transition: border-color 0.12s, transform 0.12s, box-shadow 0.12s; }
+.map-card:hover:not(:disabled) { border-color: rgba(194, 43, 34, 0.7); }
+.map-card:disabled { cursor: default; opacity: 0.85; }
+.map-card.sel { border: 2px solid var(--red2); padding: 11px; box-shadow: 0 0 0 1px rgba(255, 74, 58, 0.25), 0 10px 30px rgba(194, 43, 34, 0.25); background: linear-gradient(180deg, #2a1614, #140c0b); }
+.map-card:disabled:not(.sel) { opacity: 0.45; }
+.map-num { font-size: 11px; letter-spacing: 3px; color: var(--muted); }
+.map-cards:not(.compact) .map-img { aspect-ratio: auto; height: min(300px, 34vh); }
+.map-img { display: flex; align-items: center; justify-content: center; aspect-ratio: 1 / 1; background: #07080a; border: 1px solid var(--line); overflow: hidden; }
+.map-img img { width: 100%; height: 100%; image-rendering: pixelated; object-fit: contain; }
+.map-name { font-size: 20px; letter-spacing: 4px; }
+.map-desc { font-size: 13px; line-height: 1.4; color: var(--muted); }
+.map-check { position: absolute; top: 10px; right: 10px; font-size: 11px; letter-spacing: 2px; background: var(--red); color: #fff; padding: 3px 8px; }
+.map-cards.compact { gap: 10px; }
+.map-cards.compact .map-card { flex-direction: row; align-items: center; padding: 8px; }
+.map-cards.compact .map-card.sel { padding: 7px; }
+.map-cards.compact .map-img { width: 64px; flex: none; }
+.map-cards.compact .map-num { display: none; }
+.map-cards.compact .map-name { font-size: 15px; letter-spacing: 3px; }
+.map-cards.compact .map-check { position: static; margin-left: auto; font-size: 9px; padding: 2px 5px; }
+.loader.small { width: 24px; height: 24px; margin: 0; border-width: 2px; }
+@media (max-width: 640px) { .map-cards { grid-template-columns: 1fr; } }

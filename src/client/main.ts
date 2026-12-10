@@ -13,8 +13,13 @@ import { ARSENAL_IDS, loadArsenal } from './arsenal';
 import { EXPANSION_IDS, FAMILY_LABEL, PISTOL_IDS, RARITY_COLOR, RARITY_LABEL, REVOLVER_IDS, SCRAP_IDS, WEAPONS, startingWeapon, type WeaponFamily } from '../shared/weapons';
 import { WALLBUY_SCRAP_EARLY, WALLBUY_SCRAP_SLOTS } from '../shared/mapgen';
 import type { WeaponPreview } from './render/weaponPreview';
+import { DEFAULT_MAP, MAP_INFO, isMapId, mapIdOf, type MapId } from '../shared/maps';
+import { bindMapCards, mapCards } from './mapPreview';
 
-type Screen = 'main' | 'arsenal' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
+const MAP_KEY = 'ap.map';
+const savedMap = (): MapId => { try { const v = localStorage.getItem(MAP_KEY); return isMapId(v) ? v : DEFAULT_MAP; } catch { return DEFAULT_MAP; } };
+
+type Screen = 'main' | 'arsenal' | 'create' | 'solo' | 'join' | 'lobby' | 'settings' | 'controls' | 'loading' | 'pause' | 'over' | 'none';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -36,7 +41,9 @@ class App {
   private game: Game | null = null;
   private transport: Transport | null = null;
   private lobby: LobbyState | null = null;
-  private soloSettings: MatchSettings = { seed: randomSeedString(), economy: 'individual', difficulty: 'normal' };
+  /** the map picked last (room creation and solo start with it) */
+  private mapPick: MapId = savedMap();
+  private soloSettings: MatchSettings = { seed: randomSeedString(), economy: 'individual', difficulty: 'normal', map: this.mapPick };
   private lastStats: MatchStats | null = null;
   private pendingJoin = '';
   private preview: WeaponPreview | null = null;
@@ -66,6 +73,8 @@ class App {
     this.show(this.pendingJoin ? 'join' : ars ? 'arsenal' : 'main');
     // automation hook for tests: ?autostart=SEED starts a solo match immediately
     const auto = params.get('autostart');
+    const autoMap = params.get('map');
+    if (isMapId(autoMap)) this.soloSettings.map = autoMap;
     if (auto) {
       this.soloSettings.seed = auto; this.startSolo();
       (window as unknown as { __dbg: unknown }).__dbg = { partCapsule };
@@ -87,6 +96,7 @@ class App {
     switch (s) {
       case 'main': return this.renderMain();
       case 'arsenal': return this.renderArsenal();
+      case 'create': return this.renderCreate();
       case 'solo': return this.renderSolo();
       case 'join': return this.renderJoin();
       case 'lobby': return this.renderLobby();
@@ -158,7 +168,7 @@ class App {
     name.oninput = () => { this.prefs.name = name.value.trim().slice(0, 16) || 'Sobrevivente'; savePrefs(this.prefs); };
     this.bindChars((c) => { this.prefs.character = c; savePrefs(this.prefs); this.renderMain(); });
     $('#b-solo', this.ui).onclick = () => this.show('solo');
-    $('#b-create', this.ui).onclick = () => this.connect({ t: 'create' });
+    $('#b-create', this.ui).onclick = () => this.show('create');
     $('#b-join', this.ui).onclick = () => this.show('join');
     $('#b-settings', this.ui).onclick = () => this.show('settings');
     $('#b-controls', this.ui).onclick = () => this.show('controls');
@@ -253,22 +263,47 @@ class App {
     });
   }
 
+  private pickMap(id: MapId) {
+    this.mapPick = id;
+    try { localStorage.setItem(MAP_KEY, id); } catch { /* private mode */ }
+  }
+
+  /** "Criar Sala": the creator picks the map the room will be played on (the server validates it). */
+  private renderCreate() {
+    this.ui.innerHTML = `
+      <div class="panel wide">
+        <h2>Criar Sala</h2>
+        <h3>Escolha o mapa</h3>
+        ${mapCards(this.mapPick)}
+        <p class="muted">O mapa escolhido vale para todos os jogadores da sala. Como anfitrião, você ainda pode trocá-lo no lobby antes de iniciar.</p>
+        <div class="row end"><button class="btn" id="back">Voltar</button><button class="btn primary" id="go">Criar Sala · ${esc(MAP_INFO[this.mapPick].name)}</button></div>
+      </div>`;
+    bindMapCards(this.ui, (id) => { this.pickMap(id); this.renderCreate(); }, () => { if (this.screen === 'create') this.renderCreate(); });
+    $('#back', this.ui).onclick = () => this.show('main');
+    $('#go', this.ui).onclick = () => this.connect({ t: 'create', map: this.mapPick });
+  }
+
   private renderSolo() {
     const s = this.soloSettings;
+    const seedNow = () => $<HTMLInputElement>('#seed', this.ui)?.value ?? s.seed;
     this.ui.innerHTML = `
-      <div class="panel">
+      <div class="panel wide">
         <h2>Partida Solo</h2>
+        <h3>Mapa</h3>
+        ${mapCards(this.mapPick, false, true)}
         <label class="field"><span>Semente do mapa</span><div class="row"><input id="seed" maxlength="24" value="${esc(s.seed)}"><button class="btn small" id="rnd">Aleatória</button></div></label>
         <label class="field"><span>Dificuldade</span><select id="diff"><option value="normal">Normal</option><option value="hard" ${s.difficulty === 'hard' ? 'selected' : ''}>Difícil (zumbis 8% mais rápidos e 15% mais resistentes, +30% de dano recebido)</option></select></label>
         <p class="muted">A mesma semente sempre gera o mesmo mapa. Compartilhe para desafiar amigos.</p>
         <div class="row"><button class="btn" id="back">Voltar</button><button class="btn primary" id="go">Começar</button></div>
       </div>`;
     const seed = $<HTMLInputElement>('#seed', this.ui);
+    const keep = () => { s.seed = seedNow(); s.difficulty = $<HTMLSelectElement>('#diff', this.ui).value === 'hard' ? 'hard' : 'normal'; };
+    bindMapCards(this.ui, (id) => { keep(); this.pickMap(id); this.renderSolo(); }, () => { if (this.screen === 'solo') { keep(); this.renderSolo(); } });
     $('#rnd', this.ui).onclick = () => { seed.value = randomSeedString(); };
     $('#back', this.ui).onclick = () => this.show('main');
     $('#go', this.ui).onclick = () => {
       const v = seed.value.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || randomSeedString();
-      this.soloSettings = { seed: v, economy: 'individual', difficulty: $<HTMLSelectElement>('#diff', this.ui).value === 'hard' ? 'hard' : 'normal' };
+      this.soloSettings = { seed: v, economy: 'individual', difficulty: $<HTMLSelectElement>('#diff', this.ui).value === 'hard' ? 'hard' : 'normal', map: this.mapPick };
       this.startSolo();
     };
   }
@@ -321,6 +356,7 @@ class App {
           </div>
           <div>
             <h3>Configurações da partida</h3>
+            <div class="field"><span>Mapa <b>${esc(MAP_INFO[mapIdOf(L.settings)].name)}</b></span>${mapCards(mapIdOf(L.settings), !isHost, true)}</div>
             <label class="field"><span>Semente do mapa</span><div class="row"><input id="seed" maxlength="24" value="${esc(L.settings.seed)}" ${isHost ? '' : 'disabled'}>${isHost ? '<button class="btn small" id="rnd">Aleatória</button>' : ''}</div></label>
             <label class="field"><span>Economia</span><select id="eco" ${isHost ? '' : 'disabled'}><option value="individual">Pontos individuais</option><option value="shared" ${L.settings.economy === 'shared' ? 'selected' : ''}>Pontos compartilhados</option></select></label>
             <label class="field"><span>Dificuldade</span><select id="diff" ${isHost ? '' : 'disabled'}><option value="normal">Normal</option><option value="hard" ${L.settings.difficulty === 'hard' ? 'selected' : ''}>Difícil</option></select></label>
@@ -341,17 +377,20 @@ class App {
     this.bindChars((c) => { this.prefs.character = c; savePrefs(this.prefs); this.transport?.send({ t: 'lobby', character: c }); });
     $('#leave', this.ui).onclick = () => this.leaveOnline();
     if (isHost) {
-      const sendSettings = () => this.transport?.send({ t: 'settings', settings: {
+      const sendSettings = (map: MapId = mapIdOf(L.settings)) => this.transport?.send({ t: 'settings', settings: {
+        map,
         seed: $<HTMLInputElement>('#seed', this.ui).value.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24),
         economy: $<HTMLSelectElement>('#eco', this.ui).value === 'shared' ? 'shared' : 'individual',
         difficulty: $<HTMLSelectElement>('#diff', this.ui).value === 'hard' ? 'hard' : 'normal',
       } });
-      $('#seed', this.ui).onchange = sendSettings;
-      $('#eco', this.ui).onchange = sendSettings;
-      $('#diff', this.ui).onchange = sendSettings;
+      $('#seed', this.ui).onchange = () => sendSettings();
+      $('#eco', this.ui).onchange = () => sendSettings();
+      $('#diff', this.ui).onchange = () => sendSettings();
+      bindMapCards(this.ui, (id) => { this.pickMap(id); sendSettings(id); }, () => { if (this.screen === 'lobby') this.renderLobby(); });
       $('#rnd', this.ui).onclick = () => { $<HTMLInputElement>('#seed', this.ui).value = randomSeedString(); sendSettings(); };
       $('#start', this.ui).onclick = () => this.transport?.send({ t: 'start' });
     } else {
+      bindMapCards(this.ui, () => {}, () => { if (this.screen === 'lobby') this.renderLobby(); });
       $('#ready', this.ui).onclick = () => this.transport?.send({ t: 'lobby', ready: !me?.ready });
     }
   }
@@ -513,7 +552,7 @@ class App {
     }
   };
 
-  private connect(first: { t: 'create' } | { t: 'join'; code: string }) {
+  private connect(first: { t: 'create'; map: MapId } | { t: 'join'; code: string }) {
     this.closeTransport();
     audio.init();
     const ws = new WsTransport();
@@ -529,7 +568,7 @@ class App {
       this.toast(opened ? reason : 'Servidor multiplayer indisponível. Inicie-o com "npm start" para jogar online.');
       this.show('main');
     };
-    if (first.t === 'create') ws.send({ t: 'create', name: this.prefs.name, character: this.prefs.character });
+    if (first.t === 'create') ws.send({ t: 'create', name: this.prefs.name, character: this.prefs.character, map: first.map });
     else ws.send({ t: 'join', code: first.code, name: this.prefs.name, character: this.prefs.character });
     this.ui.innerHTML = `<div class="panel center"><div class="loader"></div><h2>Conectando...</h2></div>`;
   }

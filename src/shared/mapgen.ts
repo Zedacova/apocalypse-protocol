@@ -2,6 +2,7 @@ import { Rng, hashSeed } from './rng';
 import { CELL } from './constants';
 import { PERK_IDS } from './perks';
 import { SCRAP_IDS, UNCOMMON_IDS, WEAPONS } from './weapons';
+import type { SchoolLayout } from './school';
 
 /**
  * Procedural facility generator.
@@ -42,7 +43,9 @@ export type RoomType =
   | 'grandhall' | 'warehouse' | 'ward' | 'pavilion' | 'ruins' | 'undercroft' | 'morgue';
 
 export type Theme = 'concrete' | 'lab' | 'garage' | 'yard' | 'tunnel' | 'depot' | 'emergency'
-  | 'grand' | 'industrial' | 'hospital' | 'ruin' | 'underground';
+  | 'grand' | 'industrial' | 'hospital' | 'ruin' | 'underground'
+  /** the Escola map: inside the school blocks, and the open campus around them */
+  | 'school' | 'campus';
 
 /** Long, narrow rooms that link the others (no machines in them, one zombie entry). */
 export const isGallery = (t: RoomType) => t === 'corridor' || t === 'tunnel' || t === 'undercroft';
@@ -57,6 +60,8 @@ export interface Room {
   zone: number;
   theme: Theme;
   name: string;
+  /** what the room is on the Escola map (classroom, corridor, gym, court, parking...): furniture, sound, floors */
+  kind?: string;
 }
 
 export interface DoorDef {
@@ -89,13 +94,22 @@ export interface PropDef {
  * rebuild), `pocket` the passage cell behind it; (x, z) is the centre of the opening on the wall plane
  * and (nx, nz) points from the passage into the room.
  */
-export interface EntryDef { id: number; room: number; cell: number; pocket: number; x: number; z: number; nx: number; nz: number }
+export interface EntryDef {
+  id: number; room: number; cell: number; pocket: number; x: number; z: number; nx: number; nz: number;
+  /**
+   * Window entries (the Escola map): the outdoor cell just outside the window, where zombies walking across the campus
+   * arrive before they step into the window bay, and the height of the sill they climb over. Absent on passages.
+   */
+  out?: number;
+  sill?: number;
+}
 /** Half width / height of an entry opening, and the depth of its passage (m). */
 export const ENTRY_HALF_W = 0.72;
 export const ENTRY_H = 2.25;
 export const ENTRY_DEPTH = 1.85;
 
-export interface SpawnerDef { id: number; room: number; cell: number; x: number; z: number; nx: number; nz: number; kind: 'window' | 'vent' | 'hole' }
+/** `edge`: a spot out on the campus (behind a hedge, a fence, a tree or a car) a zombie walks in from (Escola map). */
+export interface SpawnerDef { id: number; room: number; cell: number; x: number; z: number; nx: number; nz: number; kind: 'window' | 'vent' | 'hole' | 'edge' }
 export interface LightDef { x: number; y: number; z: number; color: number; intensity: number; flicker: number; room: number; kind: 'panel' | 'lamp' | 'emergency' | 'tube' }
 export interface FeatureSpot { x: number; z: number; rot: number; room: number; cell: number; useX: number; useZ: number }
 export interface WallBuyDef { id: number; weapon: string; x: number; y: number; z: number; nx: number; nz: number; room: number; cell: number }
@@ -132,6 +146,8 @@ export interface MapData {
   playerStarts: [number, number][];
   zoneOfRoom: number[];
   startRoom: number;
+  /** the Escola map's campus: floors, fences, buildings and court markings (absent on the Rooms map) */
+  school?: SchoolLayout;
 }
 
 const DIRS: [number, number][] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -198,7 +214,7 @@ export const WALLBUY_INITIAL_DOORS = 1;
 /** Classic commons hung in the rooms behind the first door (the start room already sells the Deacon and the Wasp). */
 export const WALLBUY_COMMON = ['ranger', 'breacher'];
 /** Weapons the start room of the original-size map sells (copied into the expanded map with the rest of the room). */
-const WALLBUY_START = ['deacon', 'wasp'];
+export const WALLBUY_START = ['deacon', 'wasp'];
 /** Uncommons hung on every map besides the experimental line's share (the Marshal is the wall-only sidearm). */
 export const WALLBUY_UNCOMMON_EXTRA = ['marshal'];
 /**
@@ -1292,7 +1308,7 @@ function tryGenerate(seedText: string, seed: number, cfg: GenConfig, tpl: StartT
   // lights
   const LIGHT_COLORS: Record<Theme, number> = {
     concrete: 0xbfd4ea, lab: 0xc8fff2, garage: 0xffb36b, yard: 0x8fa6c9, tunnel: 0xffd9a0, depot: 0xd8e6ff, emergency: 0xff2a1a,
-    grand: 0xffc98a, industrial: 0xffe0b0, hospital: 0xd6f2e6, ruin: 0xffb070, underground: 0xc4e4d4,
+    grand: 0xffc98a, industrial: 0xffe0b0, hospital: 0xd6f2e6, ruin: 0xffb070, underground: 0xc4e4d4, school: 0xe6eef8, campus: 0xffc27a,
   };
   for (const r of rooms) {
     if (tpl && r.type === 'start') {

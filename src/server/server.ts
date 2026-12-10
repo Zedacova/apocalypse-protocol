@@ -70,7 +70,7 @@ export function startServer(port = PORT) {
         client.character = m.character;
         let room: Room | undefined;
         if (m.t === 'create') {
-          room = new Room(makeCode());
+          room = new Room(makeCode(), m.map);
           const r = room;
           room.onEmpty = () => rooms.delete(r.code);
           rooms.set(room.code, room);

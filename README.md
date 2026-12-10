@@ -192,6 +192,45 @@ As armas de parede seguem o avanço pelo mapa, medido em portas compradas a part
 - **Multiplayer:** o servidor decide a vida de cada barricada, os golpes, as reconstruções e os pontos. O cliente só
   manda "estou segurando E na barricada N" ou "soltei"; o snapshot traz apenas as barricadas danificadas.
 
+## Mapa 2: Escola
+
+Ao **criar uma sala** (ou começar uma partida solo) escolhe-se o mapa: **Mapa 1 – Rooms** (o complexo de salas
+original, sem mudanças, ainda o padrão) ou **Mapa 2 – Escola**. Cada opção mostra nome, uma prévia vista de cima
+gerada das células do próprio mapa e uma descrição; a escolhida fica destacada. No lobby o anfitrião ainda pode
+trocar o mapa; os outros jogadores veem a escolha, sem poder mudá-la. O servidor aceita apenas ids conhecidos
+(`src/shared/maps.ts`), tanto na criação (`create.map`) quanto nas configurações; um id forjado é descartado e a
+sala fica no padrão. Todos os jogadores da sala constroem o mesmo mapa a partir de `settings.map` + semente.
+
+- **Campus inspirado na foto aérea de referência:** blocos de tijolo vermelho com telhado plano (platibanda,
+  condensadoras de ar-condicionado, painéis solares no bloco leste), ligados por corredores e com pátio interno;
+  quadras de basquete a noroeste, campo de futebol com pista vermelha ao norte, quadras de tênis a nordeste,
+  playground a sudoeste (balanços, escorregador, trepa-trepa, gangorra, caixa de areia, amarelinha), estacionamento
+  a sudeste com carros e um ônibus escolar, ruas a oeste e ao sul (faixa de pedestres, carros abandonados) e casas
+  do outro lado da rua. O layout é fixo; a semente varia móveis, decoração e a escolha das janelas.
+- **Interior:** recepção (sala inicial), secretaria, diretoria, 4 corredores, ~13 salas de aula, laboratórios
+  (informática, ciências, robótica), biblioteca, auditório, refeitório e cozinha, ginásio com vestiários,
+  banheiros, enfermaria, sala de música, almoxarifados. Carteiras em fileiras viradas para a lousa, mesa do
+  professor, armários, estantes, cabines de banheiro, arquibancadas, mesas do refeitório, fogões e geladeiras, e o
+  abandono: papéis, livros, cadeiras caídas, vidro quebrado, sangue, poças, folhas.
+- **Exterior jogável:** todo o campus é chão de verdade, sem paredes invisíveis — o que bloqueia é sempre algo
+  visível (alambrado, sebe, muro com grade, carro, árvore). As áreas externas são zonas compradas com as portas de
+  vidro, de madeira e os portões, como as salas.
+- **Janelas são a entrada dos zumbis (estilo CoD):** ~57 janelas nas paredes externas de salas e corredores
+  (2 na recepção), com peitoril, vão e tábuas pregadas por dentro; dá para ver e atirar através delas. Os zumbis
+  **nascem só do lado de fora**, fora da vista de todos e a pelo menos 12 m, **andam** pelo campus até uma janela
+  (flow field por janela, contornando obstáculos), arrancam as tábuas e pulam para dentro pelo peitoril. Várias
+  janelas ficam ativas ao mesmo tempo, conforme a rodada. Segurar **E** reconstrói as tábuas, como nas barricadas
+  do Rooms. Se os jogadores saírem, os zumbis os perseguem pelo campus a pé. Nunca há teleporte para dentro ou
+  perto dos jogadores: um zumbi preso é reposicionado só do lado de fora, fora da vista e a ≥ 20 m de todos.
+- **Progressão:** comuns na recepção e nas áreas logo atrás da primeira porta; incomuns só atrás de duas portas ou
+  mais; raras, épicas e lendárias só na Caixa Misteriosa. Pack-a-Punch no ginásio, vantagens espalhadas.
+- **Som:** vento no campus (forte do lado de fora, uma corrente de ar através das janelas por dentro), pássaros
+  noturnos e cães ao longe, rosnado e mãos na moldura quando um zumbi chega a uma janela, tábuas batendo e
+  quebrando, passos diferentes em grama, asfalto, madeira, carpete e piso frio; reverb por ambiente (ginásio,
+  corredor, sala, banheiro) e áudio posicional com oclusão.
+- **Desempenho:** móveis instanciados por pedaços de 16 células e descartados além da névoa, cenário do campus
+  fundido em uma malha por material, poucas luzes dinâmicas (as mais próximas), texturas procedurais de 256 px.
+
 ## Infectados especiais
 
 Sete criaturas raras que surgem no meio da horda comum, cada uma com uma habilidade, um aviso visível e sonoro antes
@@ -241,6 +280,8 @@ Cinco danças: Dança Desengonçada, Hip Hop da Cobra, Twerk, Breakdance 1990 e 
 
 ```
 src/shared/        código usado pelo servidor E pelo cliente
+  maps.ts          lista de mapas (Rooms, Escola), validação do id e construção do mapa da partida
+  school.ts        gerador do mapa Escola (campus, salas, janelas, zonas, móveis, luzes, pontos de surgimento externos)
   mapgen.ts        gerador procedural por semente (salas, portas, escadas, segredos, máquinas, entradas com barricada;
                    sala inicial copiada do gerador original) + validação de navegabilidade
   world.ts         colisão de cilindro, chão/escadas, raycast em grade com props
@@ -255,7 +296,7 @@ src/server/        Node + ws: salas por código, lobby, prontos, 30 Hz de simula
 site/              site de apresentação (copiado para dist/client na build; o jogo vai para dist/client/jogo)
 src/client/
   game/            Game (interpolação, previsão de movimento, armas, interação, espectador), Input, PlayerController
-  render/          Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, barricades (tábuas instanciadas), rig humanoide + ragdoll,
+  render/          schoolDecor (cercas, telhados, fachadas, marcações das quadras, casas da Escola), Renderer (bloom, gradação, lanterna com sombra, névoa por sala), MapBuilder, props, barricades (tábuas instanciadas), rig humanoide + ragdoll,
                    inimigos (+ specialModels/specialAnim/specialFx: modelos, animações e efeitos dos especiais), máquinas, viewmodel (+ vmMotion: camada de corpo), efeitos (partículas, decalques, traçantes, arcos), texturas procedurais
   audio/           som das armas sintetizado num Worker (dsp/synth/bank/foleyMap, ver docs/AUDIO.md), motor WebAudio
                    (posicional, oclusão, IRs por ambiente, limitador) + Music/Soundtrack: trilhas originais

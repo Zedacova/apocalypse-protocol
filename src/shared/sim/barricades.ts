@@ -2,7 +2,7 @@ import { CELL, PLAYER_RADIUS } from '../constants';
 import { BARRICADE, SPECIALS, activeEntries, aggression, barricadeHit, boardRebuildTime, entrySlots, lateDamageMult, paidBoards } from '../balance';
 import { ENEMY_DEFS, EnemyType } from '../enemies';
 import type { EntryDef } from '../mapgen';
-import { ES_BREACH, ES_CHASE, ES_CLIMB, ES_TEAR, PS_ALIVE, PS_DEAD } from '../protocol';
+import { ES_BREACH, ES_CHASE, ES_CLIMB, ES_SPAWN, ES_TEAR, PS_ALIVE, PS_DEAD } from '../protocol';
 import type { Simulation } from './Simulation';
 import type { SimEnemy, SimPlayer } from './types';
 
@@ -12,7 +12,9 @@ import type { SimEnemy, SimPlayer } from './types';
  * A zombie appears at the dark end of an entry passage, walks to its place at the planks, tears them off
  * swing by swing and, once the last one is gone, climbs through into the room and starts hunting. While
  * it is in the passage it moves on a fixed line (no path finding, no wall collision), so it can never get
- * stuck or slip through intact planks. Players rebuild by holding the use key in front of the opening:
+ * stuck or slip through intact planks. On the Escola map the entries are windows: nobody appears in them, the zombies
+ * walk up to them across the campus (see Simulation.windowMode), step into the window's bay from outside and climb
+ * over the sill once the boards are gone. Players rebuild by holding the use key in front of the opening:
  * one plank per BARRICADE rebuild time, each plank paid once, to the player who nailed it.
  */
 
@@ -91,7 +93,13 @@ export function assignSlots(sim: Simulation) {
   const { attackers } = entrySlots(sim.round);
   const lists = sim.entryOccupants;
   for (const l of lists) l.length = 0;
-  for (const e of sim.enemies) if (e.entry >= 0 && !e.dead) lists[e.entry].push(e);
+  const claims = sim.entryClaims;
+  claims.fill(0);
+  for (const e of sim.enemies) {
+    if (e.dead) continue;
+    if (e.entry >= 0) lists[e.entry].push(e);
+    else if (e.goal !== undefined && e.goal >= 0 && e.goal < claims.length) claims[e.goal]++;
+  }
   for (const l of lists) {
     if (!l.length) continue;
     l.sort((a, b) => a.queue - b.queue);
@@ -119,13 +127,16 @@ function slotPos(e: SimEnemy): [number, number] {
 export function pickEntry(sim: Simulation, near?: { x: number; z: number }): EntryDef | null {
   const { capacity } = entrySlots(sim.round);
   const refs = near ? [near] : [...sim.players.values()].filter((p) => p.state !== PS_DEAD);
-  const open = sim.map.entries.filter((en) => sim.zoneOpen.has(sim.map.zoneOfRoom[en.room]) && sim.entryOccupants[en.id].length < capacity);
+  // on a window map the zombies still walking up to a window count against it too (a few more may be on their way)
+  const load = (en: EntryDef) => sim.entryOccupants[en.id].length + (sim.windowMode ? sim.entryClaims[en.id] : 0);
+  const room = capacity + (sim.windowMode ? 2 : 0);
+  const open = sim.map.entries.filter((en) => sim.zoneOpen.has(sim.map.zoneOfRoom[en.room]) && load(en) < room);
   if (!open.length) return null;
   // only so many entries work at once: new zombies join the passages already in use first
-  const busy = sim.map.entries.filter((en) => sim.entryOccupants[en.id].length > 0).length;
+  const busy = sim.map.entries.filter((en) => load(en) > 0).length;
   let cands = open;
   if (!near && busy >= activeEntries(sim.round, sim.players.size)) {
-    const inUse = open.filter((en) => sim.entryOccupants[en.id].length > 0);
+    const inUse = open.filter((en) => load(en) > 0);
     if (inUse.length) cands = inUse;
   }
   return sim.rng.weighted(cands, (en) => {
@@ -157,6 +168,58 @@ export function enterPassage(sim: Simulation, e: SimEnemy, en: EntryDef) {
   sim.entryOccupants[en.id].push(e);
 }
 
+/**
+ * Window maps: a zombie that walked up to the window from the campus steps into its bay and takes its place in the line
+ * (where it stands now: no teleport).
+ */
+export function joinPassage(sim: Simulation, e: SimEnemy, en: EntryDef) {
+  e.entry = en.id;
+  e.goal = -1;
+  e.surf = 0;
+  e.queue = sim.entryQueue++;
+  e.slot = 99;
+  e.tearPlayer = -1;
+  e.state = ES_BREACH;
+  e.stateT = 0;
+  e.stagger = 0;
+  e.vx = e.vz = 0;
+  [e.spawnX, e.spawnZ] = entryPoint(en, -1, 0);
+  sim.entryOccupants[en.id].push(e);
+  sim.events.push({ e: 'bapproach', id: en.id, z: e.id });
+}
+
+/**
+ * Window maps: a zombie still outside the boards whose prey went out onto the campus backs out of the window's bay
+ * (walking, ES_SPAWN moves it from where it is to the cell outside the window) and hunts it out there.
+ */
+export function leavePassage(sim: Simulation, e: SimEnemy, en: EntryDef) {
+  e.entry = -1;
+  e.slot = 99;
+  e.goal = -1;
+  e.tearPlayer = -1;
+  e.ox = e.x; e.oz = e.z;
+  const W = sim.map.w, o = en.out ?? en.pocket;
+  e.spawnX = ((o % W) + 0.5) * CELL; e.spawnZ = (Math.floor(o / W) + 0.5) * CELL;
+  e.state = ES_SPAWN;
+  e.stateT = 0;
+  e.lastProgress = sim.time; e.bestDist = Infinity;
+}
+
+/** Height of the low outer sill of a window bay (m), and where it is (depth from the inner wall plane). */
+export const WINDOW_SILL_OUT = 0.6;
+const OUT_SILL_DEPTH = 1.85;
+
+/**
+ * Height (m) of a zombie stepping into a window's bay over its outer sill, or climbing over the inner sill into the
+ * room, `depth` metres into the opening (0 on non-window entries).
+ */
+export function vaultLift(en: EntryDef, depth: number, climbing = true): number {
+  if (!en.sill) return 0;
+  const kin = climbing ? Math.max(0, 1 - Math.abs(depth - 0.15) / 0.7) : 0;
+  const kout = Math.max(0, 1 - Math.abs(depth - OUT_SILL_DEPTH) / 0.5);
+  return Math.max(en.sill * Math.sin((kin * Math.PI) / 2), WINDOW_SILL_OUT * Math.sin((kout * Math.PI) / 2));
+}
+
 /** A living player within swinging reach of a zombie at the planks, if any. */
 function playerAtOpening(sim: Simulation, e: SimEnemy, en: EntryDef, reach: number): SimPlayer | null {
   let best: SimPlayer | null = null, bd = reach;
@@ -182,7 +245,7 @@ export function updateBreach(sim: Simulation, e: SimEnemy, dt: number, speed: nu
   const depth = entryDepth(en, e.x, e.z);
   const reach = def.reach * prof.reach + PLAYER_RADIUS + 0.25;
   e.yaw = Math.atan2(en.nx, en.nz);
-  e.y = sim.map.floorH[en.cell];
+  e.y = sim.map.floorH[en.cell] + (en.sill && e.state !== ES_CLIMB ? vaultLift(en, depth, false) : 0);
 
   if (e.state === ES_TEAR) {
     const wind = BARRICADE.swingWindup * agg.windup * prof.wind;
@@ -242,6 +305,8 @@ export function updateBreach(sim: Simulation, e: SimEnemy, dt: number, speed: nu
       const p = playerAtOpening(sim, e, en, reach + 0.3);
       if (p) { e.tearPlayer = p.id; e.state = ES_TEAR; e.stateT = 0; sim.events.push({ e: 'attack', id: e.id }); return true; }
     }
+    // over the window sill
+    e.y = sim.map.floorH[en.cell] + vaultLift(en, entryDepth(en, e.x, e.z));
     if (entryDepth(en, e.x, e.z) <= EXIT_DEPTH) {
       // inside: back to the normal hunt
       e.entry = -1; e.slot = 99;

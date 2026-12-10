@@ -991,3 +991,175 @@ export function scorchedTex(seed = 48): TexSet {
   });
   return b.build(true, 3);
 }
+
+// ------------------------------------------------------------------------------------------------ Escola map
+// (256 px: the campus is large and seen mostly at night, and these are built on low-end machines too)
+
+/** Unkempt lawn at night: long grass in tufts, dead patches, mud where people walked (texture = 4 m). */
+export function grassTex(seed = 60, tint: [number, number, number] = [0.2, 0.27, 0.13]): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i, x, y) => {
+    const n = fbm(u, v, 10, 5, seed);
+    const dead = fbm(u, v, 3, 4, seed + 4);
+    const blade = hash(x, y, seed) * 0.35 + hash(x >> 1, y, seed + 1) * 0.25;
+    const k = 0.62 + n * 0.5 + blade * 0.5;
+    b.set(i, tint[0] * k, tint[1] * k, tint[2] * k);
+    if (dead > 0.58) b.mix(i, 0.3 * k, 0.26 * k, 0.15 * k, Math.min(1, (dead - 0.58) * 4));
+    if (dead < 0.3) b.mix(i, 0.16, 0.13, 0.1, Math.min(0.8, (0.3 - dead) * 5));
+    b.height[i] = n * 0.6 + blade;
+    b.rough[i] = 0.95;
+  });
+  return b.build(true, 2);
+}
+
+/** Poured rubber of the playground, red with flecks, faded and torn in places (texture = 3 m). */
+export function rubberTex(seed = 61): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i, x, y) => {
+    const n = fbm(u, v, 6, 4, seed);
+    const fleck = hash(x, y, seed);
+    const k = 0.75 + n * 0.35;
+    b.set(i, 0.42 * k, 0.12 * k, 0.1 * k);
+    if (fleck > 0.86) b.set(i, 0.22, 0.24, 0.3);
+    else if (fleck > 0.8) b.set(i, 0.5, 0.42, 0.18);
+    const worn = fbm(u, v, 2, 4, seed + 7);
+    if (worn > 0.64) b.mix(i, 0.18, 0.16, 0.15, 0.8);
+    b.height[i] = fleck * 0.3 + n * 0.2;
+    b.rough[i] = 0.92;
+  });
+  return b.build(true, 1.5);
+}
+
+/** Square concrete pavers with dirt and moss in the joints (texture = 4 m, 0.5 m slabs). */
+export function pavingTex(seed = 62): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const N = 8;
+    const tx = Math.floor(u * N), ty = Math.floor(v * N);
+    const n = fbm(u, v, 16, 4, seed);
+    const stain = fbm(u, v, 3, 4, seed + 3);
+    const k = 0.82 + hash(tx, ty, seed) * 0.16 + (n - 0.5) * 0.18 - Math.max(0, stain - 0.55) * 0.8;
+    b.set(i, 0.5 * k, 0.49 * k, 0.46 * k);
+    let h = 0.6 + n * 0.2;
+    if (gridDist(u, N, 256) < 1.3 || gridDist(v, N, 256) < 1.3) { h = 0; b.set(i, 0.13, 0.15, 0.1); }
+    b.height[i] = h;
+    b.rough[i] = 0.85;
+  });
+  return b.build(true, 2);
+}
+
+/**
+ * Painted concrete-block classroom wall (texture = 4 m high): cream blocks over a coloured wainscot to 1.1 m with a
+ * dark rubber skirting; damp stains, scuffs, scribbles and peeling paint.
+ */
+export function schoolWallTex(seed = 63, band: [number, number, number] = [0.22, 0.34, 0.5]): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i, x, y) => {
+    // v = 0 at the floor (wall quads map y / scale)
+    const fromFloor = v * 4;
+    const by = Math.floor(v * 20), off = by % 2 ? 0.5 : 0;
+    const bu = (u * 10 + off) % 1, bv = (v * 20) % 1;
+    const joint = Math.min(bu, 1 - bu) * 25.6 < 0.7 || Math.min(bv, 1 - bv) * 12.8 < 0.6;
+    const n = fbm(u, v, 14, 4, seed);
+    const damp = fbm(u * 0.7, v * 0.3, 4, 5, seed + 5);
+    let r = 0.68, g = 0.64, bb = 0.54;
+    if (fromFloor < 0.12) { r = 0.06; g = 0.06; bb = 0.06; }
+    else if (fromFloor < 1.1) { [r, g, bb] = band; }
+    else if (fromFloor < 1.18) { r = 0.3; g = 0.3; bb = 0.3; }
+    const k = 0.9 + (n - 0.5) * 0.2;
+    b.set(i, r * k, g * k, bb * k);
+    if (joint) b.mul(i, 0.86);
+    if (damp > 0.6) b.mix(i, 0.25, 0.22, 0.14, Math.min(0.6, (damp - 0.6) * 2.5));
+    if (fromFloor > 0.4 && fromFloor < 1.6 && hash(x >> 2, y >> 3, seed + 2) > 0.992) b.set(i, 0.08, 0.08, 0.12); // scribbles
+    const peel = fbm(u, v, 9, 3, seed + 9);
+    if (peel > 0.72) b.mix(i, 0.5, 0.5, 0.48, 0.7);
+    b.height[i] = (joint ? 0 : 0.5) + n * 0.15 - (peel > 0.72 ? 0.2 : 0);
+    b.rough[i] = 0.7;
+  });
+  return b.build(true, 2);
+}
+
+/** Bare painted concrete blocks (gym, stores): grey-white, grimy at the bottom (texture = 4 m). */
+export function blockWallTex(seed = 64): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i) => {
+    const by = Math.floor(v * 20), off = by % 2 ? 0.5 : 0;
+    const bu = (u * 10 + off) % 1, bv = (v * 20) % 1;
+    const joint = Math.min(bu, 1 - bu) * 25.6 < 0.7 || Math.min(bv, 1 - bv) * 12.8 < 0.6;
+    const n = fbm(u, v, 14, 4, seed);
+    const grime = Math.max(0, v - 0.7) * 1.6 + Math.max(0, fbm(u, v, 3, 4, seed + 2) - 0.55);
+    const k = 0.92 + (n - 0.5) * 0.2 - grime * 0.5;
+    b.set(i, 0.62 * k, 0.62 * k, 0.6 * k);
+    if (joint) b.mul(i, 0.84);
+    b.height[i] = (joint ? 0 : 0.5) + n * 0.2;
+    b.rough[i] = 0.8;
+  });
+  return b.build(true, 2);
+}
+
+/** Varnished maple strips of a gym floor (texture = 2 m), scuffed and water-stained; court lines are not on it. */
+export function gymFloorTex(seed = 65, tone: [number, number, number] = [0.58, 0.4, 0.22]): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i, x) => {
+    const strip = Math.floor(u * 28);
+    const len = Math.floor(v * 3 + hash(strip, 0, seed) * 3);
+    const grain = fbm(u * 8, v * 0.6, 20, 3, seed + strip);
+    const k = 0.8 + hash(strip, len, seed) * 0.25 + (grain - 0.5) * 0.25;
+    b.set(i, tone[0] * k, tone[1] * k, tone[2] * k);
+    const edge = ((u * 28) % 1) * 9.1 < 0.6;
+    if (edge) b.mul(i, 0.6);
+    const stain = fbm(u, v, 2, 4, seed + 4);
+    if (stain > 0.62) b.mul(i, 0.65);
+    b.height[i] = edge ? 0 : 0.4 + grain * 0.1;
+    b.rough[i] = stain > 0.62 ? 0.8 : 0.35;
+    void x;
+  });
+  return b.build(true, 1.2);
+}
+
+/** Office carpet tiles: blue-grey loops, stained and worn along the walk lines (texture = 2 m). */
+export function carpetTex(seed = 66): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i, x, y) => {
+    const tx = Math.floor(u * 4), ty = Math.floor(v * 4);
+    const loop = hash(x, y, seed);
+    const stain = fbm(u, v, 3, 4, seed + 2);
+    const k = 0.75 + loop * 0.3 + (tx + ty) % 2 * 0.05 - Math.max(0, stain - 0.55) * 1.2;
+    b.set(i, 0.2 * k, 0.24 * k, 0.3 * k);
+    b.height[i] = loop * 0.4;
+    b.rough[i] = 1;
+  });
+  return b.build(true, 1);
+}
+
+/** Chain-link mesh (alpha): diamond wires on transparent, a little rust (texture = 1 m). */
+export function chainLinkTex(): THREE.Texture {
+  const [c, g] = canvas(128, 128);
+  g.clearRect(0, 0, 128, 128);
+  g.strokeStyle = 'rgba(150,155,150,1)';
+  g.lineWidth = 2.2;
+  for (let k = -128; k < 256; k += 16) {
+    g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 128, 128); g.stroke();
+    g.beginPath(); g.moveTo(k + 128, 0); g.lineTo(k, 128); g.stroke();
+  }
+  g.fillStyle = 'rgba(110,60,30,0.6)';
+  for (let k = 0; k < 40; k++) g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+  const t = canvasTex(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Overgrown hedge leaves (texture = 2 m). */
+export function hedgeTex(seed = 67): TexSet {
+  const b = new Builder(256);
+  b.each((u, v, i, x, y) => {
+    const n = fbm(u, v, 18, 4, seed);
+    const leaf = hash(x >> 1, y >> 1, seed);
+    const k = 0.45 + n * 0.6 + leaf * 0.35;
+    b.set(i, 0.09 * k, 0.16 * k, 0.07 * k);
+    if (leaf > 0.93) b.set(i, 0.2, 0.17, 0.08);
+    b.height[i] = n + leaf * 0.5;
+    b.rough[i] = 0.9;
+  });
+  return b.build(true, 3);
+}

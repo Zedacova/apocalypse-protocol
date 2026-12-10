@@ -4,7 +4,8 @@ import {
 } from '../constants';
 import { DIFFICULTY, GAITS, HORDE, SPECIALS, SPEED, aliveCap, lateSpeedMult, pickGait, specialCap } from '../balance';
 import { ENEMY_DEFS, ENEMY_TYPES, EnemyType, SPECIAL_TYPES, enemyHealth, isBossRound, roundEnemyCount, spawnInterval } from '../enemies';
-import { generateMap, isGallery, type MapData } from '../mapgen';
+import { isGallery, type MapData, type SpawnerDef } from '../mapgen';
+import { buildMatchMap } from '../maps';
 import { FlowField } from '../nav';
 import { PERKS } from '../perks';
 import {
@@ -66,6 +67,15 @@ export class Simulation {
   /** zombies inside each entry passage, in arrival order (rebuilt every tick by assignSlots) */
   entryOccupants: SimEnemy[][];
   entryQueue = 0;
+  /**
+   * Window maps (Escola): every entry is a window in an outer wall with campus outside it. Zombies never appear in
+   * them: they come in from the edges of the campus and walk up (each window has its own flow field to its outside
+   * cell), or hunt the survivors out on the campus.
+   */
+  readonly windowMode: boolean;
+  /** zombies walking to each window (rebuilt every tick by assignSlots) */
+  entryClaims: number[];
+  private approachFields = new Map<number, FlowField>();
   buffs = { double: 0, insta: 0 };
   box: BoxSnap;
   boxRolls = 0;
@@ -88,13 +98,15 @@ export class Simulation {
 
   constructor(settings: MatchSettings, players: PlayerInfo[]) {
     this.settings = settings;
-    this.map = generateMap(settings.seed);
+    this.map = buildMatchMap(settings);
     this.world = new World(this.map);
     this.rng = new Rng(hashSeed(settings.seed + ':sim'));
     this.zoneOpen.add(this.map.zoneOfRoom[this.map.startRoom]);
     this.secretHp = this.map.secrets.map(() => 500);
     this.barHp = this.map.entries.map(() => BOARD_FULL);
     this.entryOccupants = this.map.entries.map(() => []);
+    this.windowMode = this.map.entries.length > 0 && this.map.entries.every((en) => en.out !== undefined);
+    this.entryClaims = this.map.entries.map(() => 0);
     this.box = { spot: this.rng.int(0, this.map.boxSpots.length - 1), state: BOX_IDLE, t: 0, weapon: '', owner: -1, uses: 0 };
     this.light = lightMap(this);
     players.forEach((p, i) => this.addPlayer(p, i));
@@ -684,11 +696,14 @@ export class Simulation {
    * the boss appears in the largest open room.
    */
   spawnEnemy(type: EnemyType, near?: { x: number; z: number }, inside = false): SimEnemy | null {
-    const viaEntry = !inside && type !== EnemyType.Boss && this.map.entries.length > 0;
+    // window maps: every creature (the boss too) comes from out on the campus, out of sight
+    const campus = this.windowMode && !inside ? this.campusOrigin(near) : null;
+    if (this.windowMode && !inside && !campus) return null;
+    const viaEntry = !campus && !inside && type !== EnemyType.Boss && this.map.entries.length > 0;
     const en = viaEntry ? pickEntry(this, near) : null;
     if (viaEntry && !en) return null;
     const at = inside ? this.insideSpot(near) : null;
-    const sp = viaEntry ? null : at ?? this.pickSpawner(near) ?? this.bossSpot();
+    const sp = campus ? campus.from : viaEntry ? null : at ?? this.pickSpawner(near) ?? this.bossSpot();
     if (!sp && !en) return null;
     const def = ENEMY_DEFS[type];
     const r = this.round;
@@ -712,12 +727,19 @@ export class Simulation {
       side: this.rng.chance(0.5) ? 1 : -1, phase: 1, ox: o.x, oz: o.z, leapTx: 0, leapTz: 0, invuln: 0, stagger: 0, dead: false, anim: this.rng.int(0, 255),
       partHp: PARTS.map((d) => d.hp * hp), partHits: new Array(PART_COUNT).fill(0), wound: new Array(PART_COUNT).fill(0),
       severed: 0, critMask: 0, headGone: 0, fallDur: 0, lastPart: -1,
-      entry: -1, slot: 99, queue: 0, tearPlayer: -1,
+      entry: -1, slot: 99, queue: 0, tearPlayer: -1, goal: -1,
       surf: 0, lure: 0, tx: 0, tz: 0, holdP: -1, holdT: 0, abilityHp: 0, recover: 0,
     };
     if (en) enterPassage(this, e, en);
     if (at) { e.x = e.ox = e.spawnX = at.x; e.z = e.oz = e.spawnZ = at.z; e.y = this.world.floorAt(at.x, at.z); }
-    if (type === EnemyType.Boss) {
+    if (campus) {
+      // it rises where it stands (ES_SPAWN without moving), then walks to its window or after its prey
+      e.x = e.ox = e.spawnX = campus.from.x; e.z = e.oz = e.spawnZ = campus.from.z;
+      e.y = this.world.floorAt(e.x, e.z);
+      e.goal = campus.goal;
+      if (campus.goal >= 0) this.entryClaims[campus.goal]++;
+      if (type === EnemyType.Boss) e.invuln = 3;
+    } else if (type === EnemyType.Boss) {
       // boss appears at the center of the largest open room
       const rooms = this.map.rooms.filter((q) => this.zoneOpen.has(this.map.zoneOfRoom[q.id]) && !isGallery(q.type) && q.type !== 'secret');
       const big = rooms.sort((a, b) => b.w * b.h - a.w * a.h)[0];
@@ -735,6 +757,100 @@ export class Simulation {
     }
     this.enemies.push(e);
     return e;
+  }
+
+  /** Is (x, z) out on the campus, under the open sky? */
+  isOutdoors(x: number, z: number): boolean {
+    const c = this.world.cellAt(x, z);
+    return c >= 0 && this.map.ceilH[c] === 0 && this.map.room[c] >= 0 && this.map.rooms[this.map.room[c]].ceil === 0;
+  }
+
+  /** Window maps: the walking distance field from every cell to the outside of window `id` (kept until the world changes). */
+  approachField(id: number): FlowField | null {
+    const en = this.map.entries[id];
+    if (!en || en.out === undefined) return null;
+    let f = this.approachFields.get(id);
+    if (!f) { f = new FlowField(this.world); this.approachFields.set(id, f); }
+    if (f.version !== this.world.version || f.goal !== en.out) f.compute(en.out);
+    return f;
+  }
+
+  /**
+   * Window maps: a spot on the campus to bring a creature in from. Out of every survivor's sight (walls, buildings,
+   * windows count: a spot seen through a window is seen), at least 12 m from all of them, and on foot `minD`..`maxD`
+   * cells from where it is going by `field` (no doors to cross: closed doors and gates are walls to it).
+   */
+  campusSpot(field: FlowField, minD: number, maxD: number, minNear = 12): SpawnerDef | null {
+    const alive = [...this.players.values()].filter((p) => p.state !== PS_DEAD);
+    const cands: { s: SpawnerDef; w: number; near: number }[] = [];
+    for (const s of this.map.spawners) {
+      if (s.kind !== 'edge') continue;
+      const d = field.dist[s.cell];
+      if (!Number.isFinite(d)) continue;
+      let near = Infinity;
+      for (const p of alive) near = Math.min(near, Math.hypot(p.x - s.x, p.z - s.z));
+      if (near < minNear) continue;
+      cands.push({ s, w: d < minD ? 0.12 : d > maxD ? 0.08 : 1, near });
+    }
+    if (!cands.length) return null;
+    // look for hidden ones among a random handful, the best placed first
+    this.rng.shuffle(cands);
+    cands.sort((a, b) => b.w - a.w);
+    const hidden: typeof cands = [];
+    for (const q of cands.slice(0, 28)) {
+      const y = this.map.floorH[q.s.cell] + 1.3;
+      if (alive.every((p) => !this.world.lineOfSight(p.x, p.y + 1.6, p.z, q.s.x, y, q.s.z))) hidden.push(q);
+      if (hidden.length >= 6) break;
+    }
+    const pool = hidden.length ? hidden : cands.filter((q) => q.near >= 24);
+    if (!pool.length) return null;
+    return this.rng.weighted(pool, (q) => q.w).s;
+  }
+
+  /**
+   * Window maps: where a new creature comes from and where it goes. A survivor out on the campus is hunted where they
+   * are; one indoors draws the creature to a window (picked like any entry), which it walks to from out of sight.
+   */
+  private campusOrigin(near?: { x: number; z: number }): { from: { x: number; z: number; nx: number; nz: number; cell: number }; goal: number } | null {
+    const alive = [...this.players.values()].filter((p) => p.state === PS_ALIVE);
+    const ref = !near && alive.length ? alive[this.rng.int(0, alive.length - 1)] : null;
+    if (ref && this.isOutdoors(ref.x, ref.z)) {
+      const f = this.fields.get(ref.id);
+      const s = f && f.goal >= 0 ? this.campusSpot(f, 8, 34) : null;
+      if (s) return { from: s, goal: -1 };
+    }
+    const en = pickEntry(this, near ?? (ref ? { x: ref.x, z: ref.z } : undefined));
+    if (!en || en.out === undefined) return null;
+    const f = this.approachField(en.id)!;
+    const s = this.campusSpot(f, 7, 30);
+    if (s) return { from: s, goal: en.id };
+    // nowhere unseen that leads to it: it comes round the corner of the building, right outside the window
+    const W = this.map.w;
+    const x = ((en.out % W) + 0.5) * CELL, z = (Math.floor(en.out / W) + 0.5) * CELL;
+    return { from: { x, z, nx: -en.nx, nz: -en.nz, cell: en.out }, goal: en.id };
+  }
+
+  /**
+   * Window maps: a creature that can get nowhere (stuck twice on its way) is taken off and brought back in from out
+   * of sight, 20 m or more from every survivor, still outside: never inside a building, never close to anyone.
+   */
+  relocateOnCampus(e: SimEnemy): boolean {
+    const tgt = this.players.get(e.target);
+    let field: FlowField | null = null, goal = -1;
+    if (tgt && tgt.state === PS_ALIVE && this.isOutdoors(tgt.x, tgt.z)) field = this.fields.get(tgt.id) ?? null;
+    if (!field) {
+      const en = pickEntry(this, tgt ? { x: tgt.x, z: tgt.z } : undefined);
+      if (en) { field = this.approachField(en.id); goal = en.id; }
+    }
+    const s = field ? this.campusSpot(field, 6, 34, 20) : null;
+    if (!s) return false;
+    e.x = e.ox = e.spawnX = s.x; e.z = e.oz = e.spawnZ = s.z;
+    e.y = this.world.floorAt(s.x, s.z);
+    e.vx = e.vz = e.vy = 0;
+    e.goal = goal;
+    e.state = ES_SPAWN; e.stateT = 0;
+    e.lastProgress = this.time; e.bestDist = Infinity;
+    return true;
   }
 
   /** A free floor spot at or around `near` (the first player's start when not given). */

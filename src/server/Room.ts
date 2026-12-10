@@ -1,6 +1,7 @@
 import type { WebSocket } from 'ws';
 import { MAX_PLAYERS, SNAPSHOT_RATE, TICK_DT, TICK_RATE, type CharacterId } from '../shared/constants';
 import type { ClientMsg, LobbyPlayer, MatchSettings, ServerMsg } from '../shared/protocol';
+import { DEFAULT_MAP, isMapId, type MapId } from '../shared/maps';
 import { randomSeedString } from '../shared/rng';
 import { Simulation } from '../shared/sim/Simulation';
 
@@ -29,8 +30,10 @@ export class Room {
   static LOAD_TIMEOUT = 45;
   onEmpty: (() => void) | null = null;
 
-  constructor(code: string) {
+  constructor(code: string, map: MapId = DEFAULT_MAP) {
     this.code = code;
+    // the map is the creator's choice, checked here too (never trusted as sent)
+    this.settings.map = isMapId(map) ? map : DEFAULT_MAP;
   }
 
   get inGame() { return !!this.sim; }
@@ -70,7 +73,14 @@ export class Room {
         return;
       case 'settings':
         if (this.inGame || c.id !== this.host) return;
-        this.settings = { ...this.settings, ...m.settings };
+        {
+          // only the known fields, each one valid, are taken (the map must be one the server has)
+          const s = m.settings;
+          if (typeof s.seed === 'string') this.settings.seed = s.seed;
+          if (s.economy === 'shared' || s.economy === 'individual') this.settings.economy = s.economy;
+          if (s.difficulty === 'normal' || s.difficulty === 'hard') this.settings.difficulty = s.difficulty;
+          if (isMapId(s.map)) this.settings.map = s.map;
+        }
         if (!this.settings.seed) this.settings.seed = randomSeedString();
         for (const o of this.clients.values()) if (o.id !== this.host) o.ready = false;
         this.broadcastLobby();
@@ -102,12 +112,13 @@ export class Room {
   private startMatch() {
     const players = [...this.clients.values()].map((c) => ({ id: c.id, name: c.name, character: c.character }));
     try {
-      this.sim = new Simulation(this.settings, players);
+      // a copy: the settings the match runs on (and that every client is sent) stay fixed while it runs
+      this.sim = new Simulation({ ...this.settings }, players);
     } catch (err) {
       for (const c of this.clients.values()) this.send(c, { t: 'error', msg: 'Falha ao gerar mapa: ' + String(err) });
       return;
     }
-    for (const c of this.clients.values()) this.send(c, { t: 'start', settings: this.settings, you: c.id, players });
+    for (const c of this.clients.values()) this.send(c, { t: 'start', settings: { ...this.sim.settings }, you: c.id, players });
     this.snapAcc = 0;
     this.overTimer = 0;
     this.loaded.clear();

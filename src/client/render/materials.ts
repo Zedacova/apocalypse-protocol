@@ -8,7 +8,21 @@ export type MatKey =
   | 'ceil' | 'ceil_metal'
   // expanded map rooms
   | 'wall_ornate' | 'floor_marble' | 'ceil_coffer' | 'wall_hospital' | 'floor_vinyl' | 'wall_tile' | 'floor_quarry'
-  | 'wall_corrugated' | 'wall_scorched' | 'floor_scorched';
+  | 'wall_corrugated' | 'wall_scorched' | 'floor_scorched'
+  // the Escola map: classrooms and halls, the gym, and the campus (its open ground faintly moonlit)
+  | 'wall_school' | 'wall_school_red' | 'wall_block' | 'wall_facade' | 'floor_gym' | 'floor_carpet' | 'floor_wood'
+  | 'floor_grass' | 'floor_road' | 'floor_paving' | 'floor_rubber' | 'floor_sand';
+
+/**
+ * Open ground under the night sky: a faint cold light of its own (the moon), so the campus reads at a distance where no
+ * lamp reaches, while the blocks' interiors stay as dark as their lamps leave them.
+ */
+function moonlit(m: THREE.MeshStandardMaterial, k: number) {
+  m.emissive = new THREE.Color(0x8fa4c8);
+  m.emissiveMap = m.map;
+  m.emissiveIntensity = k;
+  return m;
+}
 
 function std(set: T.TexSet, opts: THREE.MeshStandardMaterialParameters = {}, normalScale = 1) {
   const m = new THREE.MeshStandardMaterial({
@@ -73,6 +87,26 @@ export class Materials {
   readonly pane: THREE.MeshBasicMaterial;
   /** warm bulbs (chandeliers, wall lamps) */
   readonly bulb: THREE.MeshBasicMaterial;
+  /** Escola map: chain-link fence mesh, hedge leaves, painted wood (houses, benches), roofing felt (built on first use) */
+  private _school: { chain: THREE.MeshStandardMaterial; hedge: THREE.MeshStandardMaterial; paint: THREE.MeshStandardMaterial; roof: THREE.MeshStandardMaterial; solar: THREE.MeshStandardMaterial; leaves: THREE.MeshStandardMaterial; whiteboard: THREE.MeshStandardMaterial; chalk: THREE.MeshStandardMaterial; plastic: THREE.MeshStandardMaterial; yellow: THREE.MeshStandardMaterial; glassDark: THREE.MeshStandardMaterial } | null = null;
+  get school() {
+    if (this._school) return this._school;
+    const chainMap = T.chainLinkTex();
+    const hedge = T.hedgeTex();
+    return (this._school = {
+      chain: new THREE.MeshStandardMaterial({ map: chainMap, alphaTest: 0.4, transparent: false, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.6, color: 0xb8bcb8 }),
+      hedge: moonlit(std(hedge, {}, 1), 0.1),
+      paint: std(T.paintedMetalTex(71, [0.5, 0.48, 0.42]), { metalness: 0.05 }),
+      roof: std(T.concreteTex(72, [0.2, 0.2, 0.21])),
+      solar: new THREE.MeshStandardMaterial({ color: 0x0c1830, roughness: 0.15, metalness: 0.7 }),
+      leaves: moonlit(std(hedge, { color: 0x6f8a58 }, 1), 0.08),
+      whiteboard: new THREE.MeshStandardMaterial({ color: 0xc9cbc4, roughness: 0.25 }),
+      chalk: new THREE.MeshStandardMaterial({ color: 0x1d3328, roughness: 0.9 }),
+      plastic: new THREE.MeshStandardMaterial({ color: 0x23507a, roughness: 0.6 }),
+      yellow: new THREE.MeshStandardMaterial({ color: 0xc8a020, roughness: 0.5, metalness: 0.1 }),
+      glassDark: new THREE.MeshStandardMaterial({ color: 0x1a2430, roughness: 0.05, metalness: 0.8, transparent: true, opacity: 0.55, depthWrite: false }),
+    });
+  }
   readonly sprites: { glow: THREE.Texture; flash: THREE.Texture; smoke: THREE.Texture; blood: THREE.Texture; sky: THREE.Texture };
   readonly sets: Record<string, T.TexSet> = {};
 
@@ -106,6 +140,18 @@ export class Materials {
       wall_corrugated: () => std(T.corrugatedTex(), { ...vc, metalness: 0.3 }, 1.2),
       wall_scorched: () => std(scorched(), vc, 1),
       floor_scorched: () => std(scorched(), vc, 1),
+      wall_school: () => std(T.schoolWallTex(), vc, 0.8),
+      wall_school_red: () => std(T.schoolWallTex(68, [0.46, 0.16, 0.13]), vc, 0.8),
+      wall_block: () => std(T.blockWallTex(), vc, 0.8),
+      wall_facade: () => moonlit(std(T.brickTex(5), vc, 1), 0.07),
+      floor_gym: () => std(T.gymFloorTex(), vc, 0.6),
+      floor_carpet: () => std(T.carpetTex(), vc, 0.6),
+      floor_wood: () => std(T.gymFloorTex(69, [0.34, 0.2, 0.11]), vc, 0.6),
+      floor_grass: () => moonlit(std(T.grassTex(), vc, 1), 0.16),
+      floor_road: () => moonlit(std(T.asphaltTex(7), vc, 1), 0.14),
+      floor_paving: () => moonlit(std(T.pavingTex(), vc, 0.8), 0.12),
+      floor_rubber: () => moonlit(std(T.rubberTex(), vc, 0.6), 0.12),
+      floor_sand: () => moonlit(std(T.dirtTex(70), { ...vc, color: 0xc8b48a }, 1), 0.12),
     });
     let scorchedSet: T.TexSet | null = null;
     const scorched = () => (scorchedSet ??= T.scorchedTex());

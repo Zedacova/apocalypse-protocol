@@ -1,9 +1,12 @@
+import type { MapId } from './maps';
 import type { CharacterId } from './constants';
 
 export interface MatchSettings {
   seed: string;
   economy: 'shared' | 'individual';
   difficulty: 'normal' | 'hard';
+  /** map of the match (shared/maps.ts MAP_IDS); the original 'rooms' map when absent */
+  map?: MapId;
 }
 
 export interface PlayerInfo {
@@ -19,7 +22,7 @@ export interface LobbyPlayer extends PlayerInfo {
 export type UseKind = 'door' | 'wall' | 'perk' | 'box' | 'pap' | 'relic';
 
 export type ClientMsg =
-  | { t: 'create'; name: string; character: CharacterId }
+  | { t: 'create'; name: string; character: CharacterId; map?: MapId }
   | { t: 'join'; code: string; name: string; character: CharacterId }
   | { t: 'lobby'; character?: CharacterId; ready?: boolean }
   | { t: 'settings'; settings: Partial<MatchSettings> }
@@ -199,6 +202,8 @@ export type GameEvent =
   | { e: 'bfix'; id: number; p: number; b: number }
   /** a zombie swung at player `p` through the gaps of barricade `id` */
   | { e: 'bswipe'; id: number; z: number; p: number }
+  /** window maps: zombie `z` walked up from the campus and stepped into the bay of window `id` */
+  | { e: 'bapproach'; id: number; z: number }
   /** Inchado: dying body swells (`t` seconds to the burst), then bursts into a toxic cloud */
   | { e: 'swell'; id: number; x: number; y: number; z: number; t: number }
   | { e: 'burst'; x: number; y: number; z: number; r: number }

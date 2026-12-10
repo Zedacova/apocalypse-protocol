@@ -1,15 +1,16 @@
 import { CELL, PLAYER_RADIUS } from '../constants';
-import { GAITS, SPECIALS, SPEED, aggression, lateDamageMult } from '../balance';
+import { GAITS, SPECIALS, SPEED, aggression, entrySlots, lateDamageMult } from '../balance';
 import { ENEMY_DEFS, EnemyType } from '../enemies';
 import { armsLost, feetLost, handsLost, legsLost, ARM_L, ARM_R } from '../body';
 import {
   EF_ACID, EF_ACID_SHIFT, EF_BURN, EF_CEIL, EF_CRAWLING, EF_GAS, EF_LIMP, EF_LURED, EF_NOARM_L, EF_NOARM_R, EF_PAINT, EF_PAINT_SHIFT, EF_RUNNER, EF_SHOCK, EF_STUN, EF_WOUNDED,
-  ES_ATTACK, ES_CHARGE, ES_CHASE, ES_FALL, ES_IDLE, ES_LEAP, ES_RECOVER, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_SPECIAL, ES_STAGGER, ES_THROW, ES_VENT,
+  ES_ATTACK, ES_BREACH, ES_CHARGE, ES_CHASE, ES_FALL, ES_IDLE, ES_LEAP, ES_RECOVER, ES_RETREAT, ES_ROAR, ES_SLAM, ES_SPAWN, ES_SPECIAL, ES_STAGGER, ES_THROW, ES_VENT,
   ES_WALL, ES_WIND,
   PROJ_KINDS, PS_ALIVE,
 } from '../protocol';
 import { destroyProp, explode } from './combat';
-import { assignSlots, enterPassage, pickEntry, updateBreach } from './barricades';
+import { assignSlots, enterPassage, entryDepth, joinPassage, leavePassage, pickEntry, updateBreach } from './barricades';
+import type { FlowField } from '../nav';
 import { checkHolds, isSpecial, seeksWall, specialChase, specialState, type Move } from './specials';
 import type { Simulation } from './Simulation';
 import type { SimEnemy, SimPlayer } from './types';
@@ -76,6 +77,73 @@ function angleTo(a: number, b: number, maxStep: number) {
 }
 
 /** Nearest alive player by flow-field distance (falls back to euclidean). */
+/**
+ * Window maps: the way a creature on the campus (or shut in a block) takes to its prey. Returns the flow field to
+ * follow to a window when the prey is indoors and the window is the shorter way (or the only one), null to hunt the
+ * prey directly on its own field. Steps into the window's bay on arrival (e.entry is then set).
+ */
+function campusRoute(sim: Simulation, e: SimEnemy, t: SimPlayer, dt: number): FlowField | null {
+  const tf = sim.fields.get(t.id);
+  const direct = tf ? tf.at(e.x, e.z) : Infinity;
+  const W = sim.map.w;
+  if (e.goal !== undefined && e.goal >= 0) {
+    const en = sim.map.entries[e.goal];
+    const af = en ? sim.approachField(en.id) : null;
+    const ad = af ? af.at(e.x, e.z) : Infinity;
+    const inner = tf && en ? tf.dist[en.cell] : Infinity;
+    // the prey can be reached on foot more quickly (it came out, or a door was opened): after it
+    if (Number.isFinite(direct) && direct < ad + inner + 6) { e.goal = -1; return null; }
+    // this window no longer leads anywhere near the prey: choose again
+    if (!Number.isFinite(ad) || ((sim.tick + e.id) % 30 === 0 && !(inner < 30))) e.goal = -1;
+    else {
+      const ox = ((en.out! % W) + 0.5) * CELL, oz = (Math.floor(en.out! / W) + 0.5) * CELL;
+      if (Math.hypot(e.x - ox, e.z - oz) < 1.15) {
+        if (sim.entryOccupants[en.id].length < entrySlots(sim.round).capacity) {
+          e.goalWait = 0;
+          joinPassage(sim, e, en);
+          return null;
+        }
+        // full: waits its turn a moment, then tries another window
+        e.goalWait = (e.goalWait ?? 0) + dt;
+        if (e.goalWait > 2.5) { e.goalWait = 0; e.goal = -1; return af; }
+        return null;
+      }
+      return af;
+    }
+  }
+  if (Number.isFinite(direct)) return null;
+  const en = bestWindow(sim, e, tf);
+  if (!en) return null;
+  e.goal = en.id;
+  e.goalWait = 0;
+  e.lastProgress = sim.time; e.bestDist = Infinity;
+  return sim.approachField(en.id);
+}
+
+/** The open window that gets a creature to its prey soonest: walk to the window, then through the building to the prey. */
+function bestWindow(sim: Simulation, e: SimEnemy, tf: FlowField | undefined) {
+  const { capacity } = entrySlots(sim.round);
+  const ranked: { en: (typeof sim.map.entries)[number]; s: number }[] = [];
+  for (const en of sim.map.entries) {
+    if (!sim.zoneOpen.has(sim.map.zoneOfRoom[en.room]) || en.out === undefined) continue;
+    const inner = tf ? tf.dist[en.cell] : Infinity;
+    if (!Number.isFinite(inner)) continue;
+    const load = sim.entryOccupants[en.id].length + sim.entryClaims[en.id];
+    ranked.push({ en, s: inner + Math.hypot(en.x - e.x, en.z - e.z) / CELL * 1.25 + Math.max(0, load - capacity) * 6 });
+  }
+  ranked.sort((a, b) => a.s - b.s);
+  let best: (typeof ranked)[number]['en'] | null = null, bs = Infinity;
+  for (const { en } of ranked.slice(0, 3)) {
+    const af = sim.approachField(en.id);
+    const ad = af ? af.at(e.x, e.z) : Infinity;
+    if (!Number.isFinite(ad)) continue;
+    const load = sim.entryOccupants[en.id].length + sim.entryClaims[en.id];
+    const s = ad + tf!.dist[en.cell] + Math.max(0, load - capacity) * 6;
+    if (s < bs) { bs = s; best = en; }
+  }
+  return best;
+}
+
 function chooseTarget(sim: Simulation, e: SimEnemy): SimPlayer | null {
   let best: SimPlayer | null = null, bd = Infinity;
   // hunters prefer the player that the fewest enemies are chasing (to split the team)
@@ -133,6 +201,14 @@ export function updateEnemies(sim: Simulation, dt: number) {
     // breaking in through a barricaded entry: scripted on the passage line until it climbs out
     if (e.entry >= 0) {
       e.stagger = 0;
+      // window maps: still outside the boards while its prey went out onto the campus, where it can be reached on foot
+      if (sim.windowMode && e.state === ES_BREACH && tAlive && (sim.tick + e.id) % 8 === 0) {
+        const en = sim.map.entries[e.entry];
+        if (en && en.out !== undefined && entryDepth(en, e.x, e.z) > 0.35 && sim.isOutdoors(tAlive.x, tAlive.z)) {
+          const tf = sim.fields.get(tAlive.id);
+          if (tf && Number.isFinite(tf.dist[en.out])) { leavePassage(sim, e, en); continue; }
+        }
+      }
       if (updateBreach(sim, e, dt, injuredSpeed(e, e.speed), attackProfile(e))) continue;
     }
 
@@ -150,7 +226,7 @@ export function updateEnemies(sim: Simulation, dt: number) {
         const dur = e.type === EnemyType.Boss ? 3 : 1.5;
         const t = Math.min(1, e.stateT / dur);
         const s = t * t * (3 - 2 * t);
-        if (e.type !== EnemyType.Boss) {
+        if (e.type !== EnemyType.Boss || sim.windowMode) {
           e.x = e.ox + (e.spawnX - e.ox) * s;
           e.z = e.oz + (e.spawnZ - e.oz) * s;
         }
@@ -416,15 +492,24 @@ export function updateEnemies(sim: Simulation, dt: number) {
           bossSpecial(sim, e, tAlive, dist);
           if (e.state !== ES_CHASE) break;
         }
+        // window maps: off to a window when its prey is indoors out of reach on foot
+        let route: FlowField | null = null;
+        if (sim.windowMode) {
+          route = campusRoute(sim, e, tAlive, dt);
+          if (e.entry >= 0) continue; // stepped into the window's bay
+          if (e.goal !== undefined && e.goal >= 0 && !route) { speed = 0; faceTarget = true; break; } // waiting at a full window
+        }
         // movement
         let wx = tAlive.x, wz = tAlive.z;
-        const direct = dist < 3.2 && Math.abs(dy) < 1.0;
+        const direct = !route && dist < 3.2 && Math.abs(dy) < 1.0;
         if (!direct) {
-          const f = sim.fields.get(tAlive.id);
+          const f = route ?? sim.fields.get(tAlive.id);
           const nxt = f ? f.next(e.x, e.z) : null;
           if (nxt) { wx = nxt[0]; wz = nxt[1]; }
           // progress tracking (stuck detection)
           const fd = f ? f.at(e.x, e.z) : Infinity;
+          // nowhere to go on foot and no window to make for (the prey is shut in elsewhere): it prowls where it is
+          if (sim.windowMode && !route && !Number.isFinite(fd)) { wx = e.x + Math.sin(sim.time * 0.4 + e.id); wz = e.z + Math.cos(sim.time * 0.37 + e.id * 1.3); speed *= 0.35; }
           if (fd < e.bestDist - 0.5) { e.bestDist = fd; e.lastProgress = sim.time; }
         } else { e.lastProgress = sim.time; }
         if (e.type === EnemyType.Hunter && mobile && dist > 3.5 && dist < 16) {
@@ -443,8 +528,17 @@ export function updateEnemies(sim: Simulation, dt: number) {
           wx = mv.x; wz = mv.z; speed = mv.speed;
         }
         desiredX = wx - e.x; desiredZ = wz - e.z;
+        // window maps: never put back in an entry. Stuck once, it finds another way (another window); stuck again, it is
+        // brought back in from the edge of the campus, out of sight and far from everyone
+        if (sim.windowMode) {
+          if (sim.time - e.lastProgress > 9 && dist > 6) {
+            e.lastProgress = sim.time; e.bestDist = Infinity;
+            e.stuck = (e.stuck ?? 0) + 1;
+            e.goal = -1;
+            if (e.stuck >= 2 && sim.relocateOnCampus(e)) { e.stuck = 0; continue; }
+          }
         // stuck: start over from an entry near the target (it has to break in again if the planks are up)
-        if (sim.time - e.lastProgress > 9 && dist > 14 && e.type !== EnemyType.Boss && sim.map.entries.length) {
+        } else if (sim.time - e.lastProgress > 9 && dist > 14 && e.type !== EnemyType.Boss && sim.map.entries.length) {
           const en = pickEntry(sim, { x: tAlive.x, z: tAlive.z });
           if (en) {
             enterPassage(sim, e, en);

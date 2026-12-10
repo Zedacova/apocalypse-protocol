@@ -1,5 +1,6 @@
 import { CHARACTER_IDS } from './constants';
 import { NO_DANCE, validDance } from './dances';
+import { isMapId } from './maps';
 import type { ClientMsg } from './protocol';
 
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e5;
@@ -13,6 +14,7 @@ export function validateClientMsg(raw: unknown): ClientMsg | null {
   const m = raw as Record<string, unknown>;
   switch (m.t) {
     case 'create':
+      if (m.map !== undefined && !isMapId(m.map)) return null;
       return str(m.name, 24) && CHARACTER_IDS.includes(m.character as never) ? (m as ClientMsg) : null;
     case 'join':
       return str(m.code, 8) && str(m.name, 24) && CHARACTER_IDS.includes(m.character as never) ? (m as ClientMsg) : null;
@@ -26,6 +28,7 @@ export function validateClientMsg(raw: unknown): ClientMsg | null {
       if (s.seed !== undefined && !(str(s.seed, 24) && /^[A-Za-z0-9_-]*$/.test(s.seed as string))) return null;
       if (s.economy !== undefined && s.economy !== 'shared' && s.economy !== 'individual') return null;
       if (s.difficulty !== undefined && s.difficulty !== 'normal' && s.difficulty !== 'hard') return null;
+      if (s.map !== undefined && !isMapId(s.map)) return null;
       return m as ClientMsg;
     }
     case 'start':

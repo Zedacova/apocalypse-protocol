@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CELL } from '../../shared/constants';
 import { RAIL_DROP } from '../../shared/world';
 import { buildStructure } from './structure';
-import { CELL_ENTRY, CELL_SOLID, ENTRY_DEPTH, ENTRY_H, ENTRY_HALF_W, type MapData, type Room, type Theme } from '../../shared/mapgen';
+import { CELL_ENTRY, CELL_SOLID, ENTRY_DEPTH, ENTRY_H, ENTRY_HALF_W, type EntryDef, type MapData, type Room, type Theme } from '../../shared/mapgen';
+import { WINDOW_SILL_OUT } from '../../shared/sim/barricades';
 import type { MatKey, Materials } from './materials';
 
 const DIRS: [number, number][] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -32,8 +33,21 @@ class Acc {
   }
 }
 
-function themeMats(theme: Theme, type: Room['type']): { wall: MatKey; floor: MatKey; ceil: MatKey; scale: number; pit?: MatKey; pitScale?: number } {
+/** Escola map: the floor material of each campus surface (shared/school.ts GROUND). */
+const GROUND_MAT: MatKey[] = [
+  'floor_concrete', 'floor_grass', 'floor_road', 'floor_paving', 'floor_road', 'floor_grass', 'floor_grass', 'floor_rubber', 'floor_sand',
+  'floor_gym', 'floor_lab', 'floor_vinyl', 'floor_terrazzo', 'floor_carpet', 'floor_concrete', 'floor_wood',
+];
+
+function themeMats(theme: Theme, type: Room['type'], kind?: string): { wall: MatKey; floor: MatKey; ceil: MatKey; scale: number; pit?: MatKey; pitScale?: number } {
   switch (theme) {
+    case 'school': {
+      const wall: MatKey = kind === 'gym' || kind === 'storage' ? 'wall_block'
+        : kind === 'restroom' || kind === 'kitchen' || kind === 'lockers' || kind === 'infirmary' ? 'wall_tile'
+          : kind === 'lobby' || kind === 'auditorium' || kind === 'hall' ? 'wall_school_red' : 'wall_school';
+      return { wall, floor: 'floor_vinyl', ceil: 'ceil', scale: 4 };
+    }
+    case 'campus': return { wall: 'wall_facade', floor: 'floor_grass', ceil: 'ceil', scale: 4 };
     case 'grand': return { wall: 'wall_ornate', floor: 'floor_marble', ceil: 'ceil_coffer', scale: 6, pit: 'wall_ornate', pitScale: 6 };
     case 'hospital': return { wall: 'wall_hospital', floor: 'floor_vinyl', ceil: 'ceil', scale: 6, pit: 'wall_tile', pitScale: 3 };
     case 'industrial': return { wall: 'wall_corrugated', floor: 'floor_concrete', ceil: 'ceil_metal', scale: 4 };
@@ -145,15 +159,17 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
     }
   };
 
+  const school = map.school;
   const boxGeoms: THREE.BufferGeometry[] = [];
   for (let cz = 0; cz < map.h; cz++) for (let cx = 0; cx < W; cx++) {
     const c = cz * W + cx;
     if (map.cells[c] === CELL_SOLID || map.cells[c] === CELL_ENTRY) continue;
     const room = roomOf(c);
-    const tm = themeMats(room.theme, room.type);
+    const tm = themeMats(room.theme, room.type, room.kind);
     const fh = map.floorH[c];
+    const floorMat: MatKey = school ? GROUND_MAT[school.ground[c]] ?? tm.floor : tm.floor;
     // floor
-    if (!isStair(c)) flatQuad(acc(tm.floor), cx, cz, fh, true, tm.floor === 'floor_dirt' ? 4 : 2, fh);
+    if (!isStair(c)) flatQuad(acc(floorMat), cx, cz, fh, true, floorMat === 'floor_dirt' || school ? 4 : 2, fh);
     else {
       // steps
       const d = map.stairDir[c];
@@ -183,11 +199,25 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
       const [dx, dz] = DIRS[d];
       const nx = cx + dx, nz = cz + dz;
       const ex = (cx + 0.5) * CELL + dx * CELL / 2, ez = (cz + 0.5) * CELL + dz * CELL / 2;
+      if (school) {
+        // the campus: fences and hedges are built on their own (schoolDecor); a block seen from outside is its brick
+        // façade up to the roof, also over its doors and windows
+        const n = nz * W + nx;
+        const inBounds = nx >= 0 && nz >= 0 && nx < W && nz < map.h;
+        if (!inBounds || (school.fence[n] && school.building[n] < 0)) continue;
+        if (map.ceilH[c] === 0 && room.ceil === 0) {
+          const base = map.cells[n] === CELL_SOLID ? 0 : map.ceilH[n];
+          if (school.roof[n] > base) wallQuad(acc('wall_facade'), ex, ez, -dx, -dz, base, school.roof[n], 4);
+          continue;
+        }
+      }
       if (solid(nx, nz)) {
         wallQuad(acc(tm.wall), ex, ez, -dx, -dz, isStair(c) ? 0 : fh, wallTop(c), tm.scale);
         continue;
       }
       const n = nz * W + nx;
+      // a door or window through a block's outer wall: its outside face is the façade's business
+      if (school && map.ceilH[n] === 0 && map.rooms[map.room[n]]?.ceil === 0) continue;
       const topC = wallTop(c), topN = wallTop(n);
       if (topN < topC - 0.01) wallQuad(acc(tm.wall), ex, ez, -dx, -dz, topN, topC, tm.scale, false);
       if (!isStair(c) && !isStair(n) && map.floorH[n] > fh + 0.01) {
@@ -201,6 +231,7 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
 
   // zombie entry passages: jambs narrowing the opening, then a short corridor fading into black
   const backs: THREE.BufferGeometry[] = [];
+  const windowBays: EntryDef[] = [];
   {
     const quad = (a: Acc, p: number[][], n: number[], uv: number[][], col: number[]) => {
       const ids = p.map((q, i) => a.vert(q[0], q[1], q[2], n[0], n[1], n[2], uv[i][0], uv[i][1], col[i]));
@@ -215,11 +246,47 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
     const fade = (d: number) => 0.62 * Math.pow(1 - d / D, 1.6) + 0.035;
     for (const en of map.entries) {
       const room = map.rooms[en.room];
-      const tm = themeMats(room.theme, room.type);
+      const tm = themeMats(room.theme, room.type, room.kind);
       const fh = map.floorH[en.cell];
       const rx = en.nz, rz = -en.nx; // lateral axis
       const P = (lat: number, y: number, d: number) => [en.x + rx * lat - en.nx * d, fh + y, en.z + rz * lat - en.nz * d];
       const wuv = (q: number[]) => [(q[0] * rx + q[2] * rz) / tm.scale, q[1] / tm.scale];
+      if (en.sill) {
+        // a window through the outer wall (Escola): inner sill, a bay as deep as the wall open to the campus, a low outer
+        // sill; the zombies step into the bay from outside, tear the boards off the inner face and climb over the sill
+        const S = en.sill, SO = WINDOW_SILL_OUT, D2 = CELL;
+        const fa = acc('wall_facade'), rv = acc('floor_concrete');
+        const face = (a: Acc, l0: number, l1: number, y0: number, y1: number, d: number, out: boolean, uvs = tm.scale) => {
+          const pts = [P(l0, y0, d), P(l1, y0, d), P(l1, y1, d), P(l0, y1, d)];
+          quad(a, pts, out ? [-en.nx, 0, -en.nz] : [en.nx, 0, en.nz], pts.map((q) => [(q[0] * rx + q[2] * rz) / uvs, q[1] / uvs]), [0.6, 0.6, 1, 1]);
+        };
+        // inner face: jambs, and the wall under the sill
+        for (const [l0, l1] of [[-CELL / 2, -HW], [HW, CELL / 2]]) face(acc(tm.wall), l0, l1, 0, H, 0, false);
+        face(acc(tm.wall), -HW, HW, 0, S, 0, false);
+        // outer face: jambs and the low wall under the outer sill
+        for (const [l0, l1] of [[-CELL / 2, -HW], [HW, CELL / 2]]) face(fa, l0, l1, 0, H, D2, true, 4);
+        face(fa, -HW, HW, 0, SO, D2, true, 4);
+        // the reveals and the head of the bay (bare concrete), its floor
+        for (const side of [-1, 1]) {
+          const pts = [P(side * HW, 0, 0), P(side * HW, 0, D2), P(side * HW, H, D2), P(side * HW, H, 0)];
+          quad(rv, pts, [-side * rx, 0, -side * rz], pts.map((q, i) => [(i === 1 || i === 2 ? D2 : 0) / 2, q[1] / 2]), [0.7, 0.55, 0.55, 0.7]);
+        }
+        const head = [P(-HW, H, 0), P(HW, H, 0), P(HW, H, D2), P(-HW, H, D2)];
+        quad(rv, head, [0, -1, 0], head.map((q) => [q[0] / 2, q[2] / 2]), [0.6, 0.6, 0.6, 0.6]);
+        const fl = [P(-HW, 0, 0.3), P(HW, 0, 0.3), P(HW, 0, D2 - 0.3), P(-HW, 0, D2 - 0.3)];
+        quad(rv, fl, [0, 1, 0], fl.map((q) => [q[0] / 2, q[2] / 2]), [0.5, 0.5, 0.6, 0.6]);
+        // sill blocks: tops and the faces turned into the bay
+        const sills: [number, number, number][] = [[0, 0.3, S], [D2 - 0.3, D2, SO]];
+        for (const [d0, d1, y] of sills) {
+          const top = [P(-HW, y, d0), P(HW, y, d0), P(HW, y, d1), P(-HW, y, d1)];
+          quad(rv, top, [0, 1, 0], top.map((q) => [q[0] / 2, q[2] / 2]), [0.9, 0.9, 0.9, 0.9]);
+          const dIn = d0 === 0 ? d1 : d0;
+          const pts = [P(-HW, 0, dIn), P(HW, 0, dIn), P(HW, y, dIn), P(-HW, y, dIn)];
+          quad(rv, pts, d0 === 0 ? [-en.nx, 0, -en.nz] : [en.nx, 0, en.nz], pts.map((q) => [(q[0] * rx + q[2] * rz) / 2, q[1] / 2]), [0.5, 0.5, 0.7, 0.7]);
+        }
+        windowBays.push(en);
+        continue;
+      }
       // jambs on the wall face
       for (const [l0, l1] of [[-CELL / 2, -HW], [HW, CELL / 2]]) {
         const pts = [P(l0, 0, 0), P(l1, 0, 0), P(l1, H, 0), P(l0, H, 0)];
@@ -250,6 +317,7 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
   const group = new THREE.Group();
   group.name = 'map';
   if (backs.length) group.add(new THREE.Mesh(mergeGeometries(backs), mats.black));
+  if (windowBays.length) group.add(buildWindowFrames(windowBays, map, mats));
   for (const [k, a] of accs) {
     const mesh = new THREE.Mesh(a.geometry(), mats.world.get(k)!);
     mesh.receiveShadow = true;
@@ -312,7 +380,7 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
       undercroft: 4, morgue: 3, warehouse: 2, ruins: 1, pavilion: 2,
     };
     for (const r of map.rooms) {
-      const nPipes = count[r.type] ?? 0;
+      const nPipes = r.theme === 'school' || r.theme === 'campus' ? 0 : count[r.type] ?? 0;
       if (!nPipes) continue;
       const alongX = r.w >= r.h;
       const len = (alongX ? r.w : r.h) * CELL;
@@ -451,6 +519,9 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
       case 'hospital': return { color: new THREE.Color(0x0f1714), density: 0.045 };
       case 'ruin': return { color: new THREE.Color(0x14131a), density: 0.05 };
       case 'underground': return { color: new THREE.Color(0x0b1210), density: 0.065 };
+      // the school: dusty classrooms; the campus far more open (a cold night haze, the floodlit field beyond)
+      case 'school': return { color: new THREE.Color(0x10141a), density: r.kind === 'gym' ? 0.03 : 0.04 };
+      case 'campus': return { color: new THREE.Color(0x1a2436), density: 0.019 };
       default: return { color: new THREE.Color(0x111821), density: 0.045 };
     }
   });
@@ -502,6 +573,7 @@ function coneMaterial() {
 
 function buildSpawner(kind: string, mats: Materials, x: number, z: number, nx: number, nz: number, fh: number): THREE.Object3D {
   const g = new THREE.Group();
+  if (kind === 'edge') return g; // a spot on the campus: nothing marks it
   g.position.set(x + nx * 0.01, fh, z + nz * 0.01);
   g.rotation.y = Math.atan2(nx, nz);
   if (kind === 'window') {
@@ -542,6 +614,56 @@ function buildSpawner(kind: string, mats: Materials, x: number, z: number, nx: n
     hole.rotation.x = -Math.PI / 2;
     hole.position.set(0, 0.26, 0.9);
     g.add(mound, hole);
+  }
+  return g;
+}
+
+/**
+ * The window frames of the Escola map's windows, at the outer face of each bay: an aluminium frame with a mullion and a
+ * transom, the panes smashed out, sharp shards left in the frame (transparent glass, catching the lamps).
+ */
+function buildWindowFrames(ens: EntryDef[], map: MapData, mats: Materials): THREE.Group {
+  const g = new THREE.Group();
+  const frame: THREE.BufferGeometry[] = [], shards: THREE.BufferGeometry[] = [];
+  const HW = ENTRY_HALF_W, H = ENTRY_H;
+  let seed = map.seed % 9973;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed % 10000) / 10000; };
+  for (const en of ens) {
+    const m4 = new THREE.Matrix4().compose(new THREE.Vector3(en.x - en.nx * (CELL - 0.22), map.floorH[en.cell], en.z - en.nz * (CELL - 0.22)),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(en.nx, en.nz)), new THREE.Vector3(1, 1, 1));
+    const y0 = WINDOW_SILL_OUT + 0.05, y1 = H - 0.04, yc = (y0 + y1) / 2, h = y1 - y0;
+    const bar = (w: number, hh: number, x: number, y: number) => frame.push(new THREE.BoxGeometry(w, hh, 0.07).translate(x, y, 0).applyMatrix4(m4));
+    bar(HW * 2, 0.06, 0, y0); bar(HW * 2, 0.06, 0, y1); bar(0.06, h, -HW + 0.03, yc); bar(0.06, h, HW - 0.03, yc);
+    // (the mullion and transom went with the glass: the zombies climb through here)
+    // shards still stuck in the frame: thin triangles along the edges
+    const n = 2 + Math.floor(rnd() * 4);
+    for (let k = 0; k < n; k++) {
+      const edge = Math.floor(rnd() * 4);
+      const t = rnd() * 2 - 1, len = 0.1 + rnd() * 0.18;
+      const geo = new THREE.BufferGeometry();
+      let a: number[], b: number[], c: number[];
+      if (edge < 2) {
+        const y = edge === 0 ? y0 + 0.03 : y1 - 0.03, s = edge === 0 ? 1 : -1;
+        a = [t * (HW - 0.1) - 0.1, y, 0]; b = [t * (HW - 0.1) + 0.12, y, 0]; c = [t * (HW - 0.1) + (rnd() - 0.5) * 0.2, y + s * len, 0];
+      } else {
+        const x = edge === 2 ? -HW + 0.06 : HW - 0.06, s = edge === 2 ? 1 : -1, y = yc + t * h * 0.4;
+        a = [x, y - 0.1, 0]; b = [x, y + 0.14, 0]; c = [x + s * len, y + (rnd() - 0.5) * 0.2, 0];
+      }
+      geo.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c], 3));
+      geo.computeVertexNormals();
+      shards.push(geo.applyMatrix4(m4));
+    }
+  }
+  if (frame.length) {
+    const mesh = new THREE.Mesh(mergeGeometries(frame.map((f) => { const q = f.toNonIndexed(); q.deleteAttribute('uv'); return q; })), mats.metal);
+    mesh.castShadow = true;
+    g.add(mesh);
+  }
+  if (shards.length) {
+    const glass = mats.glass.clone();
+    glass.side = THREE.DoubleSide;
+    glass.opacity = 0.42;
+    g.add(new THREE.Mesh(mergeGeometries(shards), glass));
   }
   return g;
 }

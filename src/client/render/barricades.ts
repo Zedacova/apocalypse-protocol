@@ -83,14 +83,17 @@ export class Barricades {
       const fh = map.floorH[en.cell];
       const base = new THREE.Matrix4().compose(new THREE.Vector3(en.x, fh, en.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(en.nx, en.nz)), new THREE.Vector3(1, 1, 1));
       const rnd = seeded(i * 977 + map.seed);
+      // a window (Escola) is boarded from its sill up; a passage from the floor
+      const y0 = en.sill ?? 0;
+      const span = ENTRY_H - y0;
       // support: two posts against the jambs and a header, set just inside the opening
       for (const side of [-1, 1]) {
-        const post = new THREE.BoxGeometry(0.1, ENTRY_H - 0.05, 0.075);
-        post.translate(side * POST_LAT, (ENTRY_H - 0.05) / 2, -0.045);
+        const post = new THREE.BoxGeometry(0.1, span - 0.05, 0.075);
+        post.translate(side * POST_LAT, y0 + (span - 0.05) / 2, -0.045);
         frame.push(post.applyMatrix4(base));
         // a short brace at the foot of each post
         const foot = new THREE.BoxGeometry(0.22, 0.09, 0.12);
-        foot.translate(side * (POST_LAT - 0.04), 0.045, -0.06);
+        foot.translate(side * (POST_LAT - 0.04), y0 + 0.045, -0.06);
         frame.push(foot.applyMatrix4(base));
       }
       const head = new THREE.BoxGeometry(ENTRY_HALF_W * 2, 0.11, 0.08);
@@ -100,7 +103,7 @@ export class Barricades {
       const planks: Plank[] = [];
       for (let k = 0; k < N; k++) {
         const diag = k === 1 || k === 4;
-        const y = 0.43 + k * 0.285 + (rnd() - 0.5) * 0.05;
+        const y = en.sill ? y0 + 0.13 + k * ((span - 0.26) / (N - 1)) + (rnd() - 0.5) * 0.03 : 0.43 + k * 0.285 + (rnd() - 0.5) * 0.05;
         const tilt = diag ? (k === 1 ? 1 : -1) * (0.26 + rnd() * 0.1) * (rnd() < 0.5 ? 1 : -1) : (rnd() - 0.5) * 0.18;
         planks.push({
           lat: (rnd() - 0.5) * 0.1, y, z: diag ? 0.1 : 0.045 + (k % 2) * 0.022, tilt,

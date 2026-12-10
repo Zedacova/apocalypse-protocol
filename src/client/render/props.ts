@@ -320,6 +320,271 @@ function template(kind: string, M: Materials): Part[] {
         add(grassMat(), g);
       }
       break;
+    // ---- the Escola: classrooms, offices, restrooms, gym, cafeteria, kitchen, campus
+    case 'desk':
+    case 'computer_desk': {
+      // a student's desk facing the board (+z) and its chair behind it
+      const S = M.school;
+      add(M.wood, rbox(0.7, 0.04, 0.5, 0.01, 0, 0.72, 0.15));
+      add(M.darkMetal, ...[[-0.31, -0.05], [0.31, -0.05], [-0.31, 0.35], [0.31, 0.35]].map(([x, z]) => box(0.03, 0.72, 0.03, x, 0.36, z)), box(0.6, 0.02, 0.35, 0, 0.52, 0.17));
+      add(S.plastic, rbox(0.42, 0.04, 0.4, 0.02, 0, 0.44, -0.4), rbox(0.42, 0.32, 0.04, 0.02, 0, 0.7, -0.62, -0.1));
+      add(M.darkMetal, ...[[-0.18, -0.24], [0.18, -0.24], [-0.18, -0.58], [0.18, -0.58]].map(([x, z]) => box(0.025, 0.44, 0.025, x, 0.22, z)));
+      if (kind === 'computer_desk') {
+        add(M.polymer, rbox(0.46, 0.32, 0.05, 0.02, 0, 0.96, 0.3, -0.08), box(0.1, 0.12, 0.08, 0, 0.8, 0.32), box(0.4, 0.02, 0.14, 0, 0.75, 0.05));
+        add(M.black, box(0.42, 0.27, 0.005, 0, 0.965, 0.273, -0.08));
+      } else add(M.paper, box(0.21, 0.005, 0.3, 0.12, 0.745, 0.12, 0, 0.3, 0));
+      break;
+    }
+    case 'teacher_desk':
+      add(M.wood, rbox(1.6, 0.05, 0.75, 0.01, 0, 0.76, 0), rbox(0.04, 0.74, 0.7, 0.01, -0.76, 0.37, 0), rbox(0.04, 0.74, 0.7, 0.01, 0.76, 0.37, 0), box(1.5, 0.5, 0.03, 0, 0.5, 0.33));
+      add(M.metal, rbox(0.4, 0.62, 0.66, 0.01, 0.52, 0.32, 0));
+      add(M.paper, box(0.3, 0.06, 0.22, -0.4, 0.81, 0.05, 0, 0.2, 0), box(0.21, 0.005, 0.3, 0.1, 0.79, -0.1, 0, -0.4, 0));
+      add(M.polymer, box(0.48, 0.05, 0.48, 0, 0.48, -0.65), box(0.48, 0.5, 0.05, 0, 0.78, -0.88, 0.1), cyl(0.03, 0.03, 0.45, 6, 0, 0.23, -0.65));
+      break;
+    case 'chalkboard':
+      // one board panel (two side by side make the classroom's board), the chalk tray under it
+      add(M.school.chalk, box(1.98, 1.15, 0.03, 0, 1.5, 0.02));
+      add(M.wood, box(2.02, 0.06, 0.06, 0, 2.1, 0.03), box(2.02, 0.06, 0.06, 0, 0.9, 0.03), box(2.02, 0.03, 0.12, 0, 0.9, 0.08));
+      add(M.paper, box(0.4, 0.002, 0.002, -0.4, 1.7, 0.04, 0, 0, 0.1), box(0.6, 0.002, 0.002, 0.2, 1.55, 0.04, 0, 0, -0.05), box(0.25, 0.002, 0.002, 0.5, 1.3, 0.04));
+      break;
+    case 'noticeboard':
+      add(M.wood, box(1.2, 0.85, 0.03, 0, 0, 0.02));
+      add(M.paper, ...[[-0.35, 0.15], [0.05, 0.2], [0.35, -0.1], [-0.2, -0.2], [0.3, 0.25]].map(([x, y], k) => box(0.21, 0.29, 0.005, x, y, 0.04, 0, 0, (k - 2) * 0.08)));
+      break;
+    case 'cubbies':
+      add(M.wood, box(1.6, 1.4, 0.04, 0, 0.7, -0.2), box(1.6, 0.04, 0.42, 0, 0.02, 0), box(1.6, 0.04, 0.42, 0, 1.4, 0));
+      for (let k = 0; k < 3; k++) add(M.wood, box(1.6, 0.03, 0.42, 0, 0.35 + k * 0.35, 0));
+      for (let k = 0; k <= 4; k++) add(M.wood, box(0.03, 1.4, 0.42, -0.8 + k * 0.4, 0.7, 0));
+      add(M.school.plastic, rbox(0.3, 0.22, 0.32, 0.03, -0.6, 0.15, 0.02), rbox(0.3, 0.22, 0.32, 0.03, 0.2, 0.85, 0.02));
+      add(M.school.yellow, rbox(0.3, 0.22, 0.32, 0.03, 0.6, 0.5, 0.02));
+      break;
+    case 'bookshelf': {
+      add(M.wood, box(1.9, 2.1, 0.03, 0, 1.05, -0.2), box(0.04, 2.1, 0.42, -0.95, 1.05, 0), box(0.04, 2.1, 0.42, 0.95, 1.05, 0));
+      for (let k = 0; k < 5; k++) add(M.wood, box(1.9, 0.03, 0.42, 0, 0.05 + k * 0.5, 0));
+      for (let k = 0; k < 4; k++) for (let j = 0; j < 9; j++) {
+        if ((k * 9 + j) % 7 === 3) continue;
+        const h = 0.26 + ((k * 5 + j * 3) % 5) * 0.03;
+        add([M.paper, M.fabric, M.wood, M.school.plastic][(k + j) % 4], box(0.16, h, 0.3, -0.8 + j * 0.2, 0.07 + k * 0.5 + h / 2, 0, 0, 0, (j % 4 === 3 ? 0.25 : 0)));
+      }
+      break;
+    }
+    case 'books':
+      add(M.paper, box(0.2, 0.04, 0.28, 0, 0.02, 0, 0, 0.3, 0), box(0.18, 0.035, 0.25, 0.05, 0.057, 0.02, 0, -0.2, 0));
+      add(M.fabric, box(0.17, 0.03, 0.24, -0.3, 0.015, 0.2, 0, 1.2, 0), box(0.25, 0.02, 0.32, -0.12, 0.08, 0.05, 0.4, 0.8, 0.1));
+      break;
+    case 'chair_fallen':
+      add(M.school.plastic, box(0.42, 0.04, 0.4, 0, 0.22, 0, 0, 0, Math.PI / 2 - 0.1), box(0.42, 0.32, 0.04, -0.25, 0.05, -0.15, Math.PI / 2, 0, 0.1));
+      add(M.darkMetal, box(0.44, 0.025, 0.025, 0.2, 0.05, 0.17), box(0.44, 0.025, 0.025, 0.2, 0.05, -0.17), box(0.025, 0.4, 0.025, 0.3, 0.22, 0.17, 0, 0, 1.4));
+      break;
+    case 'glass_shards':
+      for (let k = 0; k < 7; k++) add(M.glass, box(0.08 + (k % 3) * 0.05, 0.004, 0.06 + (k % 2) * 0.07, Math.cos(k * 2.4) * 0.35, 0.004, Math.sin(k * 1.9) * 0.3, 0, k * 0.9, 0));
+      break;
+    case 'blood':
+      add(M.blood, place(new THREE.CircleGeometry(0.55, 12), 0, 0.013, 0, -Math.PI / 2).scale(1.3, 1, 0.8), place(new THREE.CircleGeometry(0.15, 8), 0.7, 0.013, 0.3, -Math.PI / 2), place(new THREE.CircleGeometry(0.1, 8), -0.6, 0.013, -0.4, -Math.PI / 2));
+      break;
+    case 'counter':
+      // the reception counter: a long front panel and a raised top
+      add(M.wood, box(2, 1.05, 0.08, 0, 0.525, 0.38), box(2, 0.05, 0.85, 0, 0.78, 0), box(2, 0.05, 0.3, 0, 1.08, 0.33));
+      add(M.metal, box(2, 0.08, 0.06, 0, 0.04, 0.4));
+      add(M.paper, box(0.3, 0.005, 0.22, 0.4, 0.81, -0.1, 0, 0.5, 0));
+      add(M.polymer, rbox(0.42, 0.3, 0.05, 0.02, -0.4, 0.98, -0.05, -0.1));
+      break;
+    case 'trophy_case':
+      add(M.wood, box(1.0, 0.85, 0.55, 0, 0.425, 0), box(1.0, 0.08, 0.55, 0, 1.96, 0), box(0.04, 1.15, 0.55, -0.48, 1.4, 0), box(0.04, 1.15, 0.55, 0.48, 1.4, 0), box(1, 1.15, 0.03, 0, 1.4, -0.26));
+      add(M.glass, box(0.94, 1.1, 0.01, 0, 1.4, 0.27), box(0.9, 0.01, 0.5, 0, 1.4, 0));
+      add(M.school.yellow, cyl(0.06, 0.03, 0.18, 8, -0.25, 1.0, 0), cyl(0.08, 0.04, 0.1, 8, -0.25, 1.15, 0), cyl(0.05, 0.03, 0.22, 8, 0.2, 1.53, 0.05), box(0.15, 0.2, 0.03, 0.2, 1.05, -0.1));
+      break;
+    case 'bench':
+      add(M.wood, box(1.8, 0.05, 0.38, 0, 0.45, 0), box(1.8, 0.05, 0.12, 0, 0.45, 0.14), box(1.8, 0.25, 0.04, 0, 0.72, -0.2, -0.15));
+      add(M.darkMetal, ...[-0.8, 0.8].flatMap((x) => [box(0.05, 0.45, 0.05, x, 0.22, 0.15), box(0.05, 0.75, 0.05, x, 0.37, -0.17), box(0.05, 0.05, 0.4, x, 0.1, 0)]));
+      break;
+    case 'office_desk':
+      add(M.wood, rbox(1.5, 0.05, 0.8, 0.01, 0, 0.75, 0), box(0.04, 0.73, 0.75, -0.73, 0.365, 0), box(1.45, 0.45, 0.02, 0, 0.5, -0.37));
+      add(M.metal, rbox(0.42, 0.72, 0.7, 0.01, 0.52, 0.36, 0));
+      add(M.polymer, rbox(0.5, 0.33, 0.05, 0.02, -0.15, 0.98, -0.22), box(0.12, 0.15, 0.1, -0.15, 0.82, -0.22), box(0.45, 0.02, 0.15, -0.15, 0.78, 0.08), box(0.2, 0.42, 0.42, -0.55, 0.21, 0.1));
+      add(M.paper, box(0.3, 0.07, 0.22, 0.45, 0.81, -0.1, 0, 0.3, 0), box(0.21, 0.005, 0.3, 0.2, 0.78, 0.15, 0, -0.6, 0));
+      break;
+    case 'locker_door':
+      add(M.metal, box(0.4, 0.02, 1.7, 0, 0.012, 0, 0.02, 0, 0.03));
+      add(M.darkMetal, box(0.3, 0.025, 0.03, 0, 0.02, -0.7), box(0.3, 0.025, 0.03, 0, 0.02, -0.65));
+      break;
+    case 'toilet_stall': {
+      // one cubicle: partitions either side, the bowl at the back (-z), the door hanging open at the front
+      const S = M.school;
+      add(S.paint, box(0.03, 1.85, 1.9, -0.94, 1.075, 0), box(0.03, 1.85, 1.9, 0.94, 1.075, 0));
+      add(M.metal, ...[-0.94, 0.94].map((x) => box(0.05, 0.15, 0.05, x, 0.075, 0.9)), box(1.9, 0.05, 0.05, 0, 2.0, 0.95));
+      add(S.paint, box(0.75, 1.7, 0.03, 0.55, 1.0, 1.2, 0, 1.25, 0));
+      add(M.enamel, rbox(0.38, 0.4, 0.55, 0.12, 0, 0.2, -0.55), rbox(0.42, 0.38, 0.17, 0.04, 0, 0.62, -0.85), rbox(0.4, 0.04, 0.5, 0.06, 0, 0.42, -0.5, -0.05));
+      add(M.paper, cyl(0.06, 0.06, 0.11, 10, 0.75, 0.75, -0.4, 0, 0, Math.PI / 2));
+      break;
+    }
+    case 'sink':
+      add(M.enamel, rbox(0.55, 0.18, 0.45, 0.05, 0, 0.85, 0), cyl(0.08, 0.1, 0.76, 8, 0, 0.38, -0.05));
+      add(M.metal, cyl(0.02, 0.02, 0.2, 6, 0, 1.0, -0.17), box(0.02, 0.02, 0.15, 0, 1.08, -0.1));
+      add(M.glass, box(0.55, 0.7, 0.02, 0, 1.6, -0.25));
+      break;
+    case 'towel':
+      add(M.paper, box(0.3, 0.01, 0.35, 0, 0.006, 0, 0, 0.4, 0.04), box(0.25, 0.01, 0.2, 0.25, 0.02, 0.1, 0.3, 1.1, 0.2));
+      break;
+    case 'bleachers':
+      // three steps rising towards the back (-z), seat planks along each
+      for (let k = 0; k < 3; k++) {
+        add(M.school.paint, box(1.98, 0.04, 0.62, 0, 0.45 + k * 0.45, 0.66 - k * 0.66));
+        add(M.wood, box(1.98, 0.05, 0.28, 0, 0.5 + k * 0.45, 0.78 - k * 0.66));
+      }
+      add(M.darkMetal, ...[-0.95, 0.95].flatMap((x) => [box(0.05, 1.35, 0.05, x, 0.675, -0.66), box(0.05, 0.9, 0.05, x, 0.45, 0), box(0.05, 0.45, 0.05, x, 0.225, 0.66), box(0.05, 0.06, 1.95, x, 0.03, 0), box(0.05, 0.05, 1.9, x, 0.75, 0, 0.6)]));
+      add(M.darkMetal, box(1.98, 0.04, 0.04, 0, 2.2, -0.95), ...[-0.95, 0, 0.95].map((x) => box(0.04, 0.85, 0.04, x, 1.78, -0.95)));
+      break;
+    case 'hoop':
+      // backboard on the gym's end wall, the rim out from it
+      add(M.school.whiteboard, box(1.8, 1.05, 0.04, 0, 3.45, 0.6));
+      add(M.darkMetal, box(0.08, 0.08, 0.6, -0.7, 3.2, 0.3), box(0.08, 0.08, 0.6, 0.7, 3.2, 0.3), box(0.08, 0.08, 0.6, -0.7, 3.8, 0.3), box(0.08, 0.08, 0.6, 0.7, 3.8, 0.3));
+      add(M.school.yellow, place(new THREE.TorusGeometry(0.23, 0.012, 6, 18), 0, 3.05, 0.88, Math.PI / 2));
+      add(M.paper, place(new THREE.CylinderGeometry(0.22, 0.15, 0.4, 10, 1, true), 0, 2.84, 0.88));
+      break;
+    case 'hoop_pole':
+      add(M.school.paint, cyl(0.08, 0.1, 3.3, 8, 0, 1.65, 0), box(0.07, 0.07, 1.1, 0, 3.15, 0.55, 0.25));
+      add(M.enamel, box(1.8, 1.05, 0.04, 0, 3.45, 1.15));
+      add(M.school.yellow, place(new THREE.TorusGeometry(0.23, 0.012, 6, 18), 0, 3.05, 1.43, Math.PI / 2));
+      add(M.paper, place(new THREE.CylinderGeometry(0.22, 0.15, 0.4, 10, 1, true), 0, 2.84, 1.43));
+      add(M.concreteProp, box(0.5, 0.1, 0.5, 0, 0.05, 0));
+      break;
+    case 'ball':
+      add(M.rust, place(new THREE.IcosahedronGeometry(0.12, 1), 0, 0.12, 0));
+      break;
+    case 'mat':
+      add(M.school.plastic, rbox(1.9, 0.08, 1.0, 0.03, 0, 0.04, 0));
+      break;
+    case 'cafe_table':
+      // a long table with its benches fixed either side
+      add(M.enamel, box(1.95, 0.04, 0.75, 0, 0.74, 0));
+      add(M.school.plastic, box(1.95, 0.04, 0.3, 0, 0.45, 0.65), box(1.95, 0.04, 0.3, 0, 0.45, -0.65));
+      add(M.darkMetal, ...[-0.8, 0.8].flatMap((x) => [box(0.04, 0.72, 0.04, x, 0.36, 0), box(0.04, 0.04, 1.4, x, 0.25, 0), box(0.04, 0.2, 0.04, x, 0.35, 0.65), box(0.04, 0.2, 0.04, x, 0.35, -0.65)]));
+      add(M.metal, box(0.45, 0.02, 0.32, 0.4, 0.77, 0.1, 0, 0.2, 0));
+      break;
+    case 'tray':
+      add(M.metal, box(0.45, 0.02, 0.32, 0, 0.01, 0, 0.05, 0.3, 0));
+      add(M.puddle, place(new THREE.CircleGeometry(0.2, 10), 0.2, 0.013, 0.15, -Math.PI / 2));
+      break;
+    case 'stove':
+      add(M.metal, rbox(0.95, 0.9, 0.8, 0.02, 0, 0.45, 0));
+      add(M.darkMetal, ...[[-0.22, -0.18], [0.22, -0.18], [-0.22, 0.18], [0.22, 0.18]].map(([x, z]) => cyl(0.12, 0.12, 0.03, 12, x, 0.91, z)), box(0.75, 0.4, 0.02, 0, 0.4, 0.41));
+      add(M.metal, box(0.95, 0.5, 0.06, 0, 1.15, -0.37), box(0.6, 0.03, 0.03, 0, 0.66, 0.43));
+      break;
+    case 'fridge':
+      add(M.enamel, rbox(0.9, 1.95, 0.75, 0.03, 0, 0.975, 0));
+      add(M.metal, box(0.04, 0.6, 0.05, 0.35, 1.3, 0.4), box(0.04, 0.4, 0.05, 0.35, 0.6, 0.4), box(0.88, 0.01, 0.01, 0, 1.0, 0.38));
+      break;
+    case 'steel_counter':
+      add(M.metal, box(0.98, 0.04, 0.75, 0, 0.9, 0), box(0.94, 0.03, 0.7, 0, 0.2, 0), ...[[-0.45, -0.33], [0.45, -0.33], [-0.45, 0.33], [0.45, 0.33]].map(([x, z]) => box(0.04, 0.9, 0.04, x, 0.45, z)));
+      add(M.darkMetal, box(0.5, 0.12, 0.35, -0.15, 0.98, 0), cyl(0.15, 0.15, 0.25, 12, 0.3, 1.04, 0.1));
+      add(M.paper, rbox(0.4, 0.25, 0.3, 0.02, 0.2, 0.35, 0));
+      break;
+    case 'piano':
+      add(M.black, rbox(1.5, 1.25, 0.6, 0.03, 0, 0.625, 0), box(1.5, 0.05, 0.3, 0, 0.75, 0.42));
+      add(M.enamel, box(1.3, 0.03, 0.15, 0, 0.78, 0.38));
+      add(M.wood, box(0.9, 0.05, 0.35, 0, 0.48, 0.85), box(0.05, 0.46, 0.3, -0.4, 0.23, 0.85), box(0.05, 0.46, 0.3, 0.4, 0.23, 0.85));
+      break;
+    case 'seat_row':
+      // two folding auditorium seats facing the stage (-z)
+      for (const x of [-0.5, 0.5]) {
+        add(M.fabric, rbox(0.48, 0.08, 0.45, 0.03, x, 0.45, -0.05, 0.1), rbox(0.48, 0.55, 0.08, 0.03, x, 0.78, 0.2, -0.12));
+        add(M.darkMetal, box(0.05, 0.75, 0.4, x - 0.27, 0.375, 0.05));
+      }
+      add(M.darkMetal, box(0.05, 0.75, 0.4, 0.97, 0.375, 0.05));
+      break;
+    case 'goal':
+      // football goal on the pitch's goal line, the net behind (-z)
+      add(M.enamel, cyl(0.06, 0.06, 2.44, 8, -3.66, 1.22, 0), cyl(0.06, 0.06, 2.44, 8, 3.66, 1.22, 0), cyl(0.06, 0.06, 7.44, 8, 0, 2.44, 0, 0, 0, Math.PI / 2));
+      add(M.darkMetal, box(7.3, 0.03, 0.03, 0, 0.02, -1.5), box(0.03, 0.03, 1.5, -3.66, 0.02, -0.75), box(0.03, 0.03, 1.5, 3.66, 0.02, -0.75));
+      {
+        const net = new THREE.PlaneGeometry(7.32, 2.9);
+        place(net, 0, 1.2, -0.75, -1.0);
+        add(M.school.chain, net);
+      }
+      break;
+    case 'sedan':
+    case 'sedan_burnt': {
+      // a family car, long axis along z
+      const paint = kind === 'sedan' ? M.carPaint : M.burnt;
+      add(paint, rbox(1.75, 0.7, 4.3, 0.12, 0, 0.62, 0), rbox(1.55, 0.55, 2.1, 0.15, 0, 1.18, -0.2));
+      add(kind === 'sedan' ? M.school.glassDark : M.black, box(1.5, 0.42, 0.04, 0, 1.2, 0.86, 0.55), box(1.5, 0.4, 0.04, 0, 1.2, -1.24, -0.5), box(0.02, 0.38, 1.7, 0.78, 1.2, -0.2), box(0.02, 0.38, 1.7, -0.78, 1.2, -0.2));
+      add(M.rubber, ...[[-0.8, 1.35], [0.8, 1.35], [-0.8, -1.35], [0.8, -1.35]].map(([x, z]) => cyl(0.32, 0.32, 0.22, 12, x, 0.32, z, 0, 0, Math.PI / 2)));
+      add(M.darkMetal, box(1.78, 0.15, 0.1, 0, 0.42, 2.15), box(1.78, 0.15, 0.1, 0, 0.42, -2.15));
+      if (kind === 'sedan') add(M.glass, box(0.3, 0.12, 0.02, -0.6, 0.72, 2.16), box(0.3, 0.12, 0.02, 0.6, 0.72, 2.16));
+      break;
+    }
+    case 'schoolbus': {
+      const S = M.school;
+      add(S.yellow, rbox(2.45, 2.2, 10.5, 0.12, 0, 1.6, -0.6), rbox(2.35, 1.1, 1.6, 0.1, 0, 1.05, 5.3));
+      add(M.black, box(2.47, 0.08, 10.5, 0, 1.25, -0.6), box(2.47, 0.08, 10.5, 0, 1.6, -0.6));
+      add(S.glassDark, box(2.48, 0.7, 9.2, 0, 2.15, -0.9), box(2.2, 0.75, 0.05, 0, 2.2, 4.66, 0.1));
+      add(M.darkMetal, box(2.4, 0.3, 0.15, 0, 0.6, 6.1), box(2.4, 0.3, 0.15, 0, 0.6, -5.85));
+      add(M.rubber, ...[[-1.1, 4.3], [1.1, 4.3], [-1.1, -3.6], [1.1, -3.6]].map(([x, z]) => cyl(0.5, 0.5, 0.3, 14, x, 0.5, z, 0, 0, Math.PI / 2)));
+      break;
+    }
+    case 'swing':
+      add(M.rust, ...[-0.95, 0.95].flatMap((x) => [cyl(0.05, 0.05, 2.6, 6, x, 1.2, -0.45, 0.4), cyl(0.05, 0.05, 2.6, 6, x, 1.2, 0.45, -0.4)]), cyl(0.05, 0.05, 2.0, 6, 0, 2.4, 0, 0, 0, Math.PI / 2));
+      for (const x of [-0.45, 0.45]) {
+        add(M.darkMetal, box(0.015, 1.9, 0.015, x - 0.2, 1.45, 0), box(0.015, 1.9, 0.015, x + 0.2, 1.45, 0));
+        add(M.rubber, box(0.45, 0.04, 0.2, x, 0.5, 0));
+      }
+      break;
+    case 'slide':
+      add(M.school.yellow, box(0.5, 0.05, 2.6, 0, 1.0, 0.3, -0.62), box(0.04, 0.2, 2.6, -0.25, 1.1, 0.3, -0.62), box(0.04, 0.2, 2.6, 0.25, 1.1, 0.3, -0.62));
+      add(M.rust, ...[[-0.3, -0.75], [0.3, -0.75], [-0.3, -0.35], [0.3, -0.35]].map(([x, z]) => cyl(0.04, 0.04, 1.8, 6, x, 0.9, z)), box(0.65, 0.05, 0.45, 0, 1.75, -0.55));
+      for (let k = 0; k < 5; k++) add(M.darkMetal, box(0.55, 0.03, 0.03, 0, 0.3 + k * 0.32, -0.78));
+      break;
+    case 'climber':
+      for (const x of [-0.85, 0, 0.85]) for (const z of [-0.85, 0, 0.85]) add(M.rust, cyl(0.035, 0.035, 2.0, 6, x, 1.0, z));
+      for (let k = 1; k <= 3; k++) for (const z of [-0.85, 0, 0.85]) add(M.school.plastic, cyl(0.03, 0.03, 1.7, 6, 0, k * 0.6, z, 0, 0, Math.PI / 2));
+      for (let k = 1; k <= 3; k++) add(M.school.yellow, cyl(0.03, 0.03, 1.7, 6, 0.85, k * 0.6 + 0.3, 0, Math.PI / 2), cyl(0.03, 0.03, 1.7, 6, -0.85, k * 0.6 + 0.3, 0, Math.PI / 2));
+      break;
+    case 'seesaw':
+      add(M.rust, box(0.15, 0.45, 0.4, 0, 0.225, 0));
+      add(M.school.plastic, box(0.3, 0.06, 3.2, 0, 0.5, 0, 0.18));
+      add(M.darkMetal, box(0.4, 0.2, 0.04, 0, 0.85, 1.35, 0.18), box(0.4, 0.2, 0.04, 0, 0.3, -1.35, 0.18));
+      break;
+    case 'sandbox_edge':
+      add(M.wood, box(1.95, 0.3, 0.12, 0, 0.15, 0.92), box(1.95, 0.3, 0.12, 0, 0.15, -0.92), box(0.12, 0.3, 1.95, 0.92, 0.15, 0), box(0.12, 0.3, 1.95, -0.92, 0.15, 0));
+      add(M.concreteProp, box(1.75, 0.2, 1.75, 0, 0.1, 0));
+      break;
+    case 'tree': {
+      add(M.bark, cyl(0.14, 0.26, 3.4, 8, 0, 1.7, 0), cyl(0.06, 0.1, 1.6, 6, 0.4, 3.2, 0.1, 0, 0, -0.5), cyl(0.06, 0.1, 1.5, 6, -0.3, 3.3, -0.2, 0.4, 0, 0.5));
+      const L = M.school.leaves;
+      add(L, place(new THREE.IcosahedronGeometry(1.9, 1), 0, 4.6, 0), place(new THREE.IcosahedronGeometry(1.4, 1), 1.1, 4.1, 0.6), place(new THREE.IcosahedronGeometry(1.3, 1), -1.0, 4.3, -0.5), place(new THREE.IcosahedronGeometry(1.1, 1), 0.2, 5.6, -0.3));
+      break;
+    }
+    case 'pine':
+      add(M.bark, cyl(0.1, 0.2, 2.2, 7, 0, 1.1, 0));
+      add(M.school.hedge, place(new THREE.ConeGeometry(1.6, 2.6, 8), 0, 2.6, 0), place(new THREE.ConeGeometry(1.25, 2.2, 8), 0, 3.9, 0), place(new THREE.ConeGeometry(0.85, 1.9, 8), 0, 5.1, 0));
+      break;
+    case 'picnic':
+      add(M.wood, box(1.8, 0.05, 0.75, 0, 0.75, 0), box(1.8, 0.05, 0.3, 0, 0.45, 0.62), box(1.8, 0.05, 0.3, 0, 0.45, -0.62));
+      add(M.wood, ...[-0.7, 0.7].flatMap((x) => [box(0.06, 0.85, 0.06, x, 0.4, 0.3, 0.45), box(0.06, 0.85, 0.06, x, 0.4, -0.3, -0.45), box(0.06, 0.06, 1.5, x, 0.42, 0)]));
+      break;
+    case 'flagpole':
+      add(M.metal, cyl(0.05, 0.09, 9, 8, 0, 4.5, 0));
+      add(M.concreteProp, box(1.2, 0.3, 1.2, 0, 0.15, 0));
+      add(M.fabric, place(new THREE.PlaneGeometry(1.6, 1.0, 4, 1), 0.85, 8.2, 0, 0, 0, -0.08));
+      break;
+    case 'bin':
+      add(M.school.paint, cyl(0.28, 0.25, 0.95, 10, 0, 0.475, 0));
+      add(M.darkMetal, cyl(0.3, 0.3, 0.06, 10, 0, 0.97, 0));
+      add(M.paper, box(0.2, 0.1, 0.15, 0.25, 0.05, 0.3, 0.3, 0.5, 0));
+      break;
+    case 'bush':
+      add(M.school.hedge, place(new THREE.IcosahedronGeometry(0.6, 1), 0, 0.45, 0).scale(1, 0.8, 1), place(new THREE.IcosahedronGeometry(0.45, 1), 0.45, 0.35, 0.2));
+      break;
+    case 'floodlight':
+      add(M.darkMetal, cyl(0.12, 0.2, 13.5, 8, 0, 6.75, 0), box(2.4, 0.1, 0.1, 0, 13.4, 0));
+      add(M.metal, ...[-0.9, -0.3, 0.3, 0.9].map((x) => box(0.5, 0.42, 0.22, x, 13.7, 0.12, 0.35)));
+      add(M.lightPanel, ...[-0.9, -0.3, 0.3, 0.9].map((x) => box(0.42, 0.34, 0.01, x, 13.66, 0.24, 0.35)));
+      add(M.concreteProp, box(0.8, 0.4, 0.8, 0, 0.2, 0));
+      break;
+    case 'leaves':
+      for (let k = 0; k < 9; k++) add(M.school.leaves, place(new THREE.PlaneGeometry(0.09, 0.12), Math.cos(k * 2.7) * 0.45, 0.008 + k * 0.0005, Math.sin(k * 1.9) * 0.4, -Math.PI / 2, 0, k));
+      break;
     default:
       return [];
   }
@@ -401,7 +666,7 @@ export function buildProps(map: MapData, M: Materials): PropView {
           im.setMatrixAt(i, m4);
           const k = 0.8 + ((p.variant * 37) % 10) / 25;
           if (kind === 'barrels') tint.setRGB([1, 0.5, 0.35, 0.8][p.variant] * k, [0.4, 0.55, 0.4, 0.2][p.variant] * k, [0.2, 0.6, 0.3, 0.15][p.variant] * k);
-          else if (kind === 'car') tint.setRGB([0.9, 0.3, 0.8, 0.2][p.variant], [0.25, 0.4, 0.7, 0.5][p.variant], [0.2, 0.8, 0.4, 0.3][p.variant]);
+          else if (kind === 'car' || kind === 'sedan') tint.setRGB([0.9, 0.3, 0.8, 0.2][p.variant], [0.25, 0.4, 0.7, 0.5][p.variant], [0.2, 0.8, 0.4, 0.3][p.variant]);
           else tint.setRGB(k, k, k);
           im.setColorAt(i, tint);
           lookup.set(id, { meshes, index: i });

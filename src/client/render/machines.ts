@@ -65,11 +65,13 @@ export class Machines {
       if (d.axis === 'z') g.rotation.y = 0; else g.rotation.y = Math.PI / 2;
       const c0 = d.cells[0];
       const h = Math.min(4, this.map.ceilH[c0] || 4);
-      const style = d.id % 3;
+      const kindOf = this.map.school?.doorKind[d.id];
+      const style = kindOf === 'glass' ? 3 : kindOf === 'wood' ? 4 : kindOf === 'gate' ? 5 : d.id % 3;
       const panel = new THREE.Group();
       g.add(panel);
       const w = d.width;
-      if (style === 2) {
+      if (style >= 3) this.schoolDoor(panel, style, w, h);
+      else if (style === 2) {
         // wooden barricade + debris
         for (let k = 0; k < 7; k++) {
           const b = new THREE.Mesh(new THREE.BoxGeometry(w * (0.9 + Math.random() * 0.15), 0.22, 0.08), this.M.wood);
@@ -100,13 +102,70 @@ export class Machines {
       const signMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
       for (const s of [1, -1]) {
         const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.45), signMat);
-        sign.position.set(0, 1.7, s * 0.2);
+        sign.userData.sign = true;
+        sign.position.set(0, 1.7, s * (style >= 3 ? 0.12 : 0.2));
         if (s < 0) sign.rotation.y = Math.PI;
         panel.add(sign);
       }
       this.group.add(g);
       this.doors.push({ group: g, panel, open: false, t: 0, style, height: h });
     }
+  }
+
+  /**
+   * The Escola's doors: glass double doors chained shut (entrances), a classroom's wooden door with its narrow window,
+   * a chain-link gate in a fence. The leaves are hinged (userData.hinge: direction of the swing) or the gate slides.
+   */
+  private schoolDoor(panel: THREE.Group, style: number, w: number, h: number) {
+    const M = this.M, S = M.school;
+    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z = 0) => {
+      const mesh = new THREE.Mesh(geo, m);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = m !== M.glass && m !== S.chain;
+      parent.add(mesh);
+      return mesh;
+    };
+    const leafH = Math.min(h, style === 5 ? 2.6 : 2.5);
+    if (style === 5) {
+      // a gate of chain link in a tubular frame, a padlocked chain round the post
+      add(panel, new THREE.PlaneGeometry(w - 0.1, leafH - 0.1), S.chain, 0, leafH / 2 + 0.05);
+      for (const y of [0.06, leafH / 2, leafH]) add(panel, new THREE.BoxGeometry(w, 0.06, 0.06), M.darkMetal, 0, y);
+      for (const x of [-w / 2, w / 2]) add(panel, new THREE.BoxGeometry(0.06, leafH, 0.06), M.darkMetal, x, leafH / 2);
+      add(panel, new THREE.TorusGeometry(0.12, 0.02, 6, 12), M.rust, -w / 2 + 0.1, 1.1, 0.05);
+      add(panel, new THREE.BoxGeometry(0.09, 0.12, 0.04), M.hazard, -w / 2 + 0.1, 0.95, 0.07);
+      return;
+    }
+    // two leaves for a wide doorway, one otherwise; hinged at the jambs
+    const leaves = w > 2.2 ? [-1, 1] : [-1];
+    const lw = w / leaves.length;
+    for (const side of leaves) {
+      const hinge = new THREE.Group();
+      hinge.position.set(side * w / 2, 0, 0);
+      hinge.userData.hinge = side < 0 ? -1 : 1;
+      panel.add(hinge);
+      const cx = -side * lw / 2; // centre of the leaf from its hinge
+      if (style === 3) {
+        // aluminium-framed glass, push bar
+        add(hinge, new THREE.BoxGeometry(lw - 0.16, leafH - 0.24, 0.02), M.glass, cx, leafH / 2);
+        for (const y of [0.06, leafH - 0.06]) add(hinge, new THREE.BoxGeometry(lw, 0.12, 0.06), M.metal, cx, y);
+        for (const x of [cx - lw / 2 + 0.04, cx + lw / 2 - 0.04]) add(hinge, new THREE.BoxGeometry(0.08, leafH, 0.06), M.metal, x, leafH / 2);
+        add(hinge, new THREE.BoxGeometry(lw * 0.7, 0.05, 0.05), M.darkMetal, cx, 1.0, 0.07);
+        add(hinge, new THREE.BoxGeometry(lw * 0.7, 0.05, 0.05), M.darkMetal, cx, 1.0, -0.07);
+      } else {
+        // painted wood, a narrow wired-glass window, the handle
+        add(hinge, new THREE.BoxGeometry(lw - 0.04, leafH - 0.02, 0.05), S.paint, cx, leafH / 2);
+        add(hinge, new THREE.BoxGeometry(0.22, 0.7, 0.055), S.glassDark, cx + side * 0.15, 1.6);
+        for (const z of [0.04, -0.04]) add(hinge, new THREE.BoxGeometry(0.04, 0.16, 0.04), M.metal, cx - side * (lw / 2 - 0.12), 1.0, z);
+      }
+    }
+    if (style === 3) {
+      // the chain looped through the push bars and the padlock: this way is shut until someone pays
+      const chain = add(panel, new THREE.TorusGeometry(0.2, 0.015, 5, 14), M.rust, 0, 1.0, 0.1);
+      chain.rotation.x = 0.3;
+      chain.userData.sign = true;
+      add(panel, new THREE.BoxGeometry(0.08, 0.1, 0.04), M.hazard, 0.02, 0.8, 0.12).userData.sign = true;
+      if (h > leafH + 0.1) add(panel, new THREE.BoxGeometry(w, h - leafH, 0.02), M.glass, 0, leafH + (h - leafH) / 2);
+    } else if (h > leafH + 0.1) add(panel, new THREE.BoxGeometry(w, h - leafH, 0.08), M.world.get('wall_school'), 0, leafH + (h - leafH) / 2);
   }
 
   // ------------------------------------------------------------ secret walls
@@ -324,7 +383,14 @@ export class Machines {
       }
       if (d.open && d.t < 1) {
         d.t = Math.min(1, d.t + dt * 0.8);
-        if (d.style === 2) { d.panel.rotation.x = d.t * 1.4; d.panel.position.y = -d.t * 2; }
+        if (d.style === 3 || d.style === 4) {
+          // the leaves swing open on their hinges (and stay open: the doorway is the way through now)
+          const e = 1 - (1 - d.t) * (1 - d.t);
+          for (const leaf of d.panel.children) if (leaf.userData.hinge) leaf.rotation.y = leaf.userData.hinge * e * 1.45;
+          for (const c of d.panel.children) if (c.userData.sign) c.visible = d.t < 0.2;
+          if (d.t >= 1) continue;
+        } else if (d.style === 5) { d.panel.position.x = d.t * (this.map.doors[i].width + 0.2); if (d.t >= 1) continue; }
+        else if (d.style === 2) { d.panel.rotation.x = d.t * 1.4; d.panel.position.y = -d.t * 2; }
         else d.panel.position.y = d.t * d.height;
         if (d.t >= 1) d.group.visible = false;
       }

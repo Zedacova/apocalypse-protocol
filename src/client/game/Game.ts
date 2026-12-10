@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CELL, INPUT_RATE, INTERACT_RANGE, REVIVE_RANGE, type CharacterId } from '../../shared/constants';
 import { ENEMY_DEFS, EnemyType } from '../../shared/enemies';
-import { generateMap, type MapData } from '../../shared/mapgen';
+import { type MapData } from '../../shared/mapgen';
+import { buildMatchMap } from '../../shared/maps';
 import { PERKS } from '../../shared/perks';
 import {
   BOX_IDLE, BOX_OFFER, BOX_ROLLING, PAP_IDLE, PAP_READY, PHASE_OVER, PROJ_KINDS, PS_ALIVE, PS_DEAD, PS_DOWNED,
@@ -28,6 +29,8 @@ import { Barricades } from '../render/barricades';
 import { inRebuildReach } from '../../shared/sim/barricades';
 import { BARRICADE, paidBoards } from '../../shared/balance';
 import { buildMap, type BuiltMap } from '../render/MapBuilder';
+import { buildSchoolDecor } from '../render/schoolDecor';
+import { GROUND } from '../../shared/school';
 import { Materials } from '../render/materials';
 import { Pickups } from '../render/pickups';
 import { ScrapFx } from '../render/scrapFx';
@@ -86,7 +89,12 @@ const HITSCAN_IMPACT: Record<string, string> = { nailer: 'impNail', dartgun: 'im
 const isRevolver = (id: string | undefined) => !!id && (REVOLVER_IDS as readonly string[]).includes(id);
 const tmpN = new THREE.Vector3();
 
+const MOON_SKY = new THREE.Color(0x9fb4d8);
+const MOON_GROUND = new THREE.Color(0x3a4230);
+
 export class Game {
+  /** 0 indoors, 1 out on the Escola's campus (moonlight) */
+  private moonT = 0;
   readonly map: MapData;
   readonly world: World;
   readonly renderer: Renderer;
@@ -213,7 +221,7 @@ export class Game {
     this.t = o.transport;
     this.myId = o.you;
     this.prefs = o.prefs;
-    this.map = generateMap(o.settings.seed);
+    this.map = buildMatchMap(o.settings);
     this.world = new World(this.map);
     this.zoneOpen.add(this.map.zoneOfRoom[this.map.startRoom]);
 
@@ -273,6 +281,9 @@ export class Game {
     this.pickups.onGone = (k, x, y, z, dx, dz) => this.labFx.gone(k, x, y, z, dx, dz);
     const camPos = this.renderer.camera.position;
     this.enemyViews.statusFx = (f, p, h, dt) => this.labFx.status(f, p, h, dt, p.distanceToSquared(camPos) < 32 * 32);
+    if (this.map.school) {
+      scene.add(buildSchoolDecor(this.map, this.M));
+    }
     if (this.map.rooms.some((r) => r.ceil === 0)) this.renderer.addSky(this.M.sprites.sky, new THREE.Vector3(this.map.w, 0, this.map.h));
 
     const me = o.players.find((p) => p.id === o.you);
@@ -290,12 +301,13 @@ export class Game {
     const start = this.map.playerStarts[Math.max(0, o.players.findIndex((p) => p.id === o.you)) % this.map.playerStarts.length];
     this.ctrl.teleport(start[0], this.world.floorAt(start[0], start[1]), start[1]);
     this.ctrl.yaw = Math.random() * Math.PI * 2;
-    this.ctrl.onFootstep = (run) => audio.footstep(run, this.surface());
+    this.ctrl.onFootstep = (run) => audio.footstep(run, this.stepSurface());
     this.ctrl.onLand = (v) => { audio.land(v); this.vm.land(v); };
 
     audio.init();
     audio.setVolume(o.prefs.volume, o.prefs.music);
     audio.startAmbient();
+    audio.setWind(this.map.school ? 1 : 0);
     // the audio reads the world: the space a sound is in, walls between it and the listener, the floor it lands on
     audio.setProbe({
       env: (x, _y, z) => this.audioEnv(x, z),
@@ -351,6 +363,14 @@ export class Game {
     const r = c >= 0 && this.map.room[c] >= 0 ? this.map.rooms[this.map.room[c]] : null;
     if (!r) return 'room';
     if (r.ceil === 0 || r.type === 'yard' || this.map.ceilH[c] === 0) return 'outdoor';
+    if (r.theme === 'school') {
+      switch (r.kind) {
+        case 'hall': return 'corridor';
+        case 'gym': case 'auditorium': case 'cafeteria': case 'lobby': case 'library': return 'hall';
+        case 'restroom': case 'storage': case 'office': case 'infirmary': case 'lockers': return 'small';
+      }
+      return 'room';
+    }
     switch (r.type) {
       case 'corridor': case 'stairwell': return 'corridor';
       case 'tunnel': case 'undercroft': return 'tunnel';
@@ -362,8 +382,31 @@ export class Game {
     return area < 50 ? 'small' : area > 320 ? 'hall' : 'room';
   }
 
+  /** The floor underfoot as the footsteps hear it: on the Escola the ground of the cell (grass, asphalt, wood, carpet...). */
+  private stepSurface(x = this.ctrl.x, z = this.ctrl.z): string {
+    const s = this.map.school;
+    const c = this.world.cellAt(x, z);
+    if (!s || c < 0) return this.surface(x, z);
+    switch (s.ground[c]) {
+      case GROUND.GRASS: case GROUND.TURF: return 'grass';
+      case GROUND.SAND: return 'sand';
+      case GROUND.RUBBER: case GROUND.TRACK: return 'carpet';
+      case GROUND.GYM: case GROUND.WOOD: return 'wood';
+      case GROUND.CARPET: return 'carpet';
+      case GROUND.TILE: case GROUND.TERRAZZO: case GROUND.VINYL: return 'tile';
+      case GROUND.ASPHALT: case GROUND.COURT: return 'asphalt';
+    }
+    return this.surface(x, z);
+  }
+
   private surface(x = this.ctrl.x, z = this.ctrl.z) {
     const c = this.world.cellAt(x, z);
+    const s = this.map.school;
+    if (s && c >= 0) {
+      // the baked impacts know concrete, metal and dirt: soft grounds land as dirt
+      const g = s.ground[c];
+      return g === GROUND.GRASS || g === GROUND.TURF || g === GROUND.SAND || g === GROUND.RUBBER || g === GROUND.TRACK || g === GROUND.CARPET ? 'dirt' : 'concrete';
+    }
     const r = c >= 0 && this.map.room[c] >= 0 ? this.map.rooms[this.map.room[c]] : null;
     if (!r) return 'concrete';
     if (r.theme === 'grand') return 'concrete'; // stone stairs and marble
@@ -700,6 +743,16 @@ export class Game {
           if (ev.p === me) {
             if (done) { this.rebuiltFlash = 1.4; this.rebuiltId = ev.id; }
             else if (c) audio.woodHandle(c);
+          }
+          break;
+        }
+        case 'bapproach': {
+          // a creature has reached a window from the campus: a growl outside and its hands on the frame
+          const c = this.barricades.center(ev.id);
+          const e = s.enemies.find((q) => q[0] === ev.z);
+          if (c) {
+            audio.growl(e ? e[1] : 0, c);
+            if (Math.random() < 0.6) audio.woodHit(c, false);
           }
           break;
         }
@@ -1288,6 +1341,15 @@ export class Game {
     const ri = c >= 0 ? this.map.room[c] : -1;
     const rf = ri >= 0 ? this.built.roomFog[ri] : null;
     if (rf) this.renderer.setFogTarget(rf.color, rf.density);
+    // the Escola's campus under a full moon: the open air is lit far brighter than the rooms (eased in and out at the doors)
+    if (this.map.school) {
+      const outside = ri >= 0 && this.map.rooms[ri].ceil === 0 && this.map.ceilH[c] === 0;
+      const amb = this.renderer.ambient;
+      this.moonT += ((outside ? 1 : 0) - this.moonT) * Math.min(1, dt * 1.6);
+      amb.intensity = 0.85 + this.moonT * 1.55;
+      amb.color.setHex(0x7a8696).lerp(MOON_SKY, this.moonT);
+      amb.groundColor.setHex(0x2e2824).lerp(MOON_GROUND, this.moonT);
+    }
     this.renderer.updateAtmosphere(dt, this.time);
     this.fx.setFog(this.renderer.fog.color, this.renderer.fog.density);
     // props past the point where the fog swallows them are not drawn at all

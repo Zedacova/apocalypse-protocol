@@ -115,6 +115,10 @@ export class Audio {
   private echoGain!: GainNode;
   private noise!: AudioBuffer;
   private ambientStarted = false;
+  /** open-air wind (maps with a campus): loud outside, a draught through the windows indoors */
+  private windGain: GainNode | null = null;
+  /** 0 = no wind bed (indoor maps), 1 = campus */
+  windLevel = 0;
   private heart: { t: number } = { t: 0 };
   private voices = 0;
   volume = 0.8;
@@ -271,6 +275,13 @@ export class Audio {
     this.convActive = next;
     this.revOut.gain.setTargetAtTime(m.ret, now, tc);
     this.echoGain.gain.setTargetAtTime(m.echo, now, tc);
+    this.updateWind();
+  }
+
+  private updateWind() {
+    if (!this.windGain || !this.ctx) return;
+    const v = this.windLevel * (this.envNow === 'outdoor' ? 0.55 : 0.12);
+    this.windGain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.6);
   }
 
   // ---------------------------------------------------------------- voice engine
@@ -864,8 +875,30 @@ export class Audio {
   footstep(run: boolean, surface: string) {
     if (!this.ctx) return;
     const o = this.out(null, run ? 0.22 : 0.14, 0.15);
-    const f = surface === 'dirt' ? 500 : surface === 'metal' ? 1800 : 900;
-    this.noiseBurst('bandpass', f * (0.9 + Math.random() * 0.2), 1.2, 0.06, 0.6, o);
+    const j = 0.9 + Math.random() * 0.2;
+    switch (surface) {
+      case 'grass': // a soft swish and the thump of turf
+        this.noiseBurst('bandpass', 2400 * j, 0.6, 0.09, 0.35, o);
+        this.noiseBurst('lowpass', 300, 1, 0.05, 0.5, o);
+        return;
+      case 'gravel': case 'sand':
+        this.noiseBurst('bandpass', (surface === 'sand' ? 1400 : 3200) * j, 0.8, 0.1, 0.5, o);
+        this.tone('sine', 90, 50, 0.04, 0.3, o);
+        return;
+      case 'wood': // hollow boards
+        this.noiseBurst('bandpass', 700 * j, 1.5, 0.05, 0.5, o);
+        this.tone('triangle', 160 * j, 120, 0.09, 0.35, o);
+        return;
+      case 'carpet':
+        this.noiseBurst('lowpass', 500, 1, 0.05, 0.35, o);
+        return;
+      case 'tile': // hard, bright click
+        this.noiseBurst('bandpass', 2600 * j, 2, 0.03, 0.55, o);
+        this.tone('sine', 110, 60, 0.04, 0.35, o);
+        return;
+    }
+    const f = surface === 'dirt' ? 500 : surface === 'metal' ? 1800 : surface === 'asphalt' ? 1200 : 900;
+    this.noiseBurst('bandpass', f * j, 1.2, 0.06, 0.6, o);
     this.tone('sine', 90, 50, 0.05, 0.4, o);
     if (surface === 'metal') this.tone('triangle', 420 + Math.random() * 40, 400, 0.12, 0.12, o);
   }
@@ -1425,7 +1458,38 @@ export class Audio {
       setTimeout(clank, 4000 + Math.random() * 9000);
     };
     setTimeout(clank, 3000);
+    // wind: two bands of noise, gusting slowly; silent until a map with open air sets windLevel
+    this.windGain = ctx.createGain(); this.windGain.gain.value = 0; this.windGain.connect(this.music);
+    for (const [fr, q, rate, depth] of [[420, 0.7, 0.07, 260], [1300, 1.6, 0.13, 500]] as const) {
+      const w = ctx.createBufferSource(); w.buffer = this.noise; w.loop = true; w.playbackRate.value = 0.8 + Math.random() * 0.3;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = fr; bp.Q.value = q;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = rate;
+      const lg = ctx.createGain(); lg.gain.value = depth;
+      lfo.connect(lg).connect(bp.frequency);
+      const wg = ctx.createGain(); wg.gain.value = fr < 1000 ? 0.9 : 0.35;
+      const gust = ctx.createOscillator(); gust.frequency.value = rate * 0.6;
+      const gg = ctx.createGain(); gg.gain.value = 0.35;
+      gust.connect(gg).connect(wg.gain);
+      w.connect(bp).connect(wg).connect(this.windGain);
+      w.start(); lfo.start(); gust.start();
+    }
+    this.updateWind();
+    // birds of the night and a far dog over the campus now and then
+    const far = () => {
+      if (!this.ctx) return;
+      if (this.windLevel > 0 && this.envNow === 'outdoor') {
+        const t = this.ctx.currentTime;
+        const pos = { x: this.L.x + (Math.random() - 0.5) * 120, y: 4, z: this.L.z + (Math.random() - 0.5) * 120 };
+        const o = this.out(pos, 0.12, 0.6);
+        if (Math.random() < 0.6) for (let k = 0; k < 3; k++) this.tone('sine', 2600 + Math.random() * 600, 2100, 0.09, 0.25, o, t + k * 0.16);
+        else for (let k = 0; k < 2; k++) { this.noiseBurst('bandpass', 700, 3, 0.12, 0.5, o, t + k * 0.35); this.tone('sawtooth', 380, 300, 0.12, 0.15, o, t + k * 0.35); }
+      }
+      setTimeout(far, 7000 + Math.random() * 14000);
+    };
+    setTimeout(far, 5000);
   }
+
+  setWind(level: number) { this.windLevel = level; this.updateWind(); }
 }
 
 export const audio = new Audio();

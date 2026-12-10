@@ -1,0 +1,37 @@
+# Globais do Roblox para o selene sem baixar o API dump (rede bloqueada no ambiente de CI deste projeto).
+# Declara os nomes como "any": o selene confere nomes indefinidos, variáveis sem uso, sombras e erros comuns.
+base: luau
+name: roblox_min
+globals:
+  game: { any: true }
+  workspace: { any: true }
+  script: { any: true }
+  plugin: { any: true }
+  Instance: { any: true }
+  Enum: { any: true }
+  Color3: { any: true }
+  ColorSequence: { any: true }
+  ColorSequenceKeypoint: { any: true }
+  NumberSequence: { any: true }
+  NumberSequenceKeypoint: { any: true }
+  NumberRange: { any: true }
+  Vector2: { any: true }
+  Vector3: { any: true }
+  CFrame: { any: true }
+  UDim: { any: true }
+  UDim2: { any: true }
+  TweenInfo: { any: true }
+  Random: { any: true }
+  Font: { any: true }
+  DateTime: { any: true }
+  Rect: { any: true }
+  Ray: { any: true }
+  RaycastParams: { any: true }
+  OverlapParams: { any: true }
+  task: { any: true }
+  buffer: { any: true }
+  warn: { any: true }
+  tick: { any: true }
+  time: { any: true }
+  typeof: { any: true }
+  shared: { any: true }

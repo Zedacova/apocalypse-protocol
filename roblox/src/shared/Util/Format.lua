@@ -3,6 +3,23 @@
 
 local Format = {}
 
+-- Caixa alta com acentos do português (string.upper do Lua só converte ASCII: "Facões" viraria "FACõES").
+local ACCENTS = {
+	["á"] = "Á", ["à"] = "À", ["â"] = "Â", ["ã"] = "Ã", ["ä"] = "Ä",
+	["é"] = "É", ["è"] = "È", ["ê"] = "Ê", ["ë"] = "Ë",
+	["í"] = "Í", ["ì"] = "Ì", ["î"] = "Î", ["ï"] = "Ï",
+	["ó"] = "Ó", ["ò"] = "Ò", ["ô"] = "Ô", ["õ"] = "Õ", ["ö"] = "Ö",
+	["ú"] = "Ú", ["ù"] = "Ù", ["û"] = "Û", ["ü"] = "Ü",
+	["ç"] = "Ç", ["ñ"] = "Ñ",
+}
+
+function Format.upper(s: string): string
+	local out = string.upper(s)
+	return (string.gsub(out, "\195[\128-\191]", function(ch)
+		return ACCENTS[ch] or ch
+	end))
+end
+
 function Format.thousands(n: number): string
 	local negative = n < 0
 	local s = tostring(math.floor(math.abs(n) + 0.5))

@@ -1,7 +1,7 @@
 --!strict
 -- SHA-256 (FIPS 180-4) em Luau puro, usado para guardar só o hash (com sal) das senhas das salas.
 
-local band, bor, bxor, bnot = bit32.band, bit32.bor, bit32.bxor, bit32.bnot
+local band, bxor, bnot = bit32.band, bit32.bxor, bit32.bnot
 local rrotate, rshift = bit32.rrotate, bit32.rshift
 
 local K = {

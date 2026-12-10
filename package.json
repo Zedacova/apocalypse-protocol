@@ -10,7 +10,13 @@
     "start": "tsx src/server/server.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "balance": "tsx scripts/balance-table.ts"
+    "balance": "tsx scripts/balance-table.ts",
+    "roblox:catalog": "tsx scripts/roblox/gen-catalog.ts",
+    "roblox:export-audio": "tsx scripts/roblox/export-audio.ts",
+    "roblox:export-models": "tsx scripts/roblox/export-weapon-models.ts",
+    "roblox:build": "rojo build roblox/default.project.json -o roblox/ApocalypseProtocol.rbxl",
+    "roblox:test": "lune run roblox/tests/run.luau && lune run roblox/tests/client.luau",
+    "roblox:lint": "cd roblox && selene src"
   },
   "dependencies": {
     "three": "^0.187.0",

@@ -1,0 +1,121 @@
+{
+  "name": "ApocalypseProtocol",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Shared": {
+        "$path": "src/shared"
+      },
+      "Assets": {
+        "$className": "Folder",
+        "Weapons": {
+          "$className": "Folder"
+        },
+        "Melee": {
+          "$className": "Folder"
+        }
+      }
+    },
+    "ServerStorage": {
+      "$className": "ServerStorage",
+      "Maps": {
+        "$className": "Folder"
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Client": {
+          "$path": "src/client"
+        }
+      },
+      "$properties": {
+        "CameraMaxZoomDistance": 0.5,
+        "CameraMinZoomDistance": 0.5
+      }
+    },
+    "SoundService": {
+      "$className": "SoundService",
+      "$properties": {
+        "RespectFilteringEnabled": true
+      },
+      "Master": {
+        "$className": "SoundGroup",
+        "$properties": {
+          "Volume": 1
+        },
+        "Music": {
+          "$className": "SoundGroup",
+          "$properties": {
+            "Volume": 1
+          }
+        },
+        "Effects": {
+          "$className": "SoundGroup",
+          "$properties": {
+            "Volume": 1
+          }
+        },
+        "Weapons": {
+          "$className": "SoundGroup",
+          "$properties": {
+            "Volume": 1
+          }
+        },
+        "Ambient": {
+          "$className": "SoundGroup",
+          "$properties": {
+            "Volume": 1
+          }
+        },
+        "Interface": {
+          "$className": "SoundGroup",
+          "$properties": {
+            "Volume": 1
+          }
+        }
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "Ambient": [
+          0.05,
+          0.055,
+          0.06
+        ],
+        "OutdoorAmbient": [
+          0.08,
+          0.085,
+          0.09
+        ],
+        "Brightness": 1,
+        "ClockTime": 0,
+        "GlobalShadows": true,
+        "Technology": "Future",
+        "EnvironmentDiffuseScale": 0.2,
+        "EnvironmentSpecularScale": 0.4
+      }
+    },
+    "Workspace": {
+      "$className": "Workspace",
+      "$properties": {
+        "StreamingEnabled": true
+      }
+    },
+    "Players": {
+      "$className": "Players",
+      "$properties": {
+        "CharacterAutoLoads": false
+      }
+    }
+  }
+}

@@ -17,14 +17,14 @@ AssetIds.Music = {
 	game_over = nil :: number?, -- ameba-mode-on.mp3 (fim de jogo)
 }
 
--- Prévias vistas de cima dos mapas (roblox/assets/images/map_*.png, geradas das células reais).
+-- Prévias vistas de cima dos mapas (roblox/assets/images/map_*.png, geradas das células reais pelo gen-catalog).
 -- Enquanto nil, o menu desenha a prévia a partir de Generated/Maps.lua (mesmos dados, resolução menor).
 AssetIds.MapPreview = {
 	rooms = nil :: number?,
 	school = nil :: number?,
 }
 
--- Sons da interface (roblox/assets/audio/ui/*.wav, sintetizados com o DSP do jogo: scripts/roblox/export-audio.ts).
+-- Sons da interface (roblox/assets/export/audio/ui/*.ogg, sintetizados com o DSP do jogo: npm run roblox:export-audio).
 AssetIds.UiSounds = {
 	hover = nil :: number?,
 	click = nil :: number?,
@@ -37,9 +37,13 @@ AssetIds.UiSounds = {
 	reveal_legendary = nil :: number?,
 }
 
--- Atlas de áudio por arma (roblox/assets/audio/weapons/<id>.ogg + <id>.json com as regiões de cada camada).
+-- Atlas de áudio por arma (roblox/assets/export/audio/weapons/<id>.ogg + <id>.json com as regiões de cada camada).
 -- weaponId -> asset id. Lido pelo futuro sistema de armas com Sound.PlaybackRegion.
 AssetIds.WeaponAudio = {} :: { [string]: number }
+
+-- Atlas comum (roblox/assets/export/audio/weapons/comum.ogg + comum.json): cápsulas caindo por superfície e
+-- explosões genéricas (granada, foguete, grande), que o original pré-carrega ao iniciar.
+AssetIds.CommonAudio = nil :: number?
 
 -- Animações das armas corpo a corpo (uma por estilo de golpe de Config/Melee.lua), enviadas como Animation.
 AssetIds.MeleeAnimations = {} :: { [string]: number }

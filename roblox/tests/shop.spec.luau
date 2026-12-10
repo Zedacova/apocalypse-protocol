@@ -125,6 +125,42 @@ return function(H)
 		end
 	end)
 
+	H.test("skin sobre peças importadas: região trocada, acabamento próprio, lente e mira intocadas", function()
+		local roblox = require("@lune/roblox")
+		local SkinRules = h.module("Shared/Rules/SkinRules")
+		local model = roblox.Instance.new("Model")
+		local function part(name, finish, region, color, metal, rough)
+			local p = roblox.Instance.new("Part")
+			p.Name = name
+			p:SetAttribute("Finish", finish)
+			p:SetAttribute("SkinRegion", region)
+			if color then
+				p:SetAttribute("BaseColor", color)
+				p:SetAttribute("BaseMetal", metal)
+				p:SetAttribute("BaseRough", rough)
+			end
+			p.Material = roblox.Enum.Material.Glass
+			p.Parent = model
+			return p
+		end
+		-- acabamento próprio de arma (como "mFrame" do Marshal): polímero, sem entrada em Generated/Finishes
+		local frame = part("body__mFrame__1", "mFrame", "Polimero", "#76664a", 0.05, 0.64)
+		local slide = part("slide__blued__1", "blued", "Metal")
+		local lens = part("body__lens__1", "lens", "Optica")
+		local dot = part("body__reticle__1", "reticle", "Brilho", "#ff2a1a", 0, 1)
+		dot.Material = roblox.Enum.Material.Neon
+		local n = SkinRules.apply(model, "fabrica")
+		H.eq(n, 2, "só as peças com região de skin")
+		H.eq(frame.Material, roblox.Enum.Material.SmoothPlastic, "polímero próprio não vira metal")
+		H.eq(frame.Color:ToHex():lower(), "76664a", "cor original do acabamento próprio")
+		H.eq(slide.Material, roblox.Enum.Material.Metal, "aço oxidado")
+		H.eq(lens.Material, roblox.Enum.Material.Glass, "lente intocada")
+		H.eq(dot.Material, roblox.Enum.Material.Neon, "mira luminosa intocada")
+		local gold = SkinRules.partAppearance("gravado_ouro", "blued", "Metal", nil)
+		SkinRules.apply(model, "gravado_ouro")
+		H.truthy(gold ~= nil and slide.Color == gold.Color, "região Metal recebe o acabamento da skin")
+	end)
+
 	H.section("Configurações (SettingsService)")
 	H.test("salvar configurações saneadas", function()
 		local _, a, p, profile = setup(0)

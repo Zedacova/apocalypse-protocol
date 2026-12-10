@@ -18,8 +18,8 @@ Economy.MaxBalance = 1_000_000_000
 
 -- Conversão dos pontos ganhos numa partida para a carteira persistente.
 -- PENDENTE: o original não converte pontos de partida em moeda permanente. Enquanto `Rate` for nil, nada é
--- creditado. Quando o gameplay for migrado, o servidor da partida chama
--- CurrencyService.awardMatchPoints(player, pontosDaPartida), que usa esta taxa.
+-- creditado. A concessão em si (servidor da partida → DataService, com esta taxa e teto) ainda NÃO existe: ela
+-- será escrita junto com a migração do gameplay, que é quem conhece os pontos reais de cada partida.
 Economy.MatchConversion = {
 	Rate = nil :: number?, -- ex.: 0.1 = 10% dos pontos da partida
 	MaxPerMatch = nil :: number?,

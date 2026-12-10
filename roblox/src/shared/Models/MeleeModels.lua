@@ -81,15 +81,12 @@ local UP = CFrame.Angles(0, 0, math.rad(90)) -- cilindro do Roblox fica no eixo 
 
 local BUILD: { [string]: () -> Model } = {}
 
--- Faca de Combate (a do original): lâmina de 17 cm com ponta, guarda curta, cabo de polímero texturizado.
+-- Faca de Combate: MESMAS medidas e materiais da faca do original (src/client/render/Viewmodel.ts):
+-- lâmina 0,012 × 0,035 × 0,24 m de aço #bfc4c8 (metal, rugosidade 0,25) e cabo 0,025 × 0,035 × 0,1 m de polímero.
 BUILD.faca_combate = function()
 	local b = builder("faca_combate")
-	b.add("Handle", Vector3.new(0.12, 0.028, 0.034), CFrame.new(0, 0.05, 0) * UP, POLYMER, Enum.Material.Rubber, CYL)
-	b.add("Pommel", Vector3.new(0.014, 0.036, 0.036), CFrame.new(0, -0.017, 0) * UP, DARK_STEEL, Enum.Material.Metal, CYL)
-	b.add("Guard", Vector3.new(0.012, 0.016, 0.07), CFrame.new(0, 0.115, 0), DARK_STEEL, Enum.Material.Metal)
-	b.add("Blade", Vector3.new(0.004, 0.13, 0.028), CFrame.new(0, 0.186, 0.002), STEEL, Enum.Material.Metal)
-	wedge(b, "Tip", Vector3.new(0.004, 0.04, 0.028), CFrame.new(0, 0.271, 0.002), STEEL, Enum.Material.Metal)
-	b.add("Spine", Vector3.new(0.005, 0.12, 0.004), CFrame.new(0, 0.18, -0.013), DARK_STEEL, Enum.Material.Metal)
+	b.add("Handle", Vector3.new(0.025, 0.1, 0.035), CFrame.new(0, 0.05, 0), POLYMER, Enum.Material.SmoothPlastic)
+	b.add("Blade", Vector3.new(0.012, 0.24, 0.035), CFrame.new(0, 0.2, 0), Color3.fromHex("#bfc4c8"), Enum.Material.Metal)
 	return b.model
 end
 

@@ -3,3 +3,10 @@ dist
 *.log
 *.zip
 dances-src
+
+# Roblox: arquivos gerados pelos exportadores (scripts/roblox/export-*.ts) para upload no Creator Hub
+roblox/assets/export/
+# Roblox: builds locais do Rojo
+*.rbxl
+*.rbxlx
+*.rbxm

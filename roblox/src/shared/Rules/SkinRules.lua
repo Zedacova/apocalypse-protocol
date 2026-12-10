@@ -6,6 +6,7 @@
 --   Finish      chave do acabamento original (Generated/Finishes.lua ou própria da arma)
 --   SkinRegion  Metal | Polimero | Madeira | Detalhe | Optica | Brilho
 --   BaseColor   (opcional) cor original quando o acabamento é próprio da arma (hex)
+--   BaseMetal / BaseRough  (opcionais) metal e rugosidade originais desse acabamento próprio
 
 local Shared = script.Parent.Parent
 local Skins = require(Shared.Config.Skins)
@@ -15,16 +16,23 @@ local SkinRules = {}
 
 export type Appearance = { Color: Color3, Material: Enum.Material, Reflectance: number, Transparency: number }
 
--- Tradução de um acabamento PBR do original para os materiais do Roblox.
-function SkinRules.finishAppearance(finishKey: string, fallbackHex: string?): Appearance?
+-- Tradução de um acabamento PBR do original para os materiais do Roblox. Os valores `fallback*` descrevem um
+-- acabamento próprio de uma arma (que não está em Generated/Finishes.lua): cor, metal, rugosidade e região.
+function SkinRules.finishAppearance(
+	finishKey: string,
+	fallbackHex: string?,
+	fallbackMetal: number?,
+	fallbackRough: number?,
+	fallbackRegion: string?
+): Appearance?
 	local f = (Finishes :: any)[finishKey]
 	local colorHex = if f then f.color else fallbackHex
 	if not colorHex then
 		return nil
 	end
-	local metal = if f then f.metalness else 0.5
-	local rough = if f then f.roughness else 0.5
-	local region = Skins.FinishRegion[finishKey]
+	local metal = if f then f.metalness else (fallbackMetal or 0.5)
+	local rough = if f then f.roughness else (fallbackRough or 0.5)
+	local region = Skins.FinishRegion[finishKey] or (if f then nil else fallbackRegion)
 	local material: Enum.Material
 	if finishKey == "lens" then
 		material = Enum.Material.Glass
@@ -43,7 +51,14 @@ function SkinRules.finishAppearance(finishKey: string, fallbackHex: string?): Ap
 end
 
 -- Aparência final de uma peça com a skin: a região trocada pela skin, ou o acabamento original da peça.
-function SkinRules.partAppearance(skinId: string, finishKey: string, region: string, baseHex: string?): Appearance?
+function SkinRules.partAppearance(
+	skinId: string,
+	finishKey: string,
+	region: string,
+	baseHex: string?,
+	baseMetal: number?,
+	baseRough: number?
+): Appearance?
 	local skin = Skins.get(skinId)
 	if skin and region ~= "Optica" and region ~= "Brilho" then
 		local override = skin.regions[region]
@@ -51,7 +66,7 @@ function SkinRules.partAppearance(skinId: string, finishKey: string, region: str
 			return SkinRules.finishAppearance(override, nil)
 		end
 	end
-	return SkinRules.finishAppearance(finishKey, baseHex)
+	return SkinRules.finishAppearance(finishKey, baseHex, baseMetal, baseRough, region)
 end
 
 -- Aplica a skin a um modelo (cópia local: interface ou arma na mão). Retorna quantas peças foram tratadas.
@@ -61,9 +76,18 @@ function SkinRules.apply(model: Instance, skinId: string): number
 		if d:IsA("BasePart") then
 			local finishKey = d:GetAttribute("Finish")
 			local region = d:GetAttribute("SkinRegion")
-			if type(finishKey) == "string" and type(region) == "string" then
+			-- lentes e miras luminosas mantêm a aparência importada (vidro, Neon), com qualquer skin
+			if type(finishKey) == "string" and type(region) == "string" and region ~= "Optica" and region ~= "Brilho" then
 				local baseHex = d:GetAttribute("BaseColor")
-				local a = SkinRules.partAppearance(skinId, finishKey, region, if type(baseHex) == "string" then baseHex else nil)
+				local baseMetal, baseRough = d:GetAttribute("BaseMetal"), d:GetAttribute("BaseRough")
+				local a = SkinRules.partAppearance(
+					skinId,
+					finishKey,
+					region,
+					if type(baseHex) == "string" then baseHex else nil,
+					if type(baseMetal) == "number" then baseMetal else nil,
+					if type(baseRough) == "number" then baseRough else nil
+				)
 				if a then
 					d.Color = a.Color
 					d.Material = a.Material

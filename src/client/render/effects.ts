@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { World } from '../../shared/world';
 import type { Materials } from './materials';
+import type { GfxProfile } from './gfx';
 
 /**
  * Pooled visual effects: billboard particles (additive and alpha), physical debris chunks,
@@ -83,8 +84,21 @@ class ParticleSystem {
     this.mesh.renderOrder = additive ? 20 : 15;
   }
   get material() { return this.mesh.material as THREE.ShaderMaterial; }
+  /** graphics budget: share of the secondary particles kept, their life scale and the live cap */
+  keep = 1;
+  lifeK = 1;
+  cap = Infinity;
+  private keepAcc = 0;
   spawn(p: Partial<Particle> & { x: number; y: number; z: number }) {
-    if (this.parts.length >= this.aPos.count) this.parts.shift();
+    // the secondary particles (smoke, sparks, mist: anything that lingers) are thinned evenly and live shorter;
+    // the brief ones that carry information (muzzle flashes, hit flashes) are always drawn
+    if (this.keep < 1 && (p.max ?? 1) > 0.15) {
+      this.keepAcc += this.keep;
+      if (this.keepAcc < 1) return;
+      this.keepAcc -= 1;
+      if (this.lifeK < 1) p.max = Math.max(0.15, (p.max ?? 1) * this.lifeK);
+    }
+    if (this.parts.length >= Math.min(this.cap, this.aPos.count)) this.parts.shift();
     this.parts.push({
       vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 0.2, grow: 0, r: 1, g: 1, b: 1, a: 1, grav: 0, drag: 0, rot: Math.random() * 6.28, spin: 0, stretch: 0, collide: false,
       ...p,
@@ -137,7 +151,13 @@ class DebrisSystem {
   private s = new THREE.Vector3();
   /** called when a piece hits the floor hard enough to be heard (`size`: its scale, `first`: first impact) */
   onBounce: ((x: number, y: number, z: number, speed: number, size: number, first: boolean) => void) | null = null;
+  /** graphics budget: share of the pieces kept and the slots in use (the rest are neither simulated nor drawn) */
+  private keep = 1;
+  private keepAcc = 0;
+  private lim: number;
+  private lifeK = 1;
   constructor(mat: THREE.Material, private world: World, private max = 300, geo: THREE.BufferGeometry = new THREE.DodecahedronGeometry(0.5, 0)) {
+    this.lim = max;
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.castShadow = false;
@@ -145,9 +165,28 @@ class DebrisSystem {
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     for (let i = 0; i < max; i++) { this.mesh.setMatrixAt(i, zero); this.mesh.setColorAt(i, new THREE.Color(1, 1, 1)); }
   }
+  setBudget(keep: number, cap: number, lifeK: number) {
+    this.keep = keep;
+    this.lifeK = lifeK;
+    this.lim = Math.max(8, Math.min(this.max, Math.round(cap)));
+    if (this.next >= this.lim) this.next = 0;
+    // pieces past the new limit go away now
+    for (let i = this.chunks.length - 1; i >= 0; i--) {
+      const c = this.chunks[i];
+      if (c.idx >= this.lim) { this.mesh.setMatrixAt(c.idx, this.m4.makeScale(0, 0, 0)); this.chunks.splice(i, 1); }
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.count = this.lim;
+  }
   spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, color: THREE.Color, life = 6) {
+    if (this.keep < 1) {
+      this.keepAcc += this.keep;
+      if (this.keepAcc < 1) return;
+      this.keepAcc -= 1;
+      life = Math.max(1.5, life * this.lifeK);
+    }
     const idx = this.next;
-    this.next = (this.next + 1) % this.max;
+    this.next = (this.next + 1) % this.lim;
     const existing = this.chunks.findIndex((c) => c.idx === idx);
     if (existing >= 0) this.chunks.splice(existing, 1);
     this.chunks.push({ idx, x, y, z, vx, vy, vz, rx: Math.random() * 6, ry: Math.random() * 6, rz: 0, sx: size, life: 0, max: life, rest: false, hits: 0 });
@@ -213,9 +252,17 @@ class DecalPool {
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     for (let i = 0; i < max; i++) this.mesh.setMatrixAt(i, zero);
   }
+  /** graphics budget: how many of the slots are in use (older marks are overwritten sooner, fewer instances drawn) */
+  setBudget(share: number) {
+    const lim = Math.max(16, Math.min(this.max, Math.round(this.max * share)));
+    this.lim = lim;
+    if (this.next >= lim) this.next = 0;
+    this.mesh.count = lim;
+  }
+  private lim = Infinity;
   add(pos: THREE.Vector3, normal: THREE.Vector3, size: number, variant = 0) {
     const i = this.next;
-    this.next = (this.next + 1) % this.max;
+    this.next = (this.next + 1) % Math.min(this.max, this.lim);
     this.q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.random() * Math.PI * 2);
     this.q.multiply(spin);
@@ -274,6 +321,23 @@ export class Effects {
     this.lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }));
     this.lines.frustumCulled = false;
     this.group.add(this.splinters.mesh, this.casings.mesh, this.add.mesh, this.alpha.mesh, this.debris.mesh, this.gore.mesh, this.blood.mesh, this.holes.mesh, this.scorch.mesh, this.lines);
+  }
+
+  /** The graphics profile's effect budget (live: a mode switch mid-match applies at once). */
+  setBudget(P: GfxProfile) {
+    for (const [ps, full] of [[this.add, MAX_PARTICLES], [this.alpha, 1200]] as const) {
+      ps.keep = P.particleKeep;
+      ps.lifeK = P.particleLife;
+      ps.cap = Math.min(full, P.particleCap);
+    }
+    const share = P.debrisCap / 300;
+    this.debris.setBudget(P.debrisKeep, 300 * share, P.particleLife);
+    this.gore.setBudget(P.debrisKeep, 200 * share, P.particleLife);
+    this.casings.setBudget(P.debrisKeep, 120 * share, P.particleLife);
+    this.splinters.setBudget(P.debrisKeep, 160 * share, P.particleLife);
+    this.blood.setBudget(P.decals);
+    this.holes.setBudget(P.decals);
+    this.scorch.setBudget(Math.max(0.5, P.decals));
   }
 
   setFog(color: THREE.Color, density: number) {

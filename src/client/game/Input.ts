@@ -77,6 +77,17 @@ export class Input {
     return t !== undefined ? performance.now() - t : this.lastHold.get(code) ?? 0;
   }
   get firePressed() { return this.lmbPressed; }
+
+  /**
+   * Automation (benchmark, browser checks): acts as if the pointer were locked and the trigger held / a key tapped.
+   * Same path as the real devices: the game reads it exactly as it reads the mouse and keyboard.
+   */
+  automate(locked: boolean, fire: boolean) {
+    this.locked = locked;
+    if (fire && !this.lmb) this.lmbPressed = true;
+    this.lmb = fire;
+  }
+  tap(code: string) { this.pressed.add(code); }
   get adsPressed() { return this.rmbPressed; }
 
   /** Clear edge-triggered state; call at end of frame. */

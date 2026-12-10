@@ -1,6 +1,9 @@
 # APOCALYPSE PROTOCOL
 
 FPS 3D cooperativo de sobrevivência em rodadas infinitas, jogável no navegador — solo ou online com até 4 jogadores.
+
+Qualidade gráfica, modo Ultra Desempenho, monitor de FPS e benchmark: veja [docs/GRAFICOS.md](docs/GRAFICOS.md).
+
 Modelos, texturas, efeitos sonoros e mapas são gerados proceduralmente pelo próprio código. As únicas mídias gravadas são as trilhas originais (`src/client/assets/music/`).
 
 ## Como rodar

@@ -6,6 +6,7 @@ import { buildStructure } from './structure';
 import { CELL_ENTRY, CELL_SOLID, ENTRY_DEPTH, ENTRY_H, ENTRY_HALF_W, type EntryDef, type MapData, type Room, type Theme } from '../../shared/mapgen';
 import { WINDOW_SILL_OUT } from '../../shared/sim/barricades';
 import type { MatKey, Materials } from './materials';
+import { gfxProfile } from './gfx';
 
 const DIRS: [number, number][] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 export const YARD_WALL = 7.5;
@@ -463,8 +464,9 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
   }
 
   // volumetric light cones
+  // (built at every level: a mode switch in the middle of a match only shows or hides them)
   let coneMesh: THREE.InstancedMesh | null = null;
-  if (quality >= 1) {
+  {
     const lit = map.lights.filter((l) => l.intensity > 0 && l.kind !== 'lamp');
     const geo = new THREE.CylinderGeometry(0.45, 2.6, 1, 20, 1, true);
     geo.translate(0, -0.5, 0);
@@ -480,6 +482,7 @@ export function buildMap(map: MapData, mats: Materials, quality: number): BuiltM
     if (coneMesh.instanceColor) coneMesh.instanceColor.needsUpdate = true;
     coneMesh.frustumCulled = false;
     coneMesh.renderOrder = 10;
+    coneMesh.visible = gfxProfile(quality).cones;
     group.add(coneMesh);
   }
 

@@ -41,6 +41,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #07080a; col
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .field > span { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; }
 .field b { color: var(--ink); }
+.field-desc { font-size: 12px; line-height: 1.45; color: var(--muted); letter-spacing: 0.3px; }
 input, select { font: inherit; color: var(--ink); background: #0a0b0d; border: 1px solid var(--line); padding: 9px 11px; outline: none; width: 100%; }
 input:focus, select:focus { border-color: var(--red); }
 input:disabled, select:disabled { opacity: 0.6; }
@@ -145,7 +146,7 @@ kbd { font: inherit; background: #1a1b1e; border: 1px solid #3a3a3a; border-bott
 .buff { font-size: 13px; letter-spacing: 2px; padding: 4px 10px; border: 1px solid; background: rgba(0, 0, 0, 0.45); }
 .buff.dbl { color: #ffd23a; border-color: #ffd23a; }
 .buff.insta { color: #ff5a4a; border-color: #ff5a4a; }
-.hud-fps { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); font-size: 12px; color: #9aff9a; }
+.hud-fps { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); font-size: 12px; color: #9aff9a; white-space: nowrap; padding: 1px 6px; background: rgba(0,0,0,0.35); font-variant-numeric: tabular-nums; }
 
 .hud-bl { position: absolute; left: 34px; bottom: 30px; width: 300px; }
 .hud-perks { display: flex; gap: 6px; margin-bottom: 8px; min-height: 30px; }
@@ -311,3 +312,8 @@ kbd { font: inherit; background: #1a1b1e; border: 1px solid #3a3a3a; border-bott
 .map-cards.compact .map-check { position: static; margin-left: auto; font-size: 9px; padding: 2px 5px; }
 .loader.small { width: 24px; height: 24px; margin: 0; border-width: 2px; }
 @media (max-width: 640px) { .map-cards { grid-template-columns: 1fr; } }
+/* graphics benchmark (?bench=1) */
+.bench-panel { position: absolute; left: 10px; bottom: 10px; z-index: 30; max-width: calc(100% - 20px); padding: 8px 10px; background: rgba(6,8,10,0.86); border: 1px solid #2a2f36; color: #d8e0d0; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; pointer-events: none; }
+.bench-panel table { border-collapse: collapse; margin-top: 6px; }
+.bench-panel th, .bench-panel td { padding: 2px 8px; text-align: right; border-bottom: 1px solid #1c2026; white-space: nowrap; }
+.bench-panel th:first-child, .bench-panel td:first-child, .bench-panel th:nth-child(2), .bench-panel td:nth-child(2) { text-align: left; }

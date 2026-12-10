@@ -24,6 +24,9 @@ import { isSpecialType } from '../render/specialAnim';
 import { Effects } from '../render/effects';
 import { EnemyViews } from '../render/enemyViews';
 import { LightPool } from '../render/LightPool';
+import { CheapMaterials } from '../render/cheapMaterials';
+import { DistanceCull, StaticChunks } from '../render/chunking';
+import { QUALITY_LABELS, QUALITY_ULTRA, fogForDistance, gfxProfile, type GfxProfile } from '../render/gfx';
 import { Machines } from '../render/machines';
 import { Barricades } from '../render/barricades';
 import { inRebuildReach } from '../../shared/sim/barricades';
@@ -214,6 +217,18 @@ export class Game {
   private fpsAcc = 0;
   private fpsFrames = 0;
   private fps = 60;
+  /** graphics level in use (the player's quality preference) and its budgets */
+  private gfx: GfxProfile;
+  private cheap: CheapMaterials;
+  /** the static scenery cut into chunks (frustum and distance culling), and the separate objects culled by distance */
+  private chunks: StaticChunks;
+  private culler: DistanceCull;
+  /** measured times of the last frames (ms) for the FPS panel: frame interval and the CPU time of step() */
+  private frameLog = new Float32Array(1200);
+  private cpuLog = new Float32Array(1200);
+  private frameN = 0;
+  private perfT = 0;
+  private perf: HudLocal['perf'] = null;
   private fovKick = 0;
 
   constructor(o: GameOptions) {
@@ -273,7 +288,8 @@ export class Game {
     scene.add(this.scrapFx.group);
     this.scrapFx.onCloud = (x, y, z) => audio.impact('paintCloud', { x, y, z }, false);
     scene.add(this.pickups.group);
-    this.lights = new LightPool(scene, [4, 7, 10][o.prefs.quality] ?? 7, this.built.fixtures, this.built.fixtureMesh);
+    this.gfx = gfxProfile(o.prefs.quality);
+    this.lights = new LightPool(scene, this.gfx.lights, this.built.fixtures, this.built.fixtureMesh);
     // the experimental line's effects: its projectiles' leftovers, statuses on the creatures, room light of the flame
     this.labFx = new LabFx(this.fx, this.world);
     scene.add(this.labFx.group);
@@ -281,9 +297,10 @@ export class Game {
     this.pickups.onGone = (k, x, y, z, dx, dz) => this.labFx.gone(k, x, y, z, dx, dz);
     const camPos = this.renderer.camera.position;
     this.enemyViews.statusFx = (f, p, h, dt) => this.labFx.status(f, p, h, dt, p.distanceToSquared(camPos) < 32 * 32);
-    if (this.map.school) {
-      scene.add(buildSchoolDecor(this.map, this.M));
-    }
+    const decor = this.map.school ? buildSchoolDecor(this.map, this.M) : null;
+    if (decor) scene.add(decor);
+    this.chunks = new StaticChunks(decor ? [this.built.group, decor] : [this.built.group], 64);
+    this.culler = new DistanceCull([this.machines.group, this.barricades.group]);
     if (this.map.rooms.some((r) => r.ceil === 0)) this.renderer.addSky(this.M.sprites.sky, new THREE.Vector3(this.map.w, 0, this.map.h));
 
     const me = o.players.find((p) => p.id === o.you);
@@ -319,6 +336,9 @@ export class Game {
       const p = this.latest?.players.find((q) => q.id === id);
       return p ? { x: p.x, y: p.y + 1.1, z: p.z } : null;
     };
+    // the graphics level's budgets for everything built above (the renderer read it on its own)
+    this.cheap = new CheapMaterials(scene);
+    this.applyGfx(o.prefs.quality, false);
     // spent cases ring on the floor they land on (first impact; the baked sound carries its bounces)
     this.fx.casings.onBounce = (x, y, z, speed, size, first) => { if (first) audio.casing(x, y, z, speed, size); };
   }
@@ -343,9 +363,29 @@ export class Game {
     this.prefs = p;
     this.renderer.setFov(p.fov);
     audio.setVolume(p.volume, p.music);
+    if (p.quality !== this.gfx.level) this.applyGfx(p.quality, true);
+  }
+
+  /**
+   * Puts a graphics level in place, in the middle of a match if need be: the renderer (resolution, post-processing,
+   * shadows, far plane), the lights, the light cones, the materials, the effects' and the creatures' budgets. Only
+   * this client's drawing changes: the simulation, the server and the other players never see it.
+   */
+  private applyGfx(quality: number, live: boolean) {
+    const P = gfxProfile(quality);
+    this.gfx = P;
+    if (live) this.renderer.setProfile(quality);
+    this.lights.setCount(P.lights);
+    if (this.built.coneMesh) this.built.coneMesh.visible = P.cones;
+    this.cheap.setActive(P.cheapMaterials);
+    this.fx.setBudget(P);
+    this.enemyViews.setProfile(P);
+    this.frameN = 0;
+    if (live) this.hud.message(quality === QUALITY_ULTRA ? 'Modo Ultra Desempenho ativado.' : `Qualidade gráfica: ${QUALITY_LABELS[quality]?.name ?? quality}.`, '#9aff9a');
   }
 
   dispose() {
+    this.cheap.setActive(false);
     setRevolverEnvironment(null);
     this.gunEnv?.dispose();
     this.running = false;
@@ -805,15 +845,9 @@ export class Game {
         case 'pap':
           audio.papSound({ x: this.map.pap.x, y: 1.4, z: this.map.pap.z });
           break;
-        case 'explode': {
-          if (ev.k === 'bottle') this.scrapFx.fireworks(ev.x, ev.y, ev.z, ev.r);
-          else if (ev.k === 'ricochet') this.labFx.burst(ev.x, ev.y, ev.z, ev.r);
-          else this.fx.explosion(ev.x, ev.y, ev.z, ev.r, ev.k);
-          audio.explosion({ x: ev.x, y: ev.y, z: ev.z }, ev.r, ev.k);
-          if (ev.k !== 'ricochet') this.lights.flash(ev.x, ev.y + 0.5, ev.z, ev.k === 'plasma' ? 0x40ff90 : ev.k === 'bottle' ? 0xffc8a0 : 0xff8a3a, ev.k === 'bottle' ? 14 : 30, ev.r * 3, ev.k === 'bottle' ? 0.2 : 0.35);
-          this.addShake((0.15 + ev.r * 0.06) * (ev.k === 'bottle' || ev.k === 'ricochet' ? 0.4 : 1), ev.x, ev.z);
+        case 'explode':
+          this.explode(ev.x, ev.y, ev.z, ev.r, ev.k);
           break;
-        }
         case 'charge':
           // another player's coils charging (the local player hears and sees their own through labHold / the viewmodel)
           if (ev.p !== me) {
@@ -1081,17 +1115,80 @@ export class Game {
     if (this.fpsAcc > 0.5) { this.fps = this.fpsFrames / this.fpsAcc; this.fpsAcc = 0; this.fpsFrames = 0; }
     this.t.update(dt, this.paused);
     if (!this.paused || !this.t.local) this.serverClock += dt;
+    const t0 = performance.now();
     try {
       this.step(dt);
     } catch (err) {
       console.error(err);
     }
+    this.logFrame(this.realDt * 1000, performance.now() - t0);
     this.input.endFrame();
     if (!this.loadedSent && ++this.framesDrawn >= Game.FRAMES_BEFORE_READY) {
       this.loadedSent = true;
       this.t.send({ t: 'loaded' });
     }
   };
+
+  /**
+   * Hooks for the benchmark and the browser checks: the local player's controller and input, the graphics level
+   * (switched without touching the saved preference) and what the last frame drew.
+   */
+  get automation() {
+    return {
+      ctrl: this.ctrl,
+      input: this.input,
+      renderer: this.renderer,
+      map: this.map,
+      me: this.myId,
+      latest: () => this.latest,
+      quality: () => this.gfx.level,
+      setQuality: (q: number) => { if (q !== this.gfx.level) this.applyGfx(q, true); },
+      /** the explosion the players would see for a server 'explode' event (drawing only) */
+      explode: (x: number, y: number, z: number, r: number, k: string) => this.explode(x, y, z, r, k),
+    };
+  }
+
+  /** Real frame times for the FPS panel: current, average and 1% low over the last ~10 s, CPU time of a frame. */
+  private logFrame(ms: number, cpu: number) {
+    const n = this.frameLog.length;
+    this.frameLog[this.frameN % n] = ms;
+    this.cpuLog[this.frameN % n] = cpu;
+    this.frameN++;
+    this.perfT += ms;
+    if (this.perfT < 500) return;
+    this.perfT = 0;
+    this.perf = this.frameStats(10000);
+  }
+
+  /** Statistics of the frames drawn over the last `windowMs` (measured, never estimated). */
+  frameStats(windowMs: number) {
+    const n = this.frameLog.length, have = Math.min(this.frameN, n);
+    const times: number[] = [];
+    let sum = 0, cpu = 0;
+    for (let i = 1; i <= have && sum < windowMs; i++) {
+      const k = (this.frameN - i) % n;
+      times.push(this.frameLog[k]);
+      sum += this.frameLog[k];
+      cpu += this.cpuLog[k];
+    }
+    if (times.length < 10) return null;
+    const avgMs = sum / times.length;
+    times.sort((a, b) => b - a);
+    // 1% low: the frame rate of the slowest 1% of frames
+    const worst = times.slice(0, Math.max(1, Math.ceil(times.length * 0.01)));
+    const lowMs = worst.reduce((a, b) => a + b, 0) / worst.length;
+    return { avg: 1000 / avgMs, low: 1000 / lowMs, ms: avgMs, cpu: cpu / times.length, scale: this.renderer.resolutionScale, frames: times.length };
+  }
+
+  /** An explosion as the players see and hear it (server 'explode' event). */
+  private explode(x: number, y: number, z: number, r: number, k: string) {
+    if (k === 'bottle') this.scrapFx.fireworks(x, y, z, r);
+    else if (k === 'ricochet') this.labFx.burst(x, y, z, r);
+    else this.fx.explosion(x, y, z, r, k);
+    audio.explosion({ x, y, z }, r, k);
+    if (k !== 'ricochet') this.lights.flash(x, y + 0.5, z, k === 'plasma' ? 0x40ff90 : k === 'bottle' ? 0xffc8a0 : 0xff8a3a, k === 'bottle' ? 14 : 30, r * 3, k === 'bottle' ? 0.2 : 0.35);
+    this.addShake((0.15 + r * 0.06) * (k === 'bottle' || k === 'ricochet' ? 0.4 : 1), x, z);
+  }
 
   /** frames that must be drawn before telling the server this client is ready */
   static readonly FRAMES_BEFORE_READY = 3;
@@ -1340,7 +1437,8 @@ export class Game {
     const c = this.world.cellAt(cam.position.x, cam.position.z);
     const ri = c >= 0 ? this.map.room[c] : -1;
     const rf = ri >= 0 ? this.built.roomFog[ri] : null;
-    if (rf) this.renderer.setFogTarget(rf.color, rf.density);
+    // (a short view distance thickens the fog so that what is no longer drawn has already faded out)
+    if (rf) this.renderer.setFogTarget(rf.color, Math.max(rf.density, fogForDistance(this.gfx.viewDist)));
     // the Escola's campus under a full moon: the open air is lit far brighter than the rooms (eased in and out at the doors)
     if (this.map.school) {
       const outside = ri >= 0 && this.map.rooms[ri].ceil === 0 && this.map.ceilH[c] === 0;
@@ -1353,7 +1451,16 @@ export class Game {
     this.renderer.updateAtmosphere(dt, this.time);
     this.fx.setFog(this.renderer.fog.color, this.renderer.fog.density);
     // props past the point where the fog swallows them are not drawn at all
-    this.props.update(cam.position.x, cam.position.z, 2.3 / Math.max(0.02, this.renderer.fog.density));
+    {
+      const fogR = 2.3 / Math.max(0.02, this.renderer.fog.density);
+      const P = this.gfx;
+      const propR = P.propDist > 0 ? Math.min(fogR, P.propDist) : fogR;
+      this.props.update(cam.position.x, cam.position.z, propR, P.litterDist > 0 ? Math.min(propR, P.litterDist) : propR, P.decorDist > 0 ? Math.min(propR, P.decorDist) : propR);
+      // scenery past the fog is not drawn (a little margin: nothing pops at the fog's edge); the machines and
+      // barricades as far as the props
+      this.chunks.update(cam.position.x, cam.position.z, fogR * 1.15);
+      this.culler.update(cam.position.x, cam.position.z, P.propDist > 0 ? propR : fogR * 1.15);
+    }
     // flashlight: dim it when a surface is right in front of the lens to avoid blowing out
     {
       const hit = this.world.raycast(cam.position.x, cam.position.y, cam.position.z, fwdV.x, fwdV.y, fwdV.z, 4);
@@ -1414,7 +1521,7 @@ export class Game {
         ammoMag: this.displayMag(me), reserve: w?.reserve ?? 0, reloading, prompt: promptText, promptCost: prompt?.cost ?? 0,
         canAfford: prompt ? prompt.afford : true, holdProgress,
         spread: def ? (((this.ads > 0.5 ? def.adsSpread : def.spread) * (this.ctrl.sprinting ? 1.6 : 1) * (me?.perks.includes('steady') ? 0.45 : 1)) * 900 + this.spreadKick * 14 + this.ctrl.speed * 1.2) : 4,
-        ads: this.ads, scoped, spectating: spectName, fps: this.fps, showFps: this.prefs.showFps, ping: 'rtt' in this.t ? (this.t as unknown as { rtt: number }).rtt : 0,
+        ads: this.ads, scoped, spectating: spectName, fps: this.fps, showFps: this.prefs.showFps, perf: this.perf, ping: 'rtt' in this.t ? (this.t as unknown as { rtt: number }).rtt : 0,
         loading: this.othersLoading,
       };
       this.hud.update(dt, s, me, this.myId, L);
@@ -1423,7 +1530,8 @@ export class Game {
     }
     this.spreadKick = Math.max(0, this.spreadKick - dt * 4);
 
-    this.renderer.render(this.time);
+    this.cheap.update(dt);
+    this.renderer.render(this.time, this.realDt * 1000);
   }
 
   private crouchToggle = false;
